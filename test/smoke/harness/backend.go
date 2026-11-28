@@ -79,9 +79,29 @@ func (h *Harness) ExpectBackendError(substr string) func() {
 	}
 }
 
+// SetD08EngineEvidence attaches the D08 file sink before starting the harness.
+func (h *Harness) SetD08EngineEvidence(w io.Writer) {
+	h.backendEvidence = w
+}
+
+type backendEvidence struct {
+	Level          string `json:"level"`
+	Classification string `json:"classification"`
+}
+
 func (h *Harness) watchBackendLogs(r io.Reader) {
 	defer close(h.logsDone)
 	dec := json.NewDecoder(r)
+	evidence := h.backendEvidence
+	writeEvidence := func(level, classification string) {
+		if evidence == nil {
+			return
+		}
+		if err := json.NewEncoder(evidence).Encode(backendEvidence{Level: level, Classification: classification}); err != nil {
+			h.backendDiagnostic(true, "write D08 engine evidence failed (details withheld)")
+			evidence = nil
+		}
+	}
 
 	h.IgnoreErrorsWith("rotation advanced late")
 
@@ -111,6 +131,7 @@ func (h *Harness) watchBackendLogs(r io.Reader) {
 			URL          string
 		}
 		if err := json.Unmarshal(raw, &entry); err != nil {
+			writeEvidence("UNKNOWN", "invalid log entry")
 			h.backendDiagnostic(false, "Backend: failed to parse log entry (details withheld)")
 			continue
 		}
@@ -123,15 +144,17 @@ func (h *Harness) watchBackendLogs(r io.Reader) {
 		if h.shouldIgnoreBackendError(errorMessage) {
 			entry.Level = "ignore[" + entry.Level + "]"
 		}
+		level, classification := safeBackendLevel(entry.Level), safeBackendError(entry.Error)
+		writeEvidence(level, classification)
 		if entry.Level == "error" || entry.Level == "fatal" {
 			if entry.SQL != "" {
 				// ignore printed SQL errors
 				continue
 			}
-			h.backendDiagnostic(true, "Backend: %s: %s", safeBackendLevel(entry.Level), safeBackendError(entry.Error))
+			h.backendDiagnostic(true, "Backend: %s: %s", level, classification)
 			continue
 		} else {
-			h.backendDiagnostic(false, "Backend: %s: %s", safeBackendLevel(entry.Level), safeBackendError(entry.Error))
+			h.backendDiagnostic(false, "Backend: %s: %s", level, classification)
 		}
 	}
 }

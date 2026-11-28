@@ -244,7 +244,27 @@ func recoverPanic(ctx context.Context, name string) {
 }
 
 // Trigger will force notifications to be processed immediately.
-func (p *Engine) Trigger() { <-p.triggerCh }
+func (p *Engine) Trigger() { _ = p.TriggerContext(context.Background()) }
+
+// TriggerContext requests an engine cycle with a cancellable handoff.
+func (p *Engine) TriggerContext(ctx context.Context) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	select {
+	case _, ok := <-p.triggerCh:
+		if !ok {
+			return lifecycle.ErrShutdown
+		}
+		return nil
+	case <-p.shutdownCh:
+		return lifecycle.ErrShutdown
+	case <-p.runLoopExit:
+		return lifecycle.ErrShutdown
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
 
 // Pause will attempt to gracefully stop engine processing.
 func (p *Engine) Pause(ctx context.Context) error {
@@ -267,7 +287,6 @@ func (p *Engine) _pause(ctx context.Context) error {
 	case p.triggerPauseCh <- &pauseReq{ch: ch, ctx: ctx}:
 		select {
 		case <-ctx.Done():
-			defer func() { _ = p.Resume(ctx) }()
 			return ctx.Err()
 		case err := <-ch:
 			return err
@@ -311,7 +330,11 @@ func (p *Engine) Shutdown(ctx context.Context) error {
 
 func (p *Engine) _shutdown(ctx context.Context) (err error) {
 	close(p.shutdownCh)
-	<-p.runLoopExit
+	select {
+	case <-p.runLoopExit:
+	case <-ctx.Done():
+		return ctx.Err()
+	}
 	if !p.cfg.DisableCycle {
 		err = p.cfg.River.Stop(ctx)
 	}

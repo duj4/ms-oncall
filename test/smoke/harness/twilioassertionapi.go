@@ -35,7 +35,9 @@ type twilioAssertionAPI struct {
 
 	mx sync.Mutex
 
-	abortCh chan struct{}
+	abortCh    chan struct{}
+	triggersMu sync.Mutex
+	triggers   map[*twilioTrigger]struct{}
 }
 
 func newTwilioAssertionAPI(triggerFn func(context.Context) error, srv *mocktwilio.Server, sendSMSDest string) *twilioAssertionAPI {
@@ -60,29 +62,86 @@ func (tw *twilioAssertionAPI) Device(t *testing.T, number string) PhoneDevice {
 	}
 }
 
-func (tw *twilioAssertionAPI) triggerTimeout() (<-chan error, func()) {
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	result := make(chan error, 1)
-	done := make(chan struct{})
+const twilioTriggerBudget = 10 * time.Second
+const twilioTriggerJoinBudget = time.Second
+
+type twilioTrigger struct {
+	cancel context.CancelFunc
+	done   chan struct{}
+	err    error // Published by closing done.
+}
+
+func (tw *twilioAssertionAPI) triggerTimeout(parent context.Context) *twilioTrigger {
+	ctx, cancel := context.WithTimeout(parent, twilioTriggerBudget)
+	trigger := &twilioTrigger{cancel: cancel, done: make(chan struct{})}
+	tw.triggersMu.Lock()
+	if tw.triggers == nil {
+		tw.triggers = make(map[*twilioTrigger]struct{})
+	}
+	tw.triggers[trigger] = struct{}{}
+	tw.triggersMu.Unlock()
 	go func() {
-		defer close(done)
+		defer close(trigger.done)
+		trigger.err = errCleanupGoexit
+		defer func() {
+			if recover() != nil {
+				trigger.err = errCleanupPanic
+			}
+		}()
 		for range 3 {
 			if err := tw.triggerFn(ctx); err != nil {
-				result <- err
+				trigger.err = err
 				return
 			}
 		}
 		select {
 		case <-tw.abortCh:
-			result <- context.Canceled
+			trigger.err = context.Canceled
 		case <-ctx.Done():
-			result <- ctx.Err()
+			// A complete set of cycles followed by a quiet observation
+			// window is the successful negative-notification oracle.
+			trigger.err = nil
 		}
 	}()
-	return result, func() {
-		cancel()
-		<-done
+	return trigger
+}
+
+func (tw *twilioAssertionAPI) stopTrigger(t *testing.T, trigger *twilioTrigger) {
+	t.Helper()
+	trigger.cancel()
+	timer := time.NewTimer(twilioTriggerJoinBudget)
+	defer timer.Stop()
+	select {
+	case <-trigger.done:
+		tw.triggersMu.Lock()
+		delete(tw.triggers, trigger)
+		tw.triggersMu.Unlock()
+		if trigger.err != nil && !errors.Is(trigger.err, context.Canceled) {
+			assertDBNoError(t, trigger.err, "join Twilio trigger")
+		}
+	case <-timer.C:
+		t.Error("join Twilio trigger: TIMED OUT / STILL ACTIVE / NOT VERIFIED")
 	}
+}
+
+// The cleanup phase owns the wait and reports any overrun. Background
+// triggers publish their actual results without calling testing.T.
+func (tw *twilioAssertionAPI) joinTriggers(context.Context) error {
+	tw.triggersMu.Lock()
+	triggers := make([]*twilioTrigger, 0, len(tw.triggers))
+	for trigger := range tw.triggers {
+		triggers = append(triggers, trigger)
+	}
+	tw.triggersMu.Unlock()
+	var result error
+	for _, trigger := range triggers {
+		trigger.cancel()
+		<-trigger.done
+		if trigger.err != nil && !errors.Is(trigger.err, context.Canceled) {
+			result = cleanupDiagnostic(safeDBError(trigger.err))
+		}
+	}
+	return result
 }
 
 func (tw *twilioAssertionAPI) WaitAndAssert(t *testing.T) {
@@ -110,8 +169,8 @@ func (tw *twilioAssertionAPI) WaitAndAssert(t *testing.T) {
 		t.Fatal("found unexpected voice call (details withheld)")
 	}
 
-	timeout, cancel := tw.triggerTimeout()
-	defer cancel()
+	trigger := tw.triggerTimeout(ctx)
+	defer tw.stopTrigger(t, trigger)
 waitLoop:
 	for {
 		if ctx.Err() != nil {
@@ -133,10 +192,8 @@ waitLoop:
 				continue
 			}
 			t.Fatal("got unexpected voice call (details withheld)")
-		case err := <-timeout:
-			if !errors.Is(err, context.DeadlineExceeded) {
-				requireDBNoError(t, err, "advance Twilio notification cycle")
-			}
+		case <-trigger.done:
+			requireDBNoError(t, trigger.err, "advance Twilio notification cycle")
 			break waitLoop
 		}
 	}

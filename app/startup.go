@@ -19,6 +19,10 @@ func (app *App) initStartup(ctx context.Context, label string, fn func(context.C
 		return
 	}
 
+	if err := ctx.Err(); err != nil {
+		app.startupErr = errors.Wrap(err, label)
+		return
+	}
 	err := fn(ctx)
 	if err != nil {
 		app.startupErr = errors.Wrap(err, label)
@@ -38,7 +42,9 @@ func (app *App) startup(ctx context.Context) error {
 	}
 
 	app.initStartup(ctx, "Startup.TestDBConn", func(ctx context.Context) error {
-		err := app.db.PingContext(ctx)
+		// database/sql's pgx adapter turns server Ping errors into
+		// driver.ErrBadConn, hiding permanent failures from retry policy.
+		err := app.pgx.Ping(ctx)
 		if err == nil { // success
 			return nil
 		}
@@ -51,7 +57,7 @@ func (app *App) startup(ctx context.Context) error {
 			case <-ctx.Done():
 				return ctx.Err()
 			case <-t.C:
-				err = app.db.PingContext(ctx)
+				err = app.pgx.Ping(ctx)
 			}
 		}
 

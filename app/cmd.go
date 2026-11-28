@@ -145,6 +145,7 @@ Available Flags:
 
 		var earlyShutdown sync.WaitGroup
 		earlyShutdownCtx, sdCancel := context.WithCancel(ctx)
+		defer sdCancel()
 		earlyShutdown.Go(func() {
 			select {
 			case <-shutdownSignalCh:
@@ -207,18 +208,18 @@ Available Flags:
 			}
 		}
 
+		defer pool.Close()
 		if err = pool.Ping(earlyShutdownCtx); err != nil {
 			return errors.Wrap(err, "ping db")
 		}
 
-		// unregister shutdown signal before creating app
-		sdCancel()
-		earlyShutdown.Wait()
-
-		app, err := NewApp(cfg, pool)
+		app, err := NewApp(earlyShutdownCtx, cfg, pool)
 		if err != nil {
 			return errors.Wrap(err, "init app")
 		}
+		// Hand off shutdown signals once the application owns its listeners.
+		sdCancel()
+		earlyShutdown.Wait()
 
 		go handleShutdown(ctx, app.Shutdown)
 
@@ -231,7 +232,14 @@ Available Flags:
 			}
 		}()
 
-		return errors.Wrap(app.Run(ctx), "run app")
+		runErr := app.Run(ctx)
+		cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), shutdownTimeout)
+		defer cancel()
+		shutdownErr := app.Shutdown(cleanupCtx)
+		if runErr != nil {
+			return errors.Wrap(runErr, "run app")
+		}
+		return errors.Wrap(shutdownErr, "shut down app")
 	},
 }
 

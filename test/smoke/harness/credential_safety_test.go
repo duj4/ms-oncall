@@ -170,11 +170,11 @@ func TestHarnessCredentialOutput(t *testing.T) {
 		case "connect":
 			NewStoppedHarness(t, "", nil, "")
 		case "organization":
-			h.ensureSmokeOrganization()
+			h.ensureSmokeOrganization(t.Context())
 		case "user-organization":
-			h.ensureSmokeUserOrganizationAssignments()
+			h.ensureSmokeUserOrganizationAssignments(t.Context())
 		case "query":
-			h.execQuery("-- "+dsn, nil)
+			h.execQuery(t.Context(), "-- "+dsn, nil)
 		case "close-drop":
 			h.logsDone = nil
 			h.dropDatabase = h.dropSmokeDatabase

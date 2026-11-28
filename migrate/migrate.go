@@ -47,7 +47,7 @@ func VerifyIsLatest(ctx context.Context, url string) error {
 		return err
 	}
 	defer conn.Close(ctx)
-	if err := aquireLock(ctx, conn); err != nil {
+	if err := acquireLock(ctx, conn); err != nil {
 		return err
 	}
 
@@ -77,7 +77,7 @@ func VerifyAll(ctx context.Context, url string) error {
 		return err
 	}
 	defer conn.Close(ctx)
-	if err := aquireLock(ctx, conn); err != nil {
+	if err := acquireLock(ctx, conn); err != nil {
 		return err
 	}
 
@@ -104,8 +104,14 @@ func getConn(ctx context.Context, url string) (*pgx.Conn, error) {
 		return err
 	},
 		retry.Limit(12),
-		retry.FibBackoff(time.Millisecond*100),
+		retry.FibBackoffContext(ctx, 100*time.Millisecond),
 	)
+	if ctx.Err() != nil {
+		if conn != nil {
+			_ = conn.Close(ctx)
+		}
+		return nil, ctx.Err()
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -119,31 +125,37 @@ func getConn(ctx context.Context, url string) (*pgx.Conn, error) {
 	return conn, nil
 }
 
-func aquireLock(ctx context.Context, conn *pgx.Conn) error {
+func acquireLock(ctx context.Context, conn *pgx.Conn) error {
+	// A blocking SELECT pg_advisory_lock holds a snapshot while it waits.
+	// The owner may need that snapshot released for CREATE INDEX CONCURRENTLY.
+	// Poll using short statements and hold the same session lock once acquired.
+	retry := time.NewTicker(250 * time.Millisecond)
+	defer retry.Stop()
+	waiting := false
 	for {
-		_, err := conn.Exec(ctx, "select pg_advisory_lock($1)", lock.GlobalMigrate)
-		if err == nil {
+		if err := ctx.Err(); err != nil {
+			return errors.Wrap(err, "get migration lock")
+		}
+		var acquired bool
+		err := conn.QueryRow(ctx, "select pg_try_advisory_lock($1)", lock.GlobalMigrate).Scan(&acquired)
+		if err != nil {
+			if ctx.Err() != nil {
+				err = ctx.Err()
+			}
+			return errors.Wrap(err, "get migration lock")
+		}
+		if acquired {
 			return nil
 		}
-		// 55P03 is lock_not_available
-		// https://www.postgresql.org/docs/9.6/static/errcodes-appendix.html
-		//
-		// If the lock gets a timeout, terminate stale backends and try again.
-		if e := sqlutil.MapError(err); e != nil && e.Code == "55P03" {
-			log.Log(ctx, errors.Wrap(err, "get migration lock (will retry)"))
-			_, err = conn.Exec(ctx, `
-				select pg_terminate_backend(l.pid)
-					from pg_locks l
-					join pg_stat_activity act on act.pid = l.pid and state = 'idle' and state_change < now() - '30 seconds'::interval
-					where locktype = 'advisory' and objid = $1 and granted
-			`, lock.GlobalMigrate)
-			if err != nil {
-				conn.Close(ctx)
-				return errors.Wrap(err, "terminate stale backends")
-			}
-			continue
+		if !waiting {
+			log.Logf(ctx, "migration lock held by another session (will retry)")
+			waiting = true
 		}
-		return errors.Wrap(err, "get migration lock")
+		select {
+		case <-ctx.Done():
+			return errors.Wrap(ctx.Err(), "get migration lock")
+		case <-retry.C:
+		}
 	}
 }
 
@@ -180,10 +192,10 @@ func Up(ctx context.Context, url, targetName string) (int, error) {
 		return 0, err
 	}
 	defer conn.Close(ctx)
-	if err := ensureMigrationTable(ctx, conn); err != nil {
+	if err := acquireLock(ctx, conn); err != nil {
 		return 0, err
 	}
-	if err := aquireLock(ctx, conn); err != nil {
+	if err := ensureMigrationTable(ctx, conn); err != nil {
 		return 0, err
 	}
 
@@ -221,10 +233,10 @@ func Down(ctx context.Context, url, targetName string) (int, error) {
 		return 0, err
 	}
 	defer conn.Close(ctx)
-	if err := ensureMigrationTable(ctx, conn); err != nil {
+	if err := acquireLock(ctx, conn); err != nil {
 		return 0, err
 	}
-	if err := aquireLock(ctx, conn); err != nil {
+	if err := ensureMigrationTable(ctx, conn); err != nil {
 		return 0, err
 	}
 

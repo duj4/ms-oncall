@@ -18,8 +18,7 @@ func (app *App) Resume(ctx context.Context) error {
 }
 
 func (app *App) _pause(ctx context.Context) error {
-	app.events.Stop()
-	return nil
+	return app.events.Stop(ctx)
 }
 
 func (app *App) _resume(ctx context.Context) error {

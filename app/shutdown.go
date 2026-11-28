@@ -2,6 +2,8 @@ package app
 
 import (
 	"context"
+	stderrors "errors"
+	"net"
 	"os"
 	"reflect"
 	"time"
@@ -16,9 +18,18 @@ func (app *App) Shutdown(ctx context.Context) error {
 }
 
 func (app *App) _Shutdown(ctx context.Context) error {
-	defer close(app.doneCh)
-	defer app.db.Close()
 	var errs []error
+	closeListener := func(l net.Listener, label string) {
+		if l == nil {
+			return
+		}
+		if err := l.Close(); err != nil && !errors.Is(err, net.ErrClosed) {
+			errs = append(errs, errors.Wrap(err, label))
+		}
+	}
+	if app.closeStatus != nil {
+		app.closeStatus()
+	}
 	if app.hSrv != nil {
 		app.hSrv.Shutdown()
 	}
@@ -59,6 +70,10 @@ func (app *App) _Shutdown(ctx context.Context) error {
 	// that would still need to process them.
 	shut(app.smtpsrv, "SMTP receiver server")
 	shut(app.srv, "HTTP server")
+	// A server that has not entered Serve yet does not own the prepared socket.
+	closeListener(app.l, "close HTTP listener")
+	closeListener(app.smtpsrvL, "close SMTP listener")
+	closeListener(app.sysAPIL, "close System API listener")
 	shut(app.Engine, "engine")
 	shut(app.events, "event listener")
 	shut(app.SessionKeyring, "session keyring")
@@ -73,14 +88,10 @@ func (app *App) _Shutdown(ctx context.Context) error {
 		errs = append(errs, errors.Wrap(err, "close database"))
 	}
 
-	if len(errs) == 1 {
-		return errs[0]
+	if err := ctx.Err(); err != nil {
+		errs = append(errs, err)
 	}
-	if len(errs) > 1 {
-		return errors.Errorf("multiple shutdown errors: %+v", errs)
-	}
-
-	return nil
+	return stderrors.Join(errs...)
 }
 
 var shutdownSignals = []os.Signal{os.Interrupt}

@@ -9,11 +9,12 @@ import (
 type multiListener struct {
 	listeners []net.Listener
 
-	ch      chan net.Conn
-	errCh   chan error
-	closeCh chan struct{}
-	closed  bool
-	wg      sync.WaitGroup
+	ch        chan net.Conn
+	errCh     chan error
+	closeCh   chan struct{}
+	closeOnce sync.Once
+	closeErr  error
+	wg        sync.WaitGroup
 }
 
 func newMultiListener(ln ...net.Listener) *multiListener {
@@ -75,21 +76,18 @@ func (ml *multiListener) Accept() (net.Conn, error) {
 
 // Close ranges through listeners closing all of them and and returns an error if any listener encountered an error while closing.
 func (ml *multiListener) Close() error {
-	defer ml.wg.Wait()
-	if !ml.closed {
+	ml.closeOnce.Do(func() {
 		close(ml.closeCh)
-		ml.closed = true
-	}
-
-	var errs []error
-	for _, l := range ml.listeners {
-		err := l.Close()
-		if err != nil {
-			errs = append(errs, err)
+		var errs []error
+		for _, l := range ml.listeners {
+			if err := l.Close(); err != nil && !errors.Is(err, net.ErrClosed) {
+				errs = append(errs, err)
+			}
 		}
-	}
-
-	return errors.Join(errs...)
+		ml.wg.Wait()
+		ml.closeErr = errors.Join(errs...)
+	})
+	return ml.closeErr
 }
 
 // Addr returns the address of the first listener in the multilistener.

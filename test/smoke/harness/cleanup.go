@@ -356,8 +356,8 @@ func (h *Harness) poolCloser() func(context.Context) error {
 }
 
 func (h *Harness) triggerCloser() func(context.Context) error {
-	if h.work == nil {
+	if h.tw == nil {
 		return nil
 	}
-	return func(context.Context) error { h.triggerWorkers.Wait(); return nil }
+	return h.tw.joinTriggers
 }

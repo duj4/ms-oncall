@@ -1,51 +1,40 @@
 package app
 
 import (
+	"context"
 	"net"
-
-	"github.com/pkg/errors"
 )
 
-func listenStatus(addr string, done <-chan struct{}) error {
+// listenStatus accepts status probes and keeps their connections open until
+// the owning app closes the listener.
+func listenStatus(ctx context.Context, addr string) (func(), error) {
 	if addr == "" {
-		return nil
+		return nil, nil
 	}
-
-	l, err := net.Listen("tcp", addr)
+	lc := net.ListenConfig{}
+	l, err := lc.Listen(ctx, "tcp", addr)
 	if err != nil {
-		return errors.Wrap(err, "start status listener")
+		return nil, err
 	}
-	ch := make(chan net.Conn)
-
+	done := make(chan struct{})
 	go func() {
-		defer close(ch)
+		defer close(done)
+		var conns []net.Conn
+		defer func() {
+			for _, c := range conns {
+				_ = c.Close()
+			}
+		}()
 		for {
 			c, err := l.Accept()
 			if err != nil {
 				return
 			}
-			ch <- c
+			conns = append(conns, c)
 		}
 	}()
-	go func() {
-		var conn []net.Conn
-	loop:
-		for {
-			select {
-			case <-done:
-				l.Close()
-				break loop
-			case c := <-ch:
-				conn = append(conn, c)
-			}
-		}
-		for c := range ch {
-			c.Close()
-		}
-		for _, c := range conn {
-			c.Close()
-		}
-	}()
-
-	return nil
+	return func() {
+		_ = l.Close()
+		<-done
+	}, nil
 }

@@ -33,14 +33,28 @@ type mailpit struct {
 	done     <-chan struct{}
 }
 
-var mailpitStartLock sync.Mutex
+var mailpitStartSlot = make(chan struct{}, 1)
 
 const mailpitStopTimeout = 5 * time.Second
 
-func newMailpit(t *testing.T) (mp *mailpit) {
+func newMailpit(t *testing.T) *mailpit {
 	t.Helper()
-	mailpitStartLock.Lock()
-	defer mailpitStartLock.Unlock()
+	return newMailpitContext(t.Context(), t)
+}
+
+func newMailpitContext(parent context.Context, t *testing.T) *mailpit {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(parent, 30*time.Second)
+	defer cancel()
+	select {
+	case mailpitStartSlot <- struct{}{}:
+		defer func() { <-mailpitStartSlot }()
+	case <-ctx.Done():
+		t.Fatal("timed out waiting to start Mailpit")
+	}
+	if ctx.Err() != nil {
+		t.Fatal("timed out waiting to start Mailpit")
+	}
 
 	addrs, err := findOpenPorts(2)
 	require.True(t, err == nil, "find Mailpit ports failed")
@@ -113,12 +127,13 @@ func newMailpit(t *testing.T) (mp *mailpit) {
 			t.Error("stop Mailpit: FAILED; process state NOT VERIFIED")
 		}
 	})
+	t.Logf("harness Mailpit pid=%d SMTP=%s HTTP=%s", cmd.Process.Pid, addrs[0], addrs[1])
 	go func() {
 		waitErr = cmd.Wait() // The sole reaper, also observes early startup exit.
 		close(done)
 	}()
 
-	mp = &mailpit{
+	mp := &mailpit{
 		t:        t,
 		smtpAddr: addrs[0],
 		apiAddr:  addrs[1],
@@ -127,18 +142,16 @@ func newMailpit(t *testing.T) (mp *mailpit) {
 		cmd:      cmd,
 		done:     done,
 	}
-	timer := time.NewTimer(30 * time.Second)
-	defer timer.Stop()
 	ticker := time.NewTicker(100 * time.Millisecond)
 	defer ticker.Stop()
 	for {
 		select {
 		case <-done:
 			t.Fatal("mailpit exited before readiness (process output withheld)")
-		case <-timer.C:
+		case <-ctx.Done():
 			t.Fatal("expected to find mailpit listening on ports")
 		case <-ticker.C:
-			if isListening(addrs[0]) && isListening(addrs[1]) {
+			if isListening(ctx, addrs[0]) && isListening(ctx, addrs[1]) {
 				return mp
 			}
 		}

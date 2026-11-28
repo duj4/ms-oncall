@@ -89,9 +89,13 @@ type timeGen struct {
 
 func (t *timeGen) Now() time.Time {
 	var now time.Time
-	err := t.pgx.QueryRow(context.Background(), "SELECT NOW() AT TIME ZONE 'UTC'").Scan(&now)
+	// River exposes a clock without a context parameter. Never substitute
+	// wall time for mock database time or permit an unbounded clock query.
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	err := t.pgx.QueryRow(ctx, "SELECT NOW() AT TIME ZONE 'UTC'").Scan(&now)
 	if err != nil {
-		panic("failed to get current time from database: " + err.Error())
+		panic("failed to get current time from database (details withheld)")
 	}
 	return now
 }

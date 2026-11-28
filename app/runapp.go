@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"log/slog"
+	"net"
 	"net/http"
 	"os"
 
@@ -16,6 +17,11 @@ var triggerSignals []os.Signal
 // Run will start the application and start serving traffic.
 func (app *App) Run(ctx context.Context) error {
 	return app.mgr.Run(app.Context(ctx))
+}
+
+// RunWithStartupContext starts the application with separate startup and run lifetimes.
+func (app *App) RunWithStartupContext(ctx, startupCtx context.Context) error {
+	return app.mgr.RunWithStartupContext(app.Context(ctx), app.Context(startupCtx))
 }
 
 func (app *App) _Run(ctx context.Context) error {
@@ -61,8 +67,15 @@ func (app *App) _Run(ctx context.Context) error {
 		slog.String("address", app.l.Addr().String()),
 		slog.String("url", app.ConfigStore.Config().PublicURL()),
 	)
+	// Serve blocks independently of Run's context. On a canceled run or
+	// expired graceful shutdown, close this app's own HTTP connections.
+	stopHTTP := context.AfterFunc(ctx, func() { _ = app.srv.Close() })
+	defer stopHTTP()
 	err = app.srv.Serve(app.l)
-	if err != nil && !errors.Is(err, http.ErrServerClosed) {
+	switch {
+	case err == nil, errors.Is(err, http.ErrServerClosed):
+	case errors.Is(err, net.ErrClosed) && app.mgr.Status() == lifecycle.StatusShutdown:
+	default:
 		return errors.Wrap(err, "serve HTTP")
 	}
 	if app.hSrv != nil {

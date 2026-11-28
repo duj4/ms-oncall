@@ -40,8 +40,9 @@ func findOpenPorts(num int) ([]string, error) {
 	return addrs, nil
 }
 
-func isListening(addr string) bool {
-	c, err := net.DialTimeout("tcp", addr, time.Second)
+func isListening(ctx context.Context, addr string) bool {
+	d := net.Dialer{Timeout: time.Second}
+	c, err := d.DialContext(ctx, "tcp", addr)
 	if err != nil {
 		return false
 	}
@@ -49,8 +50,8 @@ func isListening(addr string) bool {
 	return true
 }
 
-func newEmailServer(h *Harness) *emailServer {
-	mp := newMailpit(h.t)
+func newEmailServer(ctx context.Context, h *Harness) *emailServer {
+	mp := newMailpitContext(ctx, h.t)
 
 	return &emailServer{
 		h:  h,

@@ -3,7 +3,6 @@ package smoke
 import (
 	"context"
 	"database/sql"
-	"encoding/json"
 	"testing"
 	"time"
 
@@ -19,13 +18,13 @@ import (
 func recipientExec(t *testing.T, db *sql.DB, query string, args ...any) {
 	t.Helper()
 	_, err := db.Exec(query, args...)
-	require.NoError(t, err)
+	t1RequireOK(t, err)
 }
 func recipientAssign(t *testing.T, h *harness.Harness, db *sql.DB, foreign bool) {
 	t.Helper()
 	org := h.UUID("org-b")
 	if !foreign {
-		require.NoError(t, db.QueryRow(`SELECT organization_id FROM services WHERE id=$1`, h.UUID("svc-a")).Scan(&org))
+		t1RequireOK(t, db.QueryRow(`SELECT organization_id FROM services WHERE id=$1`, h.UUID("svc-a")).Scan(&org))
 	}
 	recipientExec(t, db, `INSERT INTO user_organization_assignments(user_id,effective_organization_id,effective_organization_classification,effective_normal_organization_id,organization_role,mapping_outcome,authoritative_evaluated_at,source_config_version,matched_count)
  VALUES($1,$2,'NORMAL',$2,'ORG_MEMBER','EXACTLY_ONE',now(),'outbound-isolation-control',1)
@@ -34,7 +33,7 @@ func recipientAssign(t *testing.T, h *harness.Harness, db *sql.DB, foreign bool)
 func recipientAlert(t *testing.T, h *harness.Harness, db *sql.DB, service string) int {
 	t.Helper()
 	var id int
-	require.NoError(t, db.QueryRow(`INSERT INTO alerts(service_id,summary,details,dedup_key) VALUES($1,'Outbound isolation control','Synthetic control details','auto:1:'||gen_random_uuid()::text) RETURNING id`, h.UUID(service)).Scan(&id))
+	t1RequireOK(t, db.QueryRow(`INSERT INTO alerts(service_id,summary,details,dedup_key) VALUES($1,'Outbound isolation control','Synthetic control details','auto:1:'||gen_random_uuid()::text) RETURNING id`, h.UUID(service)).Scan(&id))
 	return id
 }
 func recipientQueue(t *testing.T, h *harness.Harness, db *sql.DB, id int, service string) string {
@@ -55,17 +54,13 @@ func recipientWait(t *testing.T, db *sql.DB, id, status, reason string) {
 }
 func recipientNoUnread(t *testing.T, h *harness.Harness) {
 	t.Helper()
-	raw, err := h.D08T1Sink()
-	require.NoError(t, err)
-	var list struct{ Messages []struct{ Read bool } }
-	require.NoError(t, json.Unmarshal(raw, &list))
-	for _, m := range list.Messages {
-		require.True(t, m.Read, "unexpected provider delivery")
-	}
+	observation, err := h.D08T1Sink()
+	t1RequireOK(t, err)
+	require.Zero(t, observation.Unread, "unexpected provider delivery")
 }
 func recipientConsume(t *testing.T, h *harness.Harness, word string) {
 	t.Helper()
-	require.NoError(t, h.D08T1Consume(h.Email("target"), word, ""))
+	t1RequireOK(t, h.D08T1Consume(h.Email("target"), word, ""))
 }
 
 func TestOutboundRecipientInvalidAuthorityAndRoots(t *testing.T) {
@@ -78,9 +73,9 @@ func TestOutboundRecipientInvalidAuthorityAndRoots(t *testing.T) {
 			// The existing sender advisory lock prevents a send between the committed
 			// queue insertion and committed assignment change. No provider runs under it.
 			conn, err := db.Conn(t.Context())
-			require.NoError(t, err)
+			t1RequireOK(t, err)
 			_, err = conn.ExecContext(t.Context(), `SELECT pg_advisory_lock($1)`, lock.GlobalMessageSending)
-			require.NoError(t, err)
+			t1RequireOK(t, err)
 			defer conn.Close()
 			id := recipientAlert(t, h, db, "svc-a")
 			msg := recipientQueue(t, h, db, id, "svc-a")
@@ -108,7 +103,7 @@ func TestOutboundRecipientInvalidAuthorityAndRoots(t *testing.T) {
 				recipientQueue(t, h, db, id, "svc-a")
 			}
 			_, err = conn.ExecContext(t.Context(), `SELECT pg_advisory_unlock($1)`, lock.GlobalMessageSending)
-			require.NoError(t, err)
+			t1RequireOK(t, err)
 			h.Trigger()
 			recipientWait(t, db, msg, "failed", reason)
 			recipientNoUnread(t, h)
@@ -116,7 +111,7 @@ func TestOutboundRecipientInvalidAuthorityAndRoots(t *testing.T) {
 			h.Trigger()
 			recipientWait(t, db, msg, "failed", reason)
 			var retries int
-			require.NoError(t, db.QueryRow(`SELECT retry_count FROM outgoing_messages WHERE id=$1`, msg).Scan(&retries))
+			t1RequireOK(t, db.QueryRow(`SELECT retry_count FROM outgoing_messages WHERE id=$1`, msg).Scan(&retries))
 			require.Zero(t, retries)
 			t1Snapshot(t, db, "final")
 			t1Sink(t, h, "sink-final")
@@ -131,18 +126,18 @@ func TestOutboundRecipientStatusAndLifecycle(t *testing.T) {
 	t1Receive(t, h, "target", "D08 status lifecycle")
 	t1Receive(t, h, "control", "D08 status lifecycle")
 	ctx := permission.SystemContext(context.Background(), "OutboundIsolationControl")
-	require.NoError(t, h.App().AlertStore.UpdateStatus(ctx, id, alert.StatusActive))
+	t1RequireOK(t, h.App().AlertStore.UpdateStatus(ctx, id, alert.StatusActive))
 	h.Trigger()
 	h.FastForward(4 * time.Minute)
 	h.Trigger()
-	require.NoError(t, h.D08T1Consume(h.Email("target"), "Acknowledged", ""))
-	require.NoError(t, h.D08T1Consume(h.Email("control"), "Acknowledged", ""))
+	t1RequireOK(t, h.D08T1Consume(h.Email("target"), "Acknowledged", ""))
+	t1RequireOK(t, h.D08T1Consume(h.Email("control"), "Acknowledged", ""))
 	recipientAssign(t, h, db, true)
-	require.NoError(t, h.App().AlertStore.UpdateStatus(ctx, id, alert.StatusClosed))
+	t1RequireOK(t, h.App().AlertStore.UpdateStatus(ctx, id, alert.StatusClosed))
 	h.Trigger()
 	h.FastForward(4 * time.Minute)
 	h.Trigger()
-	require.NoError(t, h.D08T1Consume(h.Email("control"), "Closed", ""))
+	t1RequireOK(t, h.D08T1Consume(h.Email("control"), "Closed", ""))
 	var msg string
 	require.Eventually(t, func() bool {
 		return db.QueryRow(`SELECT id FROM outgoing_messages WHERE alert_id=$1 AND contact_method_id=$2 AND message_type='alert_status_update' AND last_status='failed'`, id, h.UUID("cm-target")).Scan(&msg) == nil
@@ -150,7 +145,7 @@ func TestOutboundRecipientStatusAndLifecycle(t *testing.T) {
 	recipientWait(t, db, msg, "failed", "notification_recipient_org_denied")
 	recipientNoUnread(t, h)
 	var state string
-	require.NoError(t, db.QueryRow(`SELECT status FROM alerts WHERE id=$1`, id).Scan(&state))
+	t1RequireOK(t, db.QueryRow(`SELECT status FROM alerts WHERE id=$1`, id).Scan(&state))
 	require.Equal(t, "closed", state)
 	t1Snapshot(t, db, "final")
 	t1Sink(t, h, "sink-final")
@@ -164,10 +159,10 @@ func TestOutboundRecipientBundleSources(t *testing.T) {
 			h.FastForward(2 * time.Minute)
 			recipientAssign(t, h, db, scenario == "foreign")
 			conn, err := db.Conn(t.Context())
-			require.NoError(t, err)
+			t1RequireOK(t, err)
 			defer conn.Close()
 			_, err = conn.ExecContext(t.Context(), `SELECT pg_advisory_lock($1)`, lock.GlobalMessageSending)
-			require.NoError(t, err)
+			t1RequireOK(t, err)
 			bundle := uuid.NewString()
 			recipientExec(t, db, `INSERT INTO outgoing_messages(id,message_type,contact_method_id,user_id,service_id) VALUES($1,'alert_notification_bundle',$2,$3,$4)`, bundle, h.UUID("cm-target"), h.UUID("target"), h.UUID("svc-a"))
 			if scenario != "missing-source" {
@@ -187,7 +182,7 @@ func TestOutboundRecipientBundleSources(t *testing.T) {
 				}
 			}
 			_, err = conn.ExecContext(t.Context(), `SELECT pg_advisory_unlock($1)`, lock.GlobalMessageSending)
-			require.NoError(t, err)
+			t1RequireOK(t, err)
 			h.Trigger()
 			switch scenario {
 			case "valid", "nested":
@@ -216,10 +211,10 @@ func TestOutboundRecipientDatabaseTimeoutRetry(t *testing.T) {
 	// Block only the assignment read in the actual guard. PostgreSQL and the
 	// durable outbox remain available so the real message manager records retry.
 	tx, err := db.BeginTx(t.Context(), nil)
-	require.NoError(t, err)
+	t1RequireOK(t, err)
 	defer func() { _ = tx.Rollback() }()
 	_, err = tx.Exec(`LOCK user_organization_assignments IN ACCESS EXCLUSIVE MODE`)
-	require.NoError(t, err)
+	t1RequireOK(t, err)
 	expect := h.ExpectBackendError("notification_authority_unavailable")
 	expectSlow := h.ExpectBackendError("slow cycle finished")
 	id := recipientAlert(t, h, db, "svc-a")
@@ -233,17 +228,15 @@ func TestOutboundRecipientDatabaseTimeoutRetry(t *testing.T) {
 	expect()
 	expectSlow()
 	recipientNoUnread(t, h)
-	var failed string
-	require.NoError(t, db.QueryRow(`SELECT to_jsonb(m)::text FROM outgoing_messages m WHERE id=$1`, msg).Scan(&failed))
-	t1Write(t, "temporary-failure", json.RawMessage(failed))
-	require.NoError(t, tx.Commit())
+	t1Write(t, "temporary-failure", t1Evidence{Verified: true})
+	t1RequireOK(t, tx.Commit())
 	recipientExec(t, db, `UPDATE engine_processing_versions SET version=version-1 WHERE type_id IN ('schedule','escalation','np_cycle')`)
 	h.FastForward(time.Minute)
 	h.Trigger()
 	recipientWait(t, db, msg, "sent", "")
 	recipientConsume(t, h, "Outbound isolation control")
 	var retries int
-	require.NoError(t, db.QueryRow(`SELECT retry_count FROM outgoing_messages WHERE id=$1`, msg).Scan(&retries))
+	t1RequireOK(t, db.QueryRow(`SELECT retry_count FROM outgoing_messages WHERE id=$1`, msg).Scan(&retries))
 	require.Equal(t, 1, retries)
 	// A second pending retry must independently recheck a newly foreign user.
 	recipientExec(t, db, `UPDATE outgoing_messages SET last_status='failed',next_retry_at=now()-interval '1 second',sent_at=NULL,provider_msg_id=NULL WHERE id=$1`, msg)
@@ -260,11 +253,11 @@ func TestOutboundRecipientUnrelatedDeliveries(t *testing.T) {
 	h, db := t1New(t, true, true)
 	recipientExec(t, db, `DELETE FROM user_notification_rules`)
 	ctx := permission.UserContext(context.Background(), h.UUID("target"), permission.RoleUser)
-	require.NoError(t, h.App().NotificationStore.SendContactMethodTest(ctx, h.UUID("cm-target")))
+	t1RequireOK(t, h.App().NotificationStore.SendContactMethodTest(ctx, h.UUID("cm-target")))
 	h.Trigger()
 	recipientConsume(t, h, "Test Message")
 	h.FastForward(5 * time.Minute)
-	require.NoError(t, h.App().NotificationStore.SendContactMethodVerification(ctx, h.UUID("cm-target")))
+	t1RequireOK(t, h.App().NotificationStore.SendContactMethodVerification(ctx, h.UUID("cm-target")))
 	h.Trigger()
 	recipientConsume(t, h, "Verification Message")
 	h.FastForward(2 * time.Minute)
@@ -286,10 +279,10 @@ func TestOutboundRecipientAutomaticBundle(t *testing.T) {
 	h, db := t1New(t, true, true)
 	h.SetConfigValue("General.DisableMessageBundles", "false")
 	conn, err := db.Conn(t.Context())
-	require.NoError(t, err)
+	t1RequireOK(t, err)
 	defer conn.Close()
 	_, err = conn.ExecContext(t.Context(), `SELECT pg_advisory_lock($1)`, lock.GlobalMessageSending)
-	require.NoError(t, err)
+	t1RequireOK(t, err)
 	for range 3 {
 		id := recipientAlert(t, h, db, "svc-a")
 		// Seed historical pending intents explicitly: R2 correctly no longer
@@ -299,7 +292,7 @@ func TestOutboundRecipientAutomaticBundle(t *testing.T) {
 	}
 	h.Trigger()
 	_, err = conn.ExecContext(t.Context(), `SELECT pg_advisory_unlock($1)`, lock.GlobalMessageSending)
-	require.NoError(t, err)
+	t1RequireOK(t, err)
 	h.Trigger()
 	var foreign, control string
 	require.Eventually(t, func() bool {
@@ -311,7 +304,7 @@ func TestOutboundRecipientAutomaticBundle(t *testing.T) {
 		return db.QueryRow(`SELECT id FROM outgoing_messages WHERE message_type='alert_notification_bundle' AND contact_method_id=$1 AND last_status='sent'`, h.UUID("cm-control")).Scan(&control) == nil
 	}, 15*time.Second, 25*time.Millisecond)
 	recipientWait(t, db, control, "sent", "")
-	require.NoError(t, h.D08T1Consume(h.Email("control"), "unacknowledged alerts", ""))
+	t1RequireOK(t, h.D08T1Consume(h.Email("control"), "unacknowledged alerts", ""))
 	recipientNoUnread(t, h)
 	t1Snapshot(t, db, "final")
 	t1Sink(t, h, "sink-final")

@@ -23,9 +23,9 @@ const (
 // NormalOrganization whenever the target schema contains the Organization
 // foundation. It is intentionally a fixture operation, not production
 // bootstrap or fallback behavior.
-func (h *Harness) ensureSmokeOrganization() {
+func (h *Harness) ensureSmokeOrganization(parent context.Context) {
 	h.t.Helper()
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	ctx, cancel := context.WithTimeout(parent, 15*time.Second)
 	defer cancel()
 
 	conn, err := pgx.Connect(ctx, h.dbURL)
@@ -44,7 +44,7 @@ func (h *Harness) ensureSmokeOrganization() {
 
 	tx, err := conn.Begin(ctx)
 	requireDBNoError(h.t, err, "begin smoke Organization fixture")
-	defer func() { _ = tx.Rollback(context.Background()) }()
+	defer func() { _ = tx.Rollback(ctx) }()
 
 	_, err = tx.Exec(ctx, `
 		INSERT INTO public.organizations (
@@ -96,9 +96,9 @@ func (h *Harness) ensureSmokeOrganization() {
 // complete durable NormalOrganization admission record. Tests that need a
 // missing or Default-restricted assignment create those users explicitly after
 // harness initialization.
-func (h *Harness) ensureSmokeUserOrganizationAssignments() {
+func (h *Harness) ensureSmokeUserOrganizationAssignments(parent context.Context) {
 	h.t.Helper()
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	ctx, cancel := context.WithTimeout(parent, 15*time.Second)
 	defer cancel()
 
 	conn, err := pgx.Connect(ctx, h.dbURL)

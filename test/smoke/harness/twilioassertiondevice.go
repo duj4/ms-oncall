@@ -34,18 +34,22 @@ func (dev *twilioAssertionDevice) _expectVoice(keywords ...string) *twilioAssert
 		return &twilioAssertionVoiceCall{twilioAssertionDevice: dev, VoiceCall: call}
 	}
 
-	timeout, cancel := dev.triggerTimeout()
+	wait, cancel := context.WithTimeout(dev.t.Context(), twilioTriggerBudget)
 	defer cancel()
+	trigger := dev.triggerTimeout(wait)
+	defer dev.stopTrigger(dev.t, trigger)
 	for {
 		var call *mocktwilio.VoiceCall
 		select {
 		case call = <-dev.VoiceCalls():
-		case err := <-timeout:
-			if errors.Is(err, context.DeadlineExceeded) {
+		case <-trigger.done:
+			if errors.Is(trigger.err, context.DeadlineExceeded) {
 				dev.t.Fatal("Twilio: timeout waiting for voice call")
 			}
-			requireDBNoError(dev.t, err, "wait for Twilio voice call")
-			dev.t.Fatal("Twilio wait ended")
+			requireDBNoError(dev.t, trigger.err, "wait for Twilio voice call")
+			dev.t.Fatal("Twilio: timeout waiting for voice call")
+		case <-wait.Done():
+			dev.t.Fatal("Twilio: timeout waiting for voice call")
 		}
 		dev.t.Log("received Twilio voice call")
 		if !m.matchVoice(dev.t, ctx, call) {
@@ -75,18 +79,22 @@ func (dev *twilioAssertionDevice) _expectSMS(includePrev bool, keywords ...strin
 		}
 	}
 
-	timeout, cancel := dev.triggerTimeout()
+	wait, cancel := context.WithTimeout(dev.t.Context(), twilioTriggerBudget)
 	defer cancel()
+	trigger := dev.triggerTimeout(wait)
+	defer dev.stopTrigger(dev.t, trigger)
 	for {
 		var sms *mocktwilio.SMS
 		select {
 		case sms = <-dev.SMS():
-		case err := <-timeout:
-			if errors.Is(err, context.DeadlineExceeded) {
+		case <-trigger.done:
+			if errors.Is(trigger.err, context.DeadlineExceeded) {
 				dev.t.Fatal("Twilio: timeout waiting for SMS")
 			}
-			requireDBNoError(dev.t, err, "wait for Twilio SMS")
-			dev.t.Fatal("Twilio wait ended")
+			requireDBNoError(dev.t, trigger.err, "wait for Twilio SMS")
+			dev.t.Fatal("Twilio: timeout waiting for SMS")
+		case <-wait.Done():
+			dev.t.Fatal("Twilio: timeout waiting for SMS")
 		}
 		dev.t.Log("received Twilio SMS")
 		if !m.match(sms) {

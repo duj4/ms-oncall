@@ -68,7 +68,7 @@ func TestSysAPIConstructorRejectsBeforeResources(t *testing.T) {
 	}
 	cfg := Config{ListenAddr: addresses[0], TLSListenAddr: addresses[1], StatusAddr: addresses[2], SysAPIListenAddr: addresses[3]}
 	for i := 0; i < 3; i++ {
-		a, err := NewApp(cfg, nil)
+		a, err := NewApp(t.Context(), cfg, nil)
 		if a != nil || err == nil || err.Error() != sysAPIDisabledMessage {
 			t.Fatal("constructor did not propagate SysAPI rejection")
 		}

@@ -383,6 +383,7 @@ func (h *Harness) initSlack() {
 		Server:   mockslack.NewServer(),
 	}
 	h.slackS, h.cancelSlackHTTP = newMockHTTPServer(h.slack)
+	h.t.Logf("harness loopback Slack %s", h.slackS.Listener.Addr())
 
 	app, err := h.slack.InstallStaticApp(mockslack.AppInfo{Name: "GoAlert Smoketest", SigningSecret: SlackTestSigningSecret}, "bot")
 	require.True(h.t, err == nil, "install Slack mock app failed")

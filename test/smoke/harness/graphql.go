@@ -98,7 +98,9 @@ func (h *Harness) SetConfigValue(id, value string) {
 // TODO repalce SetSystemLimit with new mutation (work anticipated to be done with Admin Config view)
 func (h *Harness) SetSystemLimit(id limit.ID, value int) {
 	h.t.Helper()
-	h.execQuery(fmt.Sprintf(`
+	ctx, cancel := context.WithTimeout(h.workContext(), 15*time.Second)
+	defer cancel()
+	h.execQuery(ctx, fmt.Sprintf(`
 		UPDATE config_limits
 		SET max = %d
 		WHERE id='%s'; 

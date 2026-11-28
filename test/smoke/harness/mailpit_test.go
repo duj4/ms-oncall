@@ -61,8 +61,8 @@ func assertMailpitCleaned(t *testing.T, mp *mailpit) {
 	}
 	require.NotNil(t, mp.cmd.ProcessState, "expected Wait to reap Mailpit")
 	assert.ErrorIs(t, mp.cmd.Process.Signal(os.Interrupt), os.ErrProcessDone)
-	assert.False(t, isListening(mp.smtpAddr), "SMTP listener must close")
-	assert.False(t, isListening(mp.apiAddr), "API listener must close")
+	assert.False(t, isListening(t.Context(), mp.smtpAddr), "SMTP listener must close")
+	assert.False(t, isListening(t.Context(), mp.apiAddr), "API listener must close")
 	for _, path := range []string{filepath.Dir(mp.database), mp.database, mp.database + "-wal", mp.database + "-shm"} {
 		_, err := os.Stat(path)
 		assert.ErrorIs(t, err, os.ErrNotExist, "owned path must be removed: %s", path)
@@ -114,8 +114,8 @@ func TestNewMailpitParallel(t *testing.T) {
 			default:
 			}
 			assertMailpitStorage(t, mp)
-			require.True(t, isListening(mp.smtpAddr), "overlapping SMTP listener must be responsive")
-			require.True(t, isListening(mp.apiAddr), "overlapping API listener must be responsive")
+			require.True(t, isListening(t.Context(), mp.smtpAddr), "overlapping SMTP listener must be responsive")
+			require.True(t, isListening(t.Context(), mp.apiAddr), "overlapping API listener must be responsive")
 			require.Empty(t, mp.UnreadMessages(), "each instance must start with an empty mailbox")
 		}
 
