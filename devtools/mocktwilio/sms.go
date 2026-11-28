@@ -1,6 +1,7 @@
 package mocktwilio
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -29,7 +30,7 @@ type SMS struct {
 	doneCh   chan struct{}
 }
 
-func (s *Server) sendSMS(fromValue, to, body, statusURL, destURL string) (*SMS, error) {
+func (s *Server) sendSMS(ctx context.Context, fromValue, to, body, statusURL, destURL string) (*SMS, error) {
 	fromNumber := s.getFromNumber(fromValue)
 	if statusURL != "" {
 		err := validate.URL("StatusCallback", statusURL)
@@ -97,9 +98,14 @@ func (s *Server) sendSMS(fromValue, to, body, statusURL, destURL string) (*SMS, 
 	s.messages[sms.msg.SID] = sms
 	s.mx.Unlock()
 
-	s.smsInCh <- sms
-
-	return sms, nil
+	select {
+	case s.smsInCh <- sms:
+		return sms, nil
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	case <-s.shutdown:
+		return nil, context.Canceled
+	}
 }
 
 func (s *Server) serveNewMessage(w http.ResponseWriter, req *http.Request) {
@@ -108,7 +114,7 @@ func (s *Server) serveNewMessage(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 
-	sms, err := s.sendSMS(req.FormValue("From"), req.FormValue("To"), req.FormValue("Body"), req.FormValue("StatusCallback"), "")
+	sms, err := s.sendSMS(req.Context(), req.FormValue("From"), req.FormValue("To"), req.FormValue("Body"), req.FormValue("StatusCallback"), "")
 
 	if e := (twilio.Exception{}); errors.As(err, &e) {
 		apiError(400, w, &e)
@@ -166,7 +172,7 @@ func (sms *SMS) updateStatus(stat twilio.MessageStatus) {
 	// attempt post to status callback
 	_, err := sms.s.post(sms.statusURL, sms.values(false))
 	if err != nil {
-		sms.s.errs <- err
+		sms.s.reportError(err)
 	}
 }
 
@@ -215,14 +221,17 @@ func (s *Server) SendSMS(from, to, body string) error {
 		return fmt.Errorf(`unknown/unregistered destination (to) number "%s"`, to)
 	}
 
-	sms, err := s.sendSMS(from, to, body, "", cbURL)
+	sms, err := s.sendSMS(s.ctx, from, to, body, "", cbURL)
 	if err != nil {
 		return err
 	}
 
-	<-sms.doneCh
-
-	return nil
+	select {
+	case <-sms.doneCh:
+		return nil
+	case <-s.shutdown:
+		return context.Canceled
+	}
 }
 
 func (sms *SMS) process() {
@@ -245,7 +254,7 @@ func (sms *SMS) process() {
 		// inbound SMS
 		_, err := sms.s.post(sms.destURL, sms.values(true))
 		if err != nil {
-			sms.s.errs <- err
+			sms.s.reportError(err)
 			sms.updateStatus(twilio.MessageStatusUndelivered)
 		} else {
 			sms.updateStatus(twilio.MessageStatusDelivered)

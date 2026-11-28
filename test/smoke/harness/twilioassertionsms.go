@@ -14,7 +14,7 @@ var _ ExpectedSMS = &twilioAssertionSMS{}
 func (sms *twilioAssertionSMS) ThenReply(body string) SMSReply {
 	err := sms.Server.SendSMS(sms.To(), sms.From(), body)
 	if err != nil {
-		sms.t.Fatalf("send SMS: from %s: %v", sms.formatNumber(sms.To()), err)
+		sms.t.Fatalf("reply to Twilio SMS: %s", safeRequestError(err))
 	}
 	return sms
 }

@@ -37,11 +37,12 @@ func TestHarnessCloseLifecycle(t *testing.T) {
 				}
 				return nil
 			}),
-			dropDatabase: func(ctx context.Context) {
+			dropDatabase: func(ctx context.Context) error {
 				if ctx.Err() != nil {
 					t.Error("drop received an expired context")
 				}
 				fmt.Println("drop attempted")
+				return nil
 			},
 		}
 		if mode == "diagnostic-close-error" {

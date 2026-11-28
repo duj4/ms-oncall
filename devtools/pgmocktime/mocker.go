@@ -3,7 +3,6 @@ package pgmocktime
 import (
 	"context"
 	"fmt"
-	"log"
 	"sync"
 	"time"
 
@@ -31,6 +30,7 @@ func New(ctx context.Context, dbURL string) (*Mocker, error) {
 	var dbName string
 	err = db.QueryRow(ctx, `SELECT current_database()`).Scan(&dbName)
 	if err != nil {
+		db.Close()
 		return nil, fmt.Errorf("select current time: %w", err)
 	}
 
@@ -39,7 +39,6 @@ func New(ctx context.Context, dbURL string) (*Mocker, error) {
 
 func (m *Mocker) exec(ctx context.Context, queryFormat string, args ...interface{}) {
 	if m.err != nil {
-		log.Println("skipping", queryFormat, args)
 		return
 	}
 
@@ -104,7 +103,6 @@ func (m *Mocker) Inject(ctx context.Context) error {
 
 	m.exec(ctx, `alter database %s set search_path = "$user", public, %s, pg_catalog`, m.safeDB(), m.safeSchema())
 	if m.err != nil {
-		log.Println("skipping", m.err)
 		return m.readErr("inject")
 	}
 

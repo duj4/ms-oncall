@@ -2,6 +2,7 @@ package mockslack
 
 import (
 	"bytes"
+	"context"
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/json"
@@ -130,6 +131,11 @@ func (s *Server) ServeActionResponse(w http.ResponseWriter, r *http.Request) {
 
 // PerformActionAs will perform the action as the given user.
 func (s *Server) PerformActionAs(userID string, a Action) error {
+	return s.PerformActionAsContext(context.Background(), userID, a)
+}
+
+// PerformActionAsContext performs the signed callback with a caller-owned deadline.
+func (s *Server) PerformActionAsContext(ctx context.Context, userID string, a Action) error {
 	usr := s.user(userID)
 	if usr == nil {
 		return errors.New("invalid Slack user ID")
@@ -181,7 +187,7 @@ func (s *Server) PerformActionAs(userID string, a Action) error {
 	v.Set("payload", string(data))
 	data = []byte(v.Encode())
 
-	req, err := http.NewRequest("POST", app.ActionURL, bytes.NewReader(data))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, app.ActionURL, bytes.NewReader(data))
 	if err != nil {
 		return fmt.Errorf("create action request: %w", err)
 	}

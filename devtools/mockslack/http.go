@@ -18,7 +18,7 @@ func respondWith(w http.ResponseWriter, data interface{}) {
 	w.Header().Set("content-type", "application/json")
 	err := json.NewEncoder(w).Encode(data)
 	if err != nil {
-		log.Println("ERROR:", err)
+		log.Print("Slack mock response write failed")
 	}
 }
 

@@ -62,7 +62,7 @@ func (s *Server) loginMiddleware(next http.HandlerFunc) http.HandlerFunc {
 		// show login
 		err := loginPage.Execute(w, renderContext)
 		if err != nil {
-			log.Println("ERROR:", err)
+			log.Print("Slack mock login response write failed")
 		}
 	}
 }

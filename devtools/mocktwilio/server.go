@@ -1,6 +1,7 @@
 package mocktwilio
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -52,7 +53,10 @@ type Server struct {
 
 	mux *http.ServeMux
 
-	shutdown chan struct{}
+	shutdown  chan struct{}
+	ctx       context.Context
+	cancel    context.CancelFunc
+	closeOnce sync.Once
 
 	sidSeq uint64
 
@@ -67,7 +71,10 @@ func NewServer(cfg Config) *Server {
 	if cfg.MinQueueTime == 0 {
 		cfg.MinQueueTime = 100 * time.Millisecond
 	}
+	ctx, cancel := context.WithCancel(context.Background())
 	s := &Server{
+		ctx:         ctx,
+		cancel:      cancel,
 		cfg:         cfg,
 		callbacks:   make(map[string]string),
 		mux:         http.NewServeMux(),
@@ -104,8 +111,16 @@ func (s *Server) Errors() chan error {
 	return s.errs
 }
 
+const callbackTimeout = 5 * time.Second
+
 func (s *Server) post(url string, v url.Values) ([]byte, error) {
-	req, err := http.NewRequest("POST", url, strings.NewReader(v.Encode()))
+	ctx, cancel := context.WithTimeout(s.ctx, callbackTimeout)
+	defer cancel()
+	return s.postWithin(ctx, url, v)
+}
+
+func (s *Server) postWithin(ctx context.Context, url string, v url.Values) ([]byte, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, strings.NewReader(v.Encode()))
 	if err != nil {
 		return nil, err
 	}
@@ -115,10 +130,10 @@ func (s *Server) post(url string, v url.Values) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
+	defer resp.Body.Close()
 	if resp.StatusCode/100 != 2 {
 		return nil, errors.Errorf("non-2xx response: %s", resp.Status)
 	}
-	defer resp.Body.Close()
 
 	data, err := io.ReadAll(resp.Body)
 	if err != nil {
@@ -138,8 +153,18 @@ func (s *Server) id(prefix string) string {
 
 // Close will shutdown the server loop.
 func (s *Server) Close() {
-	close(s.shutdown)
+	s.closeOnce.Do(func() {
+		close(s.shutdown)
+		s.cancel()
+	})
 	s.workers.Wait()
+}
+
+func (s *Server) reportError(err error) {
+	select {
+	case s.errs <- err:
+	case <-s.shutdown:
+	}
 }
 
 // wait will wait the specified amount of time, but return

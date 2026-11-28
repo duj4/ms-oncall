@@ -93,7 +93,7 @@ func (h *Harness) watchBackendLogs(r io.Reader) {
 			// writers don't block forever. Without this, a parse failure here
 			// can deadlock app startup/shutdown.
 			if !h.isClosing() {
-				h.t.Error("failed to read JSON logs (details withheld)")
+				h.backendDiagnostic(true, "failed to read JSON logs (details withheld)")
 			}
 			_, _ = io.Copy(io.Discard, r)
 			return
@@ -111,7 +111,7 @@ func (h *Harness) watchBackendLogs(r io.Reader) {
 			URL          string
 		}
 		if err := json.Unmarshal(raw, &entry); err != nil {
-			h.t.Log("Backend: failed to parse log entry (details withheld)")
+			h.backendDiagnostic(false, "Backend: failed to parse log entry (details withheld)")
 			continue
 		}
 
@@ -128,12 +128,31 @@ func (h *Harness) watchBackendLogs(r io.Reader) {
 				// ignore printed SQL errors
 				continue
 			}
-			h.t.Errorf("Backend: %s: %s", safeBackendLevel(entry.Level), safeBackendError(entry.Error))
+			h.backendDiagnostic(true, "Backend: %s: %s", safeBackendLevel(entry.Level), safeBackendError(entry.Error))
 			continue
 		} else {
-			h.t.Logf("Backend: %s: %s", safeBackendLevel(entry.Level), safeBackendError(entry.Error))
+			h.backendDiagnostic(false, "Backend: %s: %s", safeBackendLevel(entry.Level), safeBackendError(entry.Error))
 		}
 	}
+}
+
+func (h *Harness) backendDiagnostic(fail bool, format string, args ...any) {
+	h.backendDiagnostics.Lock()
+	defer h.backendDiagnostics.Unlock()
+	if h.diagnosticsEnded {
+		return
+	}
+	if fail {
+		h.t.Errorf(format, args...)
+		return
+	}
+	h.t.Logf(format, args...)
+}
+
+func (h *Harness) endBackendDiagnostics() {
+	h.backendDiagnostics.Lock()
+	defer h.backendDiagnostics.Unlock()
+	h.diagnosticsEnded = true
 }
 
 // Free-form backend fields (including msg, Source and raw JSON) can contain a

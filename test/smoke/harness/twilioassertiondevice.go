@@ -1,6 +1,8 @@
 package harness
 
 import (
+	"context"
+	"errors"
 	"github.com/target/goalert/devtools/mocktwilio"
 )
 
@@ -19,9 +21,11 @@ func (dev *twilioAssertionDevice) _expectVoice(keywords ...string) *twilioAssert
 	defer dev.mx.Unlock()
 
 	m := dev.newMatcher(keywords)
+	ctx, stop := context.WithTimeout(context.Background(), twilioActionTimeout)
+	defer stop()
 
 	for i, call := range dev.calls {
-		if !m.match(call) {
+		if !m.matchVoice(dev.t, ctx, call) {
 			continue
 		}
 
@@ -36,11 +40,15 @@ func (dev *twilioAssertionDevice) _expectVoice(keywords ...string) *twilioAssert
 		var call *mocktwilio.VoiceCall
 		select {
 		case call = <-dev.VoiceCalls():
-		case msg := <-timeout:
-			dev.t.Fatalf("Twilio: timeout after %s waiting for voice call to %s with keywords: %v", msg, dev.formatNumber(dev.number), keywords)
+		case err := <-timeout:
+			if errors.Is(err, context.DeadlineExceeded) {
+				dev.t.Fatal("Twilio: timeout waiting for voice call")
+			}
+			requireDBNoError(dev.t, err, "wait for Twilio voice call")
+			dev.t.Fatal("Twilio wait ended")
 		}
-		dev.t.Logf("received voice call to %s: %s", dev.formatNumber(call.To()), call.Body())
-		if !m.match(call) {
+		dev.t.Log("received Twilio voice call")
+		if !m.matchVoice(dev.t, ctx, call) {
 			dev.calls = append(dev.calls, call)
 			continue
 		}
@@ -73,10 +81,14 @@ func (dev *twilioAssertionDevice) _expectSMS(includePrev bool, keywords ...strin
 		var sms *mocktwilio.SMS
 		select {
 		case sms = <-dev.SMS():
-		case msg := <-timeout:
-			dev.t.Fatalf("Twilio: timeout after %s waiting for an SMS to %s with keywords: %v", msg, dev.formatNumber(dev.number), keywords)
+		case err := <-timeout:
+			if errors.Is(err, context.DeadlineExceeded) {
+				dev.t.Fatal("Twilio: timeout waiting for SMS")
+			}
+			requireDBNoError(dev.t, err, "wait for Twilio SMS")
+			dev.t.Fatal("Twilio wait ended")
 		}
-		dev.t.Logf("received SMS to %s: %s", dev.formatNumber(sms.To()), sms.Body())
+		dev.t.Log("received Twilio SMS")
 		if !m.match(sms) {
 			dev.messages = append(dev.messages, sms)
 			continue
@@ -119,14 +131,18 @@ func (dev *twilioAssertionDevice) ExpectVoice(keywords ...string) ExpectedCall {
 func (dev *twilioAssertionDevice) RejectVoice(keywords ...string) {
 	dev.t.Helper()
 	call := dev._expectVoice(keywords...)
-	call.Reject()
+	ctx, cancel := context.WithTimeout(context.Background(), twilioActionTimeout)
+	defer cancel()
+	if err := call.RejectContext(ctx); err != nil {
+		dev.t.Fatalf("reject Twilio voice call: %s", safeRequestError(err))
+	}
 }
 
 func (dev *twilioAssertionDevice) SendSMS(body string) {
 	dev.t.Helper()
 	err := dev.Server.SendSMS(dev.number, dev.sendSMSDest, body)
 	if err != nil {
-		dev.t.Fatalf("send SMS: from %s: %v", dev.formatNumber(dev.number), err)
+		dev.t.Fatalf("send Twilio SMS: %s", safeRequestError(err))
 	}
 }
 

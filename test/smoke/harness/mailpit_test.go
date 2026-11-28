@@ -154,8 +154,8 @@ func TestNewMailpitStartupFailure(t *testing.T) {
 	if strings.Contains(string(output), "synthetic-mailpit-auth-sentinel") {
 		t.Fatal("Mailpit startup output contained the synthetic credential marker")
 	}
-	require.Contains(t, string(output), "mailpit exited before readiness")
-	require.Contains(t, string(output), "process output withheld")
+	require.True(t, strings.Contains(string(output), "mailpit exited before readiness"), "missing Mailpit readiness diagnostic")
+	require.True(t, strings.Contains(string(output), "process output withheld"), "missing Mailpit output policy diagnostic")
 	entries, err := os.ReadDir(dir)
 	require.NoError(t, err)
 	assert.Empty(t, entries, "readiness failure must remove owned storage")
@@ -176,7 +176,7 @@ func testMailpitMessages(t *testing.T, mp *mailpit) {
 	}, 5*time.Second, 100*time.Millisecond, "expected to find email to foo@bar.com containing 'World'")
 	if !found {
 		msgs := mp.UnreadMessages()
-		t.Fatalf("timeout waiting for email; Got:\n%v", msgs)
+		t.Fatalf("timeout waiting for email; unread messages: %d", len(msgs))
 	}
 
 	found = mp.ReadMessage("foo@bar.com", "World")

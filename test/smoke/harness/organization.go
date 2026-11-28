@@ -83,12 +83,12 @@ func (h *Harness) ensureSmokeOrganization() {
 		&timeZone,
 	)
 	requireDBNoError(h.t, err, "read smoke NormalOrganization fixture")
-	require.Equal(h.t, "NORMAL", classification)
-	require.Equal(h.t, smokeOrganizationDisplayName, displayName)
-	require.Equal(h.t, smokeOrganizationCanonicalName, canonicalName)
-	require.Equal(h.t, "NORMAL", subtypeClassification)
-	require.Equal(h.t, smokeOrganizationCorporateMappingKey, mappingKey)
-	require.Equal(h.t, smokeOrganizationTimeZone, timeZone)
+	require.True(h.t, classification == "NORMAL", "smoke Organization classification differs")
+	require.True(h.t, smokeOrganizationDisplayName == displayName, "smoke Organization displayName differs")
+	require.True(h.t, smokeOrganizationCanonicalName == canonicalName, "smoke Organization canonicalName differs")
+	require.True(h.t, subtypeClassification == "NORMAL", "smoke Organization subtypeClassification differs")
+	require.True(h.t, smokeOrganizationCorporateMappingKey == mappingKey, "smoke Organization mappingKey differs")
+	require.True(h.t, smokeOrganizationTimeZone == timeZone, "smoke Organization timeZone differs")
 	requireDBNoError(h.t, tx.Commit(ctx), "commit smoke Organization fixture")
 }
 
