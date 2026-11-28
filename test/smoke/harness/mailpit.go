@@ -46,7 +46,6 @@ func newMailpit(t *testing.T) (mp *mailpit) {
 	_, file, _, ok := runtime.Caller(0)
 	require.True(t, ok, "expected to find caller")
 
-	var output bytes.Buffer
 	cmdpath := filepath.Join(filepath.Dir(file), "../../../bin/tools/mailpit")
 
 	// Keep SQLite (including WAL/SHM) and any child-created temporary files
@@ -57,7 +56,7 @@ func newMailpit(t *testing.T) (mp *mailpit) {
 	database := filepath.Join(dir, "mailpit.db")
 	cmd := exec.Command(cmdpath, "-s", addrs[0], "-l", addrs[1], "--allow-internal-http-requests", "--database", database)
 	cmd.Env = append(os.Environ(), "TMPDIR="+dir, "TMP="+dir, "TEMP="+dir)
-	cmd.Stdout, cmd.Stderr = &output, &output
+	cmd.Stdout, cmd.Stderr = io.Discard, io.Discard
 	cmd.WaitDelay = mailpitStopTimeout
 	done := make(chan struct{})
 	var waitErr error // Read only after done closes, including output/ProcessState.
@@ -115,14 +114,6 @@ func newMailpit(t *testing.T) (mp *mailpit) {
 		if err := cleanup(); err != nil {
 			t.Errorf("stop mailpit: %v", err)
 		}
-		if t.Failed() {
-			select {
-			case <-done:
-				t.Log(output.String())
-			default:
-				// The output writer may still be running; do not race with it.
-			}
-		}
 	})
 	go func() {
 		waitErr = cmd.Wait() // The sole reaper, also observes early startup exit.
@@ -145,7 +136,7 @@ func newMailpit(t *testing.T) (mp *mailpit) {
 	for {
 		select {
 		case <-done:
-			t.Fatalf("mailpit exited before readiness: %v\n%s", waitErr, output.String())
+			t.Fatalf("mailpit exited before readiness: %v (process output withheld)", waitErr)
 		case <-timer.C:
 			t.Fatal("expected to find mailpit listening on ports")
 		case <-ticker.C:
@@ -163,21 +154,32 @@ func doJSON(t *testing.T, method, url string, reqBody, respBody any) {
 	if reqBody != nil {
 		var err error
 		data, err = json.Marshal(reqBody)
-		require.NoError(t, err, "expected to marshal request")
+		if err != nil {
+			t.Fatal("failed to encode mailpit request (details withheld)")
+		}
 	}
 
 	req, err := http.NewRequest(method, url, bytes.NewReader(data))
-	require.NoError(t, err, "expected to create request")
+	if err != nil {
+		t.Fatal("failed to create mailpit request (details withheld)")
+	}
 
 	resp, err := http.DefaultClient.Do(req)
-	require.NoError(t, err, "expected to send request")
+	if err != nil {
+		t.Fatal("mailpit request failed (details withheld)")
+	}
+	defer resp.Body.Close()
 	data, err = io.ReadAll(resp.Body)
-	require.NoError(t, err, "expected to read response")
-	require.Equalf(t, http.StatusOK, resp.StatusCode, "expected status OK; data=\n%s", string(data))
+	if err != nil {
+		t.Fatal("failed to read mailpit response (details withheld)")
+	}
+	require.Equal(t, http.StatusOK, resp.StatusCode, "unexpected mailpit response status")
 	if respBody == nil {
 		return
 	}
-	require.NoErrorf(t, json.Unmarshal(data, respBody), "expected to unmarshal response from:\n%s", string(data))
+	if err := json.Unmarshal(data, respBody); err != nil {
+		t.Fatal("failed to decode mailpit response (details withheld)")
+	}
 }
 
 func (m *mailpit) UnreadMessages() []emailMessage {

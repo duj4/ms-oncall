@@ -2,7 +2,6 @@ package harness
 
 import (
 	"net"
-	"strings"
 	"time"
 
 	"github.com/stretchr/testify/assert"
@@ -91,7 +90,7 @@ type emailMessage struct {
 func (e *emailServer) WaitAndAssert() {
 	e.h.t.Helper()
 
-	for _, msg := range e.mp.UnreadMessages() {
-		e.h.t.Errorf("unexpected message: to=%s; body=%s", strings.Join(msg.address, ","), msg.body)
+	if count := len(e.mp.UnreadMessages()); count != 0 {
+		e.h.t.Errorf("unexpected email messages: %d (details withheld)", count)
 	}
 }

@@ -13,8 +13,6 @@ import (
 	"net/smtp"
 	"net/url"
 	"os"
-	"path/filepath"
-	"reflect"
 	"sort"
 	"strings"
 	"sync"
@@ -35,7 +33,6 @@ import (
 	"github.com/target/goalert/config"
 	"github.com/target/goalert/devtools/mockslack"
 	"github.com/target/goalert/devtools/mocktwilio"
-	"github.com/target/goalert/devtools/pgdump-lite"
 	"github.com/target/goalert/devtools/pgmocktime"
 	"github.com/target/goalert/expflag"
 	"github.com/target/goalert/migrate"
@@ -162,9 +159,14 @@ type Harness struct {
 	ignoreErrors          []string
 	expectedBackendErrors []*expectedBackendError
 
-	backend     *app.App
-	backendLogs io.Closer
-	logsDone    chan struct{}
+	backend         *app.App
+	backendLogs     io.Closer
+	logsDone        chan struct{}
+	backendDone     chan struct{}
+	started         bool
+	shutdownBackend func(context.Context) error
+	dropDatabase    func(context.Context)
+	closeOnce       sync.Once
 
 	dbURL  string
 	dbName string
@@ -253,29 +255,29 @@ func NewStoppedHarnessWithFlags(t *testing.T, initSQL string, sqlData interface{
 
 	t.Logf("created test database %q", name)
 
+	h := &Harness{t: t, dbName: name, dbURL: DBURL(name)}
+	h.dropDatabase = h.dropSmokeDatabase
+	ready := false
+	defer func() {
+		if !ready {
+			h.closeResources()
+		}
+	}()
+
 	twCfg := mocktwilio.Config{
 		AuthToken:    twilioAuthToken,
 		AccountSID:   twilioAccountSID,
 		MinQueueTime: 100 * time.Millisecond, // until we have a stateless backend for answering calls
 	}
 
-	pgTime, err := pgmocktime.New(ctx, DBURL(name))
+	h.pgTime, err = pgmocktime.New(ctx, h.dbURL)
 	requireDBNoError(t, err, "create pgmocktime")
 
-	h := &Harness{
-		uuidG:    NewDataGen(t, "UUID", DataGenFunc(GenUUID)),
-		phoneCCG: NewDataGen(t, "Phone", DataGenArgFunc(GenPhoneCC)),
-		emailG:   NewDataGen(t, "Email", DataGenFunc(func() string { return GenUUID() + "@example.com" })),
-		dbName:   name,
-		dbURL:    DBURL(name),
-		pgTime:   pgTime,
-
-		gqlSessions: make(map[string]string),
-
-		expFlags: expFlags,
-
-		t: t,
-	}
+	h.uuidG = NewDataGen(t, "UUID", DataGenFunc(GenUUID))
+	h.phoneCCG = NewDataGen(t, "Phone", DataGenArgFunc(GenPhoneCC))
+	h.emailG = NewDataGen(t, "Email", DataGenFunc(func() string { return GenUUID() + "@example.com" }))
+	h.gqlSessions = make(map[string]string)
+	h.expFlags = expFlags
 	h.email = newEmailServer(h)
 
 	h.tw = newTwilioAssertionAPI(func() {
@@ -303,6 +305,7 @@ func NewStoppedHarnessWithFlags(t *testing.T, initSQL string, sqlData interface{
 	h.execQuery(initSQL, sqlData)
 	h.ensureSmokeUserOrganizationAssignments()
 
+	ready = true
 	return h
 }
 
@@ -313,6 +316,11 @@ func (h *Harness) Start() {
 
 func (h *Harness) StartWithAppCfgHook(fn func(*app.Config)) {
 	h.t.Helper()
+	defer func() {
+		if !h.started {
+			h.closeResources()
+		}
+	}()
 
 	var cfg config.Config
 	cfg.General.DisableMessageBundles = true
@@ -393,14 +401,24 @@ func (h *Harness) StartWithAppCfgHook(fn func(*app.Config)) {
 
 	h.backend, err = app.NewApp(appCfg, h.appPool)
 	requireDBNoError(h.t, err, "start backend")
+	h.shutdownBackend = h.backend.Shutdown
 	h.TwilioNumber("") // register default number
 	h.slack.SetActionURL(h.slackApp.ClientID, h.backend.URL()+"/api/v2/slack/message-action")
 
+	h.runBackend(ctx)
+}
+
+func (h *Harness) runBackend(ctx context.Context) {
+	h.t.Helper()
+	backend := h.backend
+	done := make(chan struct{})
+	h.backendDone = done
 	go func() {
-		assertDBNoError(h.t, h.backend.Run(context.Background()), "run backend") // cannot fail immediately from a background goroutine
+		defer close(done)
+		assertDBNoError(h.t, backend.Run(context.Background()), "run backend")
 	}()
-	err = h.backend.WaitForStartup(ctx)
-	requireDBNoError(h.t, err, "start backend")
+	requireDBNoError(h.t, backend.WaitForStartup(ctx), "start backend")
+	h.started = true
 }
 
 // RestartGoAlertWithConfig will restart the backend with the provided config.
@@ -419,20 +437,18 @@ func (h *Harness) RestartGoAlertWithAppCfgHook(reconfig func(*app.Config)) {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 
-	err := h.backend.Shutdown(ctx)
-	assertDBNoError(h.t, err, "shutdown backend cleanly")
+	h.stopBackend(ctx)
+	h.started = false
 
 	h.t.Logf("Restarting backend")
 	reconfig(&h.appCfg)
-	h.backend, err = app.NewApp(h.appCfg, h.appPool)
+	backend, err := app.NewApp(h.appCfg, h.appPool)
 	requireDBNoError(h.t, err, "start backend")
-	h.slack.SetActionURL(h.slackApp.ClientID, h.backend.URL()+"/api/v2/slack/message-action")
+	h.backend = backend
+	h.shutdownBackend = backend.Shutdown
+	h.slack.SetActionURL(h.slackApp.ClientID, backend.URL()+"/api/v2/slack/message-action")
 
-	go func() {
-		assertDBNoError(h.t, h.backend.Run(context.Background()), "run backend") // cannot fail immediately from a background goroutine
-	}()
-	err = h.backend.WaitForStartup(ctx)
-	requireDBNoError(h.t, err, "start backend")
+	h.runBackend(ctx)
 
 	h.t.Logf("Backend restarted")
 }
@@ -672,91 +688,101 @@ func (h *Harness) isClosing() bool {
 	return h.closing
 }
 
-func (h *Harness) dumpDB() {
-	testName := reflect.ValueOf(h.t).Elem().FieldByName("name").String()
-	file := filepath.Join("smoketest_db_dump", testName+".sql")
-	file, err := filepath.Abs(file)
-	if err != nil {
-		h.t.Fatalf("failed to get abs dump path: %v", err)
-	}
-	if err := os.MkdirAll(filepath.Dir(file), 0o755); err != nil {
-		h.t.Fatalf("failed to create abs dump path: %v", err)
-	}
-
-	conn, err := pgx.Connect(context.Background(), h.dbURL)
-	requireDBNoError(h.t, err, "connect to dump database")
-	defer conn.Close(context.Background())
-
-	var t time.Time
-	err = conn.QueryRow(context.Background(), "select now()").Scan(&t)
-	requireDBNoError(h.t, err, "read dump timestamp")
-
-	fd, err := os.Create(file)
-	if err != nil {
-		h.t.Fatalf("failed to open dump file: %v", err)
-	}
-	defer fd.Close()
-
-	err = pgdump.DumpData(context.Background(), conn, fd, nil)
-	assertDBNoError(h.t, err, "dump database")
-
-	_, err = fmt.Fprintf(fd, "\n-- Last Timestamp: %s\n", t.Format(time.RFC3339Nano))
-	if err != nil {
-		h.t.Fatalf("failed to open DB dump: %v", err)
-	}
-}
-
-// Close terminates any background processes, and drops the testing database.
-// It should be called at the end of all tests (usually with `defer h.Close()`).
+// Close checks for unexpected notifications and releases the Harness resources.
+// Use defer h.Close() to release them during test failure or panic as well.
 func (h *Harness) Close() {
 	h.t.Helper()
-	if recErr := recover(); recErr != nil {
-		defer panic(recErr)
+	primaryPanic := recover()
+	if primaryPanic != nil {
+		defer panic(primaryPanic)
 	}
+	defer h.closeResources()
 
-	// Deferred so it still runs if a later WaitAndAssert or Shutdown call
-	// triggers Goexit (e.g. via t.Fatalf). Closes the log pipe writer and
-	// blocks until watchBackendLogs has drained, preventing it from calling
-	// t.Logf after the test has been marked complete.
-	defer func() {
-		h.mx.Lock()
-		h.closing = true
-		h.mx.Unlock()
-		if h.backendLogs != nil {
-			h.backendLogs.Close()
-		}
-		if h.logsDone != nil {
-			<-h.logsDone
-		}
-	}()
-
-	h.dumpDB() // early as possible
-
-	// If backend startup never completed, Engine is nil and Trigger would panic;
-	// skip assertions that depend on driving engine cycles.
-	if h.backend != nil && h.backend.Engine != nil {
+	if primaryPanic == nil && h.started && !h.t.Failed() {
 		h.tw.WaitAndAssert(h.t)
 		h.slack.WaitAndAssert()
 		h.email.WaitAndAssert()
 	}
+}
 
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
-	err := h.backend.Shutdown(ctx)
-	assertDBNoError(h.t, err, "shutdown backend cleanly")
+func (h *Harness) closeResources() {
+	h.t.Helper()
+	h.closeOnce.Do(func() {
+		h.started = false
+		// A separate timeout lets the ordinary DROP run even after an expired
+		// shutdown deadline. Never force-drop a database with active sessions.
+		if h.dropDatabase != nil {
+			defer func() {
+				ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+				defer cancel()
+				h.dropDatabase(ctx)
+			}()
+		}
+		defer h.closeBackendLogs()
 
-	h.slackS.Close()
-	h.twS.Close()
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		h.stopBackend(ctx)
 
-	h.tw.Close()
+		if h.slackS != nil {
+			h.slackS.Close()
+		}
+		if h.twS != nil {
+			h.twS.Close()
+		}
+		if h.tw != nil {
+			h.tw.Close()
+		}
+		if h.pgTime != nil {
+			h.pgTime.Close()
+		}
+		if h.appPool != nil {
+			h.appPool.Close()
+		}
+	})
+}
 
-	h.pgTime.Close()
+func (h *Harness) stopBackend(ctx context.Context) {
+	h.t.Helper()
+	if h.shutdownBackend != nil {
+		assertDBNoError(h.t, h.shutdownBackend(ctx), "shutdown backend cleanly")
+	}
+	if h.backendDone != nil {
+		select {
+		case <-h.backendDone:
+		case <-ctx.Done():
+			assertDBNoError(h.t, ctx.Err(), "wait for backend to exit")
+		}
+	}
+}
 
-	h.appPool.Close()
+func (h *Harness) closeBackendLogs() {
+	h.t.Helper()
+	h.mx.Lock()
+	h.closing = true
+	h.mx.Unlock()
+	if h.backendLogs != nil && h.backendLogs.Close() != nil {
+		h.t.Error("close backend log writer: I/O error (details withheld)")
+	}
+	if h.logsDone != nil {
+		timer := time.NewTimer(5 * time.Second)
+		defer timer.Stop()
+		select {
+		case <-h.logsDone:
+		case <-timer.C:
+			h.t.Error("timed out draining backend logs")
+		}
+	}
+}
 
+func (h *Harness) dropSmokeDatabase(ctx context.Context) {
+	h.t.Helper()
 	conn, err := pgx.Connect(ctx, DBURL(""))
-	assertDBNoError(h.t, err, "connect to drop database")
-	defer conn.Close(ctx)
+	if err != nil {
+		assertDBNoError(h.t, err, "connect to drop database")
+		return
+	}
+	defer func() { assertDBNoError(h.t, conn.Close(ctx), "close drop database connection") }()
 	_, err = conn.Exec(ctx, "drop database "+sqlutil.QuoteID(h.dbName))
 	assertDBNoError(h.t, err, "drop database")
 }

@@ -108,13 +108,13 @@ func (tw *twilioAssertionAPI) WaitAndAssert(t *testing.T) {
 		if tw.ignoredSMS.match(sms) {
 			continue
 		}
-		t.Fatalf("found unexpected SMS to %s: %s", tw.formatNumber(sms.To()), sms.Body())
+		t.Fatal("found unexpected SMS (details withheld)")
 	}
 	for _, call := range tw.calls {
 		if tw.ignoredVoice.match(call) {
 			continue
 		}
-		t.Fatalf("found unexpected voice call to %s: %s", tw.formatNumber(call.To()), call.Body())
+		t.Fatal("found unexpected voice call (details withheld)")
 	}
 
 	timeout, cancel := tw.triggerTimeout()
@@ -127,14 +127,14 @@ waitLoop:
 				sms.Accept()
 				continue
 			}
-			t.Fatalf("got unexpected SMS to %s: %s", tw.formatNumber(sms.To()), sms.Body())
+			t.Fatal("got unexpected SMS (details withheld)")
 		case call := <-tw.VoiceCalls():
 			if tw.ignoredVoice.match(call) {
 				call.Accept()
 				call.Hangup()
 				continue
 			}
-			t.Fatalf("got unexpected voice call to %s: %s", tw.formatNumber(call.To()), call.Body())
+			t.Fatal("got unexpected voice call (details withheld)")
 		case <-timeout:
 			break waitLoop
 		}

@@ -145,18 +145,20 @@ func TestNewMailpitStartupFailure(t *testing.T) {
 	defer cancel()
 	cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestNewMailpitStartupFailure$", "-test.v", "-test.timeout=15s")
 	cmd.Env = append(os.Environ(), marker+"=1", "TMPDIR="+dir, "TMP="+dir, "TEMP="+dir,
-		"MP_SMTP_AUTH_FILE="+filepath.Join(dir, "missing-auth-file"))
+		"MP_SMTP_AUTH_FILE="+filepath.Join(dir, "synthetic-mailpit-auth-sentinel"))
 	output, err := cmd.CombinedOutput()
 	require.NoError(t, ctx.Err(), "startup failure must not wait for readiness timeout")
 	var exitErr *exec.ExitError
 	require.ErrorAs(t, err, &exitErr)
 	require.Equal(t, 1, exitErr.ExitCode())
+	if strings.Contains(string(output), "synthetic-mailpit-auth-sentinel") {
+		t.Fatal("Mailpit startup output contained the synthetic credential marker")
+	}
 	require.Contains(t, string(output), "mailpit exited before readiness")
-	require.Contains(t, string(output), "missing-auth-file", "preserve startup diagnostics")
+	require.Contains(t, string(output), "process output withheld")
 	entries, err := os.ReadDir(dir)
 	require.NoError(t, err)
 	assert.Empty(t, entries, "readiness failure must remove owned storage")
-	t.Logf("expected startup failure diagnostics:\n%s", output)
 }
 
 func testMailpitMessages(t *testing.T, mp *mailpit) {

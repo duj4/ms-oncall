@@ -316,13 +316,11 @@ func (ch *slackChannel) expectMessageFunc(desc string, test func(mockslack.Messa
 func (ch *slackChannel) hasUnexpectedMessages() bool {
 	ch.h.t.Helper()
 
-	var hasFailure bool
-	for _, msg := range ch.h.slack.Messages(ch.id) {
-		ch.h.t.Errorf("unexpected slack message: Channel=%s; ID=%s; Text=%s", ch.name, ch.id, msg.Text)
-		hasFailure = true
+	count := len(ch.h.slack.Messages(ch.id))
+	if count != 0 {
+		ch.h.t.Errorf("unexpected Slack messages: %d (details withheld)", count)
 	}
-
-	return hasFailure
+	return count != 0
 }
 
 func (msg *slackMessage) AssertColor(color string) {

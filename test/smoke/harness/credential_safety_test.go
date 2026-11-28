@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -174,8 +175,10 @@ func TestHarnessCredentialOutput(t *testing.T) {
 			h.ensureSmokeUserOrganizationAssignments()
 		case "query":
 			h.execQuery("-- "+dsn, nil)
-		case "dump":
-			h.dumpDB()
+		case "close-drop":
+			h.logsDone = nil
+			h.dropDatabase = h.dropSmokeDatabase
+			h.Close()
 		case "migration":
 			h.Migrate("")
 		case "debug":
@@ -208,6 +211,8 @@ func TestHarnessCredentialOutput(t *testing.T) {
 				entry = `{"level":"error","SQL":"r02_child_sql_secret","error":"` + dsn + `"}`
 			}
 			h.watchBackendLogs(strings.NewReader(entry))
+		case "watch-unknown-fields":
+			h.watchBackendLogs(strings.NewReader(`{"level":"error","error":{"Code":"28P01","Message":"` + dsn + `"},"unrecognized_table":{"integration_key":"r02_child_integration_key","session":"r02_child_session","token":"r02_child_token"},"unrecognized_column":"r02_child_unknown_column"}`))
 		case "watch-structured":
 			h.watchBackendLogs(strings.NewReader(`{"level":"error","error":{"Code":"28P01","Message":"` + dsn + `"}}`))
 		case "watch-invalid-code":
@@ -232,7 +237,7 @@ func TestHarnessCredentialOutput(t *testing.T) {
 		{"organization", "connect to install smoke Organization: invalid PostgreSQL connection configuration", true},
 		{"user-organization", "connect to install smoke user Organization assignments: invalid PostgreSQL connection configuration", true},
 		{"query", "exec query: invalid PostgreSQL connection configuration", true},
-		{"dump", "connect to dump database: invalid PostgreSQL connection configuration", true},
+		{"close-drop", "connect to drop database: invalid PostgreSQL connection configuration", true},
 		{"migration", "run migration: invalid PostgreSQL connection configuration", true},
 		{"debug", `DEBUG DB: database "smoketest_debug"`, true},
 		{"rollback", "rollback database transaction:", true},
@@ -249,6 +254,7 @@ func TestHarnessCredentialOutput(t *testing.T) {
 		{"watch-unknown", "Backend: UNKNOWN:", false},
 		{"watch-sql", "PASS", false},
 		{"watch-structured", "SQLSTATE 28P01", true},
+		{"watch-unknown-fields", "Backend: ERROR: PostgreSQL error (SQLSTATE 28P01)", true},
 		{"watch-invalid-code", "SQLSTATE unavailable", true},
 		{"watch-invalid-entry", "failed to parse log entry", false},
 		{"watch-invalid-json", "failed to read JSON logs", true},
@@ -273,19 +279,22 @@ func TestHarnessCredentialOutput(t *testing.T) {
 			if ctx.Err() != nil {
 				t.Fatal("diagnostic subprocess exceeded deadline")
 			}
+			if strings.Contains(string(output), "r02_child_") || strings.Contains(string(output), "postgres://") {
+				t.Fatal("diagnostic output contained a synthetic credential marker")
+			}
+			if _, err := os.Lstat(filepath.Join(cmd.Dir, "smoketest_db_dump")); !errors.Is(err, os.ErrNotExist) {
+				t.Fatal("diagnostic subprocess did not leave the legacy dump path absent")
+			}
 			if tc.fail {
 				var exitErr *exec.ExitError
 				if !errors.As(err, &exitErr) || exitErr.ExitCode() == 0 {
 					t.Fatal("expected intentional test failure or initialization panic")
 				}
 			} else if err != nil {
-				t.Fatalf("expected success: %s", output)
+				t.Fatal("expected successful diagnostic subprocess")
 			}
 			if !strings.Contains(string(output), tc.want) {
-				t.Fatalf("expected diagnostic %q: %s", tc.want, output)
-			}
-			if strings.Contains(string(output), "r02_child_") || strings.Contains(string(output), "postgres://") {
-				t.Fatalf("credential-bearing diagnostic: %s", output)
+				t.Fatalf("expected diagnostic %q", tc.want)
 			}
 		})
 	}
