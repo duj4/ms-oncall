@@ -522,12 +522,16 @@ func (h *Harness) IgnoreErrorsWith(substr string) {
 	h.ignoreErrors = append(h.ignoreErrors, substr)
 }
 
+const clockSQLTimeout = 15 * time.Second
+
 // Now returns the current time, as observed by the DB.
 func (h *Harness) Now() time.Time {
 	h.t.Helper()
 
+	ctx, cancel := context.WithTimeout(h.t.Context(), clockSQLTimeout)
+	defer cancel()
 	var now time.Time
-	err := h.appPool.QueryRow(context.Background(), "SELECT NOW()").Scan(&now)
+	err := h.appPool.QueryRow(ctx, "SELECT NOW()").Scan(&now)
 	requireDBNoError(h.t, err, "get now()")
 
 	return now
@@ -554,7 +558,9 @@ func (h *Harness) FastForwardToTime(t timeutil.Clock, zoneName string) {
 func (h *Harness) FastForward(d time.Duration) {
 	h.t.Helper()
 	h.t.Logf("Fast-forward %s", d.String())
-	err := h.pgTime.AdvanceTime(context.Background(), d)
+	ctx, cancel := context.WithTimeout(h.t.Context(), clockSQLTimeout)
+	defer cancel()
+	err := h.pgTime.AdvanceTime(ctx, d)
 	requireDBNoError(h.t, err, "fast-forward time")
 }
 

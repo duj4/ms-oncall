@@ -55,8 +55,12 @@ type Engine struct {
 	a   *alert.Store
 	cfg *Config
 
-	// needed to re-start river during switchover
-	runCtx context.Context
+	// The run loop owns the first River start. Closing riverInitialized
+	// hands its state to the lifecycle callbacks, which are serialized.
+	runCtx           context.Context
+	riverInitialized chan struct{}
+	riverCancel      context.CancelFunc
+	riverStopping    bool
 
 	triggerPauseCh chan *pauseReq
 }
@@ -76,12 +80,13 @@ func NewEngine(ctx context.Context, db *sql.DB, c *Config) (*Engine, error) {
 	var err error
 
 	p := &Engine{
-		cfg:            c,
-		shutdownCh:     make(chan struct{}),
-		triggerCh:      make(chan struct{}),
-		triggerPauseCh: make(chan *pauseReq),
-		runLoopExit:    make(chan struct{}),
-		cycleMonitor:   newCycleMonitor(),
+		cfg:              c,
+		shutdownCh:       make(chan struct{}),
+		triggerCh:        make(chan struct{}),
+		triggerPauseCh:   make(chan *pauseReq),
+		runLoopExit:      make(chan struct{}),
+		riverInitialized: make(chan struct{}),
+		cycleMonitor:     newCycleMonitor(),
 
 		a: c.AlertStore,
 	}
@@ -274,18 +279,26 @@ func (p *Engine) Pause(ctx context.Context) error {
 func (p *Engine) _pause(ctx context.Context) error {
 	ch := make(chan error, 1)
 
-	err := p.cfg.River.Stop(ctx)
-	if err != nil {
-		return errors.Wrap(err, "pause river")
+	if !p.cfg.DisableCycle {
+		if err := p.waitForRiverInitialization(ctx); err != nil {
+			return err
+		}
+		if err := p.stopRiver(ctx); err != nil {
+			return errors.Wrap(err, "pause river")
+		}
 	}
 
 	select {
+	case <-p.runLoopExit:
+		return lifecycle.ErrShutdown
 	case <-p.shutdownCh:
 		return errors.New("shutting down")
 	case <-ctx.Done():
 		return ctx.Err()
 	case p.triggerPauseCh <- &pauseReq{ch: ch, ctx: ctx}:
 		select {
+		case <-p.runLoopExit:
+			return lifecycle.ErrShutdown
 		case <-ctx.Done():
 			return ctx.Err()
 		case err := <-ch:
@@ -304,14 +317,23 @@ func (p *Engine) _resume(ctx context.Context) error {
 		return nil
 	}
 
-	err := p.cfg.River.QueueResume(ctx, "*", nil)
-	if err != nil {
-		return errors.Wrap(err, "resume river")
+	if err := p.waitForRiverInitialization(ctx); err != nil {
+		return err
 	}
-
-	p.startRiver()
-
-	return nil
+	if p.riverStopping {
+		// River.Stop may have canceled fetch before returning an error.
+		// Finish joining that generation before Start can accept new work.
+		if err := p.stopRiver(ctx); err != nil {
+			return errors.Wrap(err, "finish stopping river")
+		}
+	}
+	if p.riverCancel != nil {
+		return p.runCtx.Err()
+	}
+	if err := p.cfg.River.QueueResume(ctx, "*", nil); err != nil {
+		return errors.Wrap(err, "resume river queues")
+	}
+	return errors.Wrap(p.startRiver(ctx), "start river")
 }
 
 // Run will being the engine loop.
@@ -336,7 +358,7 @@ func (p *Engine) _shutdown(ctx context.Context) (err error) {
 		return ctx.Err()
 	}
 	if !p.cfg.DisableCycle {
-		err = p.cfg.River.Stop(ctx)
+		err = p.stopRiver(ctx)
 	}
 	return err
 }
@@ -583,12 +605,53 @@ func (p *Engine) handlePause(ctx context.Context, respCh chan error) {
 	respCh <- nil
 }
 
-func (p *Engine) startRiver() {
-	ctx := p.runCtx
-	err := p.cfg.River.Start(ctx)
-	if err != nil {
-		log.Log(ctx, errors.Wrap(err, "start river"))
+func (p *Engine) waitForRiverInitialization(ctx context.Context) error {
+	select {
+	case <-p.runLoopExit:
+		return lifecycle.ErrShutdown
+	case <-p.riverInitialized:
+		return ctx.Err()
+	case <-ctx.Done():
+		return ctx.Err()
 	}
+}
+
+func (p *Engine) stopRiver(ctx context.Context) error {
+	if p.riverCancel == nil {
+		return nil
+	}
+	p.riverStopping = true
+	if err := p.cfg.River.Stop(ctx); err != nil {
+		return err
+	}
+	p.riverCancel()
+	p.riverCancel = nil
+	p.riverStopping = false
+	return nil
+}
+
+func (p *Engine) startRiver(ctx context.Context) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	// River keeps the Start context for its workers. Link the startup
+	// deadline only until Start returns, then leave lifetime with Run.
+	riverCtx, cancel := context.WithCancel(p.runCtx)
+	stop := context.AfterFunc(ctx, cancel)
+	err := p.cfg.River.Start(riverCtx)
+	stop()
+	if err != nil {
+		cancel()
+		return err
+	}
+
+	p.riverCancel = cancel
+	if err := ctx.Err(); err != nil {
+		p.riverStopping = true
+		cancel()
+		return err
+	}
+	return p.runCtx.Err()
 }
 
 func (p *Engine) _run(ctx context.Context) error {
@@ -613,7 +676,12 @@ func (p *Engine) _run(ctx context.Context) error {
 	}
 
 	p.runCtx = ctx
-	p.startRiver()
+	startCtx, cancelStart := context.WithTimeout(ctx, 30*time.Second)
+	if err := p.startRiver(startCtx); err != nil {
+		log.Log(ctx, errors.Wrap(err, "start river"))
+	}
+	cancelStart()
+	close(p.riverInitialized)
 
 	dur := p.cfg.CycleTime
 	if dur == 0 {

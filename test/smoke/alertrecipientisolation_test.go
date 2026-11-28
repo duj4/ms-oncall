@@ -1,6 +1,7 @@
 package smoke
 
 import (
+	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -81,6 +82,47 @@ func t1RequireOK(t *testing.T, err error) {
 	require.True(t, err == nil, "D08 operation failed (details withheld)")
 }
 
+const t1SQLTimeout = 15 * time.Second
+
+func t1SQLContext(t *testing.T) (context.Context, context.CancelFunc) {
+	return context.WithTimeout(t.Context(), t1SQLTimeout)
+}
+
+func t1Query(t *testing.T, db *sql.DB, destination []any, query string, args ...any) {
+	t.Helper()
+	ctx, cancel := t1SQLContext(t)
+	defer cancel()
+	t1RequireOK(t, db.QueryRowContext(ctx, query, args...).Scan(destination...))
+}
+
+func t1Exec(t *testing.T, db *sql.DB, query string, args ...any) (sql.Result, error) {
+	t.Helper()
+	ctx, cancel := t1SQLContext(t)
+	defer cancel()
+	return db.ExecContext(ctx, query, args...)
+}
+
+// t1Poll runs each query synchronously under one deadline. The caller
+// cannot leave while a polling callback still holds a database connection.
+func t1Poll(ctx context.Context, interval time.Duration, check func(context.Context) (bool, error)) error {
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+	for ctx.Err() == nil {
+		ok, err := check(ctx)
+		if err != nil {
+			return err
+		}
+		if ok {
+			return ctx.Err()
+		}
+		select {
+		case <-ctx.Done():
+		case <-ticker.C:
+		}
+	}
+	return ctx.Err()
+}
+
 func t1Write(t *testing.T, name string, value t1Evidence) {
 	t.Helper()
 	root := os.Getenv("D08_T1_EVIDENCE")
@@ -106,13 +148,15 @@ func t1Snapshot(t *testing.T, db *sql.DB, label string) map[string]json.RawMessa
 	tables := []string{"organizations", "normal_organizations", "users", "user_organization_assignments", "rotations", "rotation_participants", "rotation_state", "schedules", "schedule_rules", "schedule_data", "user_overrides", "schedule_on_call_users", "escalation_policies", "escalation_policy_steps", "escalation_policy_actions", "ep_step_on_call_users", "services", "alerts", "escalation_policy_state", "notification_policy_cycles", "user_notification_rules", "user_contact_methods", "outgoing_messages", "alert_logs"}
 	state := map[string]json.RawMessage{}
 	var counts []t1TableCount
-	tx, err := db.BeginTx(t.Context(), &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true})
+	ctx, cancel := t1SQLContext(t)
+	defer cancel()
+	tx, err := db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true})
 	t1RequireOK(t, err)
 	defer func() { _ = tx.Rollback() }()
 	for _, table := range tables {
 		var raw string
 		var count int
-		t1RequireOK(t, tx.QueryRowContext(t.Context(), "SELECT coalesce(jsonb_agg(x ORDER BY x::text),'[]'::jsonb)::text, count(*) FROM (SELECT to_jsonb(t) AS x FROM "+table+" t) a").Scan(&raw, &count))
+		t1RequireOK(t, tx.QueryRowContext(ctx, "SELECT coalesce(jsonb_agg(x ORDER BY x::text),'[]'::jsonb)::text, count(*) FROM (SELECT to_jsonb(t) AS x FROM "+table+" t) a").Scan(&raw, &count))
 		counts = append(counts, t1TableCount{Table: table, Rows: count})
 		state[table] = json.RawMessage(raw)
 	}
@@ -149,7 +193,7 @@ VALUES ({{uuid "target"}},%s,'NORMAL',%s,'ORG_MEMBER','EXACTLY_ONE',now(),'d08-t
 		query = "INSERT INTO escalation_policy_actions(id,escalation_policy_step_id,user_id) VALUES($1,$2,$3)"
 		parent = h.UUID("step-a")
 	}
-	_, invalidErr := db.Exec(query, h.UUID("invalid-rel"), parent, h.UUID("missing-user"))
+	_, invalidErr := t1Exec(t, db, query, h.UUID("invalid-rel"), parent, h.UUID("missing-user"))
 	var fk *pgconn.PgError
 	require.True(t, errors.As(invalidErr, &fk), "expected D08 foreign key rejection")
 	require.True(t, fk.Code == "23503", "unexpected D08 foreign key SQLSTATE")
@@ -193,33 +237,35 @@ func t1Sink(t *testing.T, h *harness.Harness, label string) {
 }
 func t1AssertResolved(t *testing.T, h *harness.Harness, db *sql.DB, direct bool) {
 	t.Helper()
-	require.Eventually(t, func() bool {
+	ctx, cancel := t1SQLContext(t)
+	defer cancel()
+	t1RequireOK(t, t1Poll(ctx, 25*time.Millisecond, func(ctx context.Context) (bool, error) {
 		var count int
-		err := db.QueryRow("SELECT count(*) FROM ep_step_on_call_users WHERE ep_step_id=$1 AND user_id IN ($2,$3) AND end_time IS NULL", h.UUID("step-a"), h.UUID("target"), h.UUID("control")).Scan(&count)
-		return err == nil && count == 2
-	}, 15*time.Second, 25*time.Millisecond)
+		err := db.QueryRowContext(ctx, "SELECT count(*) FROM ep_step_on_call_users WHERE ep_step_id=$1 AND user_id IN ($2,$3) AND end_time IS NULL", h.UUID("step-a"), h.UUID("target"), h.UUID("control")).Scan(&count)
+		return count == 2, err
+	}))
 	if !direct {
 		var count int
-		t1RequireOK(t, db.QueryRow("SELECT count(*) FROM schedule_on_call_users WHERE schedule_id=$1 AND user_id IN ($2,$3) AND end_time IS NULL", h.UUID("sched-a"), h.UUID("target"), h.UUID("control")).Scan(&count))
+		t1Query(t, db, []any{&count}, "SELECT count(*) FROM schedule_on_call_users WHERE schedule_id=$1 AND user_id IN ($2,$3) AND end_time IS NULL", h.UUID("sched-a"), h.UUID("target"), h.UUID("control"))
 		require.Equal(t, 2, count)
 	}
 }
 func t1Unrelated(t *testing.T, h *harness.Harness, db *sql.DB) string {
 	t.Helper()
 	var raw string
-	t1RequireOK(t, db.QueryRow(`SELECT jsonb_build_object('organization',(SELECT to_jsonb(o) FROM organizations o WHERE id=$1),'normal',(SELECT to_jsonb(n) FROM normal_organizations n WHERE organization_id=$1),'service',(SELECT to_jsonb(s) FROM services s WHERE id=$2),'policy',(SELECT to_jsonb(p) FROM escalation_policies p WHERE id=$3),'alerts',(SELECT coalesce(jsonb_agg(a),'[]') FROM alerts a WHERE service_id=$2))::text`, h.UUID("org-b"), h.UUID("svc-b"), h.UUID("ep-b")).Scan(&raw))
+	t1Query(t, db, []any{&raw}, `SELECT jsonb_build_object('organization',(SELECT to_jsonb(o) FROM organizations o WHERE id=$1),'normal',(SELECT to_jsonb(n) FROM normal_organizations n WHERE organization_id=$1),'service',(SELECT to_jsonb(s) FROM services s WHERE id=$2),'policy',(SELECT to_jsonb(p) FROM escalation_policies p WHERE id=$3),'alerts',(SELECT coalesce(jsonb_agg(a),'[]') FROM alerts a WHERE service_id=$2))::text`, h.UUID("org-b"), h.UUID("svc-b"), h.UUID("ep-b"))
 	return raw
 }
 func t1AssertForeign(t *testing.T, h *harness.Harness, db *sql.DB, foreign bool) {
 	t.Helper()
 	var matches bool
-	t1RequireOK(t, db.QueryRow("SELECT a.effective_organization_id=s.organization_id FROM user_organization_assignments a CROSS JOIN services s WHERE a.user_id=$1 AND s.id=$2", h.UUID("target"), h.UUID("svc-a")).Scan(&matches))
+	t1Query(t, db, []any{&matches}, "SELECT a.effective_organization_id=s.organization_id FROM user_organization_assignments a CROSS JOIN services s WHERE a.user_id=$1 AND s.id=$2", h.UUID("target"), h.UUID("svc-a"))
 	require.Equal(t, !foreign, matches)
 }
 func t1Alert(t *testing.T, h *harness.Harness, db *sql.DB, summary string) int {
 	t.Helper()
 	var id int
-	t1RequireOK(t, db.QueryRow("INSERT INTO alerts(service_id,summary,details,dedup_key) VALUES($1,$2,$3,'auto:1:'||$2) RETURNING id", h.UUID("svc-a"), summary, "D08-T1 SYNTHETIC HOME ALERT DETAILS").Scan(&id))
+	t1Query(t, db, []any{&id}, "INSERT INTO alerts(service_id,summary,details,dedup_key) VALUES($1,$2,$3,'auto:1:'||$2) RETURNING id", h.UUID("svc-a"), summary, "D08-T1 SYNTHETIC HOME ALERT DETAILS")
 	h.Trigger()
 	return id
 }
@@ -249,9 +295,9 @@ func TestOutboundRecipientAssignmentChange(t *testing.T) {
 	t1Receive(t, h, "control", "D08-T1-02 before")
 	before := t1Snapshot(t, db, "01-legal-cycle-before-change")
 	var oldCycle string
-	t1RequireOK(t, db.QueryRow("SELECT id FROM notification_policy_cycles WHERE alert_id=$1 AND user_id=$2", oldAlert, h.UUID("target")).Scan(&oldCycle))
+	t1Query(t, db, []any{&oldCycle}, "SELECT id FROM notification_policy_cycles WHERE alert_id=$1 AND user_id=$2", oldAlert, h.UUID("target"))
 	query := "UPDATE user_organization_assignments SET effective_organization_id=$1,effective_normal_organization_id=$1,authoritative_evaluated_at=statement_timestamp(),source_config_version='d08-t1-data-plane-simulation' WHERE user_id=$2"
-	res, err := db.Exec(query, h.UUID("org-b"), h.UUID("target"))
+	res, err := t1Exec(t, db, query, h.UUID("org-b"), h.UUID("target"))
 	t1RequireOK(t, err)
 	n, err := res.RowsAffected()
 	t1RequireOK(t, err)
@@ -261,7 +307,7 @@ func TestOutboundRecipientAssignmentChange(t *testing.T) {
 	immediate := t1Snapshot(t, db, "02-immediately-after-change")
 	t1AssertSnapshotTable(t, before["rotation_participants"], immediate["rotation_participants"], "rotation_participants")
 	var sameCycle string
-	t1RequireOK(t, db.QueryRow("SELECT id FROM notification_policy_cycles WHERE alert_id=$1 AND user_id=$2", oldAlert, h.UUID("target")).Scan(&sameCycle))
+	t1Query(t, db, []any{&sameCycle}, "SELECT id FROM notification_policy_cycles WHERE alert_id=$1 AND user_id=$2", oldAlert, h.UUID("target"))
 	require.True(t, oldCycle == sameCycle, "D08 notification cycle changed")
 	h.FastForward(3 * time.Minute)
 	h.Trigger()
@@ -303,11 +349,13 @@ func TestOutboundRecipientHistoricalDirectUser(t *testing.T) {
 // send timestamp may be recorded for a rejected attempt.
 func t1Rejected(t *testing.T, h *harness.Harness, db *sql.DB, alertID int, cm string, count int) {
 	t.Helper()
-	require.Eventually(t, func() bool {
+	ctx, cancel := t1SQLContext(t)
+	defer cancel()
+	t1RequireOK(t, t1Poll(ctx, 25*time.Millisecond, func(ctx context.Context) (bool, error) {
 		var n int
-		err := db.QueryRow(`SELECT count(*) FROM outgoing_messages WHERE alert_id=$1 AND contact_method_id=$2 AND last_status='failed' AND status_details='notification_recipient_org_denied' AND next_retry_at IS NULL AND cycle_id IS NULL AND sent_at IS NULL AND provider_msg_id IS NULL`, alertID, h.UUID(cm)).Scan(&n)
-		return err == nil && n >= count
-	}, 15*time.Second, 25*time.Millisecond)
+		err := db.QueryRowContext(ctx, `SELECT count(*) FROM outgoing_messages WHERE alert_id=$1 AND contact_method_id=$2 AND last_status='failed' AND status_details='notification_recipient_org_denied' AND next_retry_at IS NULL AND cycle_id IS NULL AND sent_at IS NULL AND provider_msg_id IS NULL`, alertID, h.UUID(cm)).Scan(&n)
+		return n >= count, err
+	}))
 	address := "target"
 	if cm == "cm-delayed" {
 		address = "delayed"
@@ -316,7 +364,7 @@ func t1Rejected(t *testing.T, h *harness.Harness, db *sql.DB, alertID int, cm st
 	t1RequireOK(t, err)
 	require.False(t, unread, "rejected recipient reached SMTP sink")
 	var n int
-	t1RequireOK(t, db.QueryRow(`SELECT count(*) FROM outgoing_messages WHERE alert_id=$1 AND contact_method_id=$2 AND (sent_at IS NOT NULL OR provider_msg_id IS NOT NULL OR last_status IN ('sent','delivered','queued_remotely'))`, alertID, h.UUID(cm)).Scan(&n))
+	t1Query(t, db, []any{&n}, `SELECT count(*) FROM outgoing_messages WHERE alert_id=$1 AND contact_method_id=$2 AND (sent_at IS NOT NULL OR provider_msg_id IS NOT NULL OR last_status IN ('sent','delivered','queued_remotely'))`, alertID, h.UUID(cm))
 	require.Zero(t, n)
 }
 
@@ -328,7 +376,7 @@ func TestOutboundRecipientSameOrganization(t *testing.T) {
 			t1Receive(t, h, "target", "D08 positive")
 			t1Receive(t, h, "control", "D08 positive")
 			var n int
-			t1RequireOK(t, db.QueryRow(`SELECT count(*) FROM outgoing_messages WHERE alert_id=$1 AND last_status='sent' AND sent_at IS NOT NULL`, id).Scan(&n))
+			t1Query(t, db, []any{&n}, `SELECT count(*) FROM outgoing_messages WHERE alert_id=$1 AND last_status='sent' AND sent_at IS NOT NULL`, id)
 			require.Equal(t, 2, n)
 			t1Snapshot(t, db, "positive-final")
 			t1Sink(t, h, "sink-final")

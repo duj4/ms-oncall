@@ -61,7 +61,7 @@ func TestManagerSeparateStartupDeadline(t *testing.T) {
 }
 
 func TestManagerShutdownRetainsInFlightTransition(t *testing.T) {
-	for _, stage := range []string{"startup", "pause", "resume", "shutdown"} {
+	for _, stage := range []string{"startup", "pause", "resume", "recovery", "shutdown"} {
 		t.Run(stage, func(t *testing.T) {
 			entered, canceled, release := make(chan struct{}), make(chan struct{}), make(chan struct{})
 			var once sync.Once
@@ -94,6 +94,12 @@ func TestManagerShutdownRetainsInFlightTransition(t *testing.T) {
 			switch stage {
 			case "pause":
 				require.NoError(t, mgr.SetPauseResumer(PauseResumerFunc(block, func(context.Context) error { return nil })))
+				transition = make(chan error, 1)
+				go func() { transition <- mgr.Pause(t.Context()) }()
+			case "recovery":
+				require.NoError(t, mgr.SetPauseResumer(PauseResumerFunc(
+					func(context.Context) error { return errors.New("partial pause") }, block,
+				)))
 				transition = make(chan error, 1)
 				go func() { transition <- mgr.Pause(t.Context()) }()
 			case "resume":

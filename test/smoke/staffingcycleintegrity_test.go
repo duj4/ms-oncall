@@ -24,7 +24,7 @@ import (
 func staffingCount(t *testing.T, db *sql.DB, query string, args ...any) int {
 	t.Helper()
 	var count int
-	t1RequireOK(t, db.QueryRow(query, args...).Scan(&count))
+	t1Query(t, db, []any{&count}, query, args...)
 	return count
 }
 
@@ -257,7 +257,7 @@ func TestStaffingNoRecipientAndChannel(t *testing.T) {
 			staffingNoIntent(t, h, db, id)
 			var meta struct{ NoOneOnCall bool }
 			var data []byte
-			t1RequireOK(t, db.QueryRow(`SELECT meta FROM alert_logs WHERE alert_id=$1 AND event='escalated'`, id).Scan(&data))
+			t1Query(t, db, []any{&data}, `SELECT meta FROM alert_logs WHERE alert_id=$1 AND event='escalated'`, id)
 			t1RequireOK(t, json.Unmarshal(data, &meta))
 			require.Equal(t, !channel, meta.NoOneOnCall)
 			require.Equal(t, 1, staffingCount(t, db, `SELECT count(*) FROM escalation_policy_state WHERE alert_id=$1 AND last_escalation IS NOT NULL AND next_escalation=last_escalation+interval '60 minutes'`, id))
@@ -284,7 +284,7 @@ func TestStaffingHistoricalCycleAndPending(t *testing.T) {
 	t1RequireOK(t, ep.UpdateAll(ctx))
 	t1RequireOK(t, np.UpdateAll(ctx))
 	var pending, cycle string
-	t1RequireOK(t, db.QueryRow(`SELECT id,cycle_id FROM outgoing_messages WHERE alert_id=$1 AND user_id=$2`, id, h.UUID("target")).Scan(&pending, &cycle))
+	t1Query(t, db, []any{&pending, &cycle}, `SELECT id,cycle_id FROM outgoing_messages WHERE alert_id=$1 AND user_id=$2`, id, h.UUID("target"))
 	recipientAssign(t, h, db, true)
 	// Commit assignment before the next normal due batch. Preserve the old
 	// outbox FK and verify that suppression does not cascade-delete it.

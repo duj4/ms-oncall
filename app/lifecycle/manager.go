@@ -2,6 +2,8 @@ package lifecycle
 
 import (
 	"context"
+	stderrors "errors"
+	"time"
 
 	"github.com/pkg/errors"
 )
@@ -18,6 +20,10 @@ const (
 	StatusPausing
 	StatusPaused
 	StatusResuming
+	// StatusRecovering owns compensation for an unsuccessful Pause.
+	StatusRecovering
+	// StatusRecoveryFailed requires a successful Resume before another Pause.
+	StatusRecoveryFailed
 )
 
 // Static errors
@@ -54,6 +60,7 @@ type Manager struct {
 	isPausing    bool
 	resumeCancel context.CancelFunc
 	resumeDone   chan struct{}
+	recoveryErr  error
 }
 
 var (
@@ -107,7 +114,7 @@ func (m *Manager) SetStartupFunc(fn func(context.Context) error) error {
 // SetPauseResumer will set the PauseResumer used by Pause and Resume methods.
 func (m *Manager) SetPauseResumer(pr PauseResumer) error {
 	s := <-m.status
-	if m.isPausing || s == StatusPausing || s == StatusPaused || s == StatusResuming {
+	if m.isPausing || s == StatusPaused || s == StatusResuming || s == StatusRecoveryFailed {
 		m.status <- s
 		return errors.New("cannot SetPauseResumer during pause operation")
 	}
@@ -123,7 +130,7 @@ func (m *Manager) IsPausing() bool {
 	isPausing := m.isPausing
 	m.status <- s
 	switch s {
-	case StatusPausing, StatusPaused, StatusResuming:
+	case StatusPausing, StatusPaused, StatusResuming, StatusRecovering, StatusRecoveryFailed:
 		return true
 	case StatusShutdown:
 		return true
@@ -271,19 +278,18 @@ func (m *Manager) Shutdown(ctx context.Context) error {
 		m.startupCancel()
 		close(m.pauseStart)
 		pending = m.startupDone
-	case StatusPausing:
+	case StatusPausing, StatusRecovering:
 		m.pauseCancel()
 		pending = m.pauseDone
 		running = true
 	case StatusResuming:
-		close(m.pauseStart)
 		m.resumeCancel()
 		pending = m.resumeDone
 		running = true
 	case StatusReady:
 		close(m.pauseStart)
 		running = true
-	case StatusPaused:
+	case StatusPaused, StatusRecoveryFailed:
 		running = true
 	}
 
@@ -324,11 +330,9 @@ func (m *Manager) waitForShutdown(ctx context.Context) error {
 	}
 }
 
-// Pause will bein a pause operation.
-// SetPauseResumer must have been called or ErrPauseUnsupported is returned.
-//
-// Pause is atomic and guarantees a paused state if nil is returned
-// or normal operation otherwise.
+// Pause waits for processing to pause. A failed or canceled pause triggers
+// compensation after the pause callback returns. A TransitionPendingError
+// means the caller stopped waiting while the manager still owns the operation.
 func (m *Manager) Pause(ctx context.Context) error {
 	s := <-m.status
 	if m.pauseResume == nil {
@@ -342,6 +346,10 @@ func (m *Manager) Pause(ctx context.Context) error {
 	case StatusPaused:
 		m.status <- s
 		return nil
+	case StatusRecoveryFailed:
+		err := m.recoveryErr
+		m.status <- s
+		return err
 	case StatusResuming:
 		resumeDone := m.resumeDone
 		m.status <- s
@@ -351,7 +359,7 @@ func (m *Manager) Pause(ctx context.Context) error {
 		case <-resumeDone:
 			return m.Pause(ctx)
 		}
-	case StatusPausing:
+	case StatusPausing, StatusRecovering:
 		pauseDone := m.pauseDone
 		m.status <- s
 		select {
@@ -375,6 +383,10 @@ func (m *Manager) Pause(ctx context.Context) error {
 		// ok
 	}
 
+	if err := ctx.Err(); err != nil {
+		m.status <- s
+		return err
+	}
 	caller := ctx
 	ctx, cancel := context.WithCancel(ctx)
 	m.pauseCancel = cancel
@@ -421,49 +433,109 @@ func (m *Manager) Pause(ctx context.Context) error {
 		}
 	}
 
+	if err := ctx.Err(); err != nil {
+		m.isPausing = false
+		m.status <- s
+		return err
+	}
 	close(m.pauseStart)
 	resumer := m.pauseResume
 	delegated = true
 	m.status <- StatusPausing
+
 	var result error
 	go func() {
-		defer close(done)
 		defer cancel()
-		result = resumer.Pause(ctx)
+		pauseErr := resumer.Pause(ctx)
 		s := <-m.status
-		m.isPausing = false
-		switch {
-		case s == StatusShutdown:
+		if s == StatusShutdown {
 			result = ErrShutdown
-		case result != nil:
-			m.pauseStart = make(chan struct{})
-			s = StatusReady
-		default:
-			s = StatusPaused
+		} else {
+			// Both commit and a caller's decision to leave use the status
+			// token. A cancellation observed before commit prevents Paused.
+			pauseErr = stderrors.Join(pauseErr, caller.Err(), ctx.Err())
+			if pauseErr == nil {
+				s = StatusPaused
+			} else {
+				recoveryCtx, cancelRecovery := context.WithTimeout(context.WithoutCancel(ctx), recoveryTimeout)
+				m.pauseCancel = cancelRecovery
+				m.status <- StatusRecovering
+				recoveryErr := resumer.Resume(recoveryCtx)
+				cancelRecovery()
+
+				s = <-m.status
+				result = pauseErr
+				if s == StatusShutdown {
+					result = ErrShutdown
+				} else {
+					s = m.finishRecovery(recoveryErr)
+					result = stderrors.Join(result, m.recoveryErr)
+				}
+			}
 		}
+		m.isPausing = false
+		close(done)
 		m.status <- s
 	}()
-	return waitTransition(caller, done, &result)
+	return m.waitTransition(caller, done, &result)
 }
 
-// A timed-out caller may leave while the manager still owns its transition.
-// The result becomes readable only when the owning callback has returned.
-func waitTransition(ctx context.Context, done <-chan struct{}, result *error) error {
+const recoveryTimeout = 30 * time.Second
+
+// TransitionPendingError reports that the wait ended while the callback or
+// compensation was still owned by the manager. Wait retrieves its result.
+type TransitionPendingError struct {
+	cause  error
+	done   <-chan struct{}
+	result *error
+}
+
+func (e *TransitionPendingError) Error() string {
+	return "lifecycle transition still in progress: " + e.cause.Error()
+}
+func (e *TransitionPendingError) Unwrap() error { return e.cause }
+func (e *TransitionPendingError) Wait(ctx context.Context) error {
 	select {
-	case <-done:
-		return *result
+	case <-e.done:
+		return *e.result
 	default:
 	}
 	select {
-	case <-done:
-		return *result
+	case <-e.done:
+		return *e.result
 	case <-ctx.Done():
 		return ctx.Err()
 	}
 }
 
-// Resume restores normal operation. A failed transition remains paused and can
-// be retried. Shutdown retains ownership of any transition still in progress.
+func (m *Manager) waitTransition(ctx context.Context, done <-chan struct{}, result *error) error {
+	select {
+	case <-done:
+		return *result
+	case <-ctx.Done():
+	}
+	s := <-m.status
+	defer func() { m.status <- s }()
+	select {
+	case <-done:
+		return *result
+	default:
+		return &TransitionPendingError{cause: ctx.Err(), done: done, result: result}
+	}
+}
+
+// finishRecovery is called with the status token held.
+func (m *Manager) finishRecovery(err error) Status {
+	m.recoveryErr = errors.Wrap(err, "restore normal operation")
+	if err != nil {
+		return StatusRecoveryFailed
+	}
+	m.pauseStart = make(chan struct{})
+	return StatusReady
+}
+
+// Resume restores normal operation. It joins in-flight compensation before
+// deciding whether a retry is needed. A failed restore remains retryable.
 func (m *Manager) Resume(ctx context.Context) error {
 	s := <-m.status
 	if m.pauseResume == nil {
@@ -481,8 +553,14 @@ func (m *Manager) Resume(ctx context.Context) error {
 		}
 
 		fallthrough
-	case StatusPausing:
-		m.pauseCancel()
+	case StatusPausing, StatusRecovering:
+		if err := ctx.Err(); err != nil {
+			m.status <- s
+			return err
+		}
+		if s != StatusRecovering {
+			m.pauseCancel()
+		}
 		pauseDone := m.pauseDone
 		m.status <- s
 		select {
@@ -500,36 +578,36 @@ func (m *Manager) Resume(ctx context.Context) error {
 		case <-done:
 			return m.Resume(ctx)
 		}
-	case StatusPaused:
+	case StatusPaused, StatusRecoveryFailed:
 	case StatusReady:
 		m.status <- s
 		return nil
 	}
 
+	if err := ctx.Err(); err != nil {
+		m.status <- s
+		return err
+	}
 	resumeCtx, cancel := context.WithCancel(ctx)
 	m.resumeCancel = cancel
 	done := make(chan struct{})
 	m.resumeDone = done
 	resumer := m.pauseResume
-	m.pauseStart = make(chan struct{})
 	m.status <- StatusResuming
 
 	var result error
 	go func() {
-		defer close(done)
 		defer cancel()
-		result = resumer.Resume(resumeCtx)
+		err := resumer.Resume(resumeCtx)
 		s := <-m.status
-		switch {
-		case s == StatusShutdown:
+		if s == StatusShutdown {
 			result = ErrShutdown
-		case result != nil:
-			close(m.pauseStart)
-			s = StatusPaused
-		default:
-			s = StatusReady
+		} else {
+			s = m.finishRecovery(err)
+			result = m.recoveryErr
 		}
+		close(done)
 		m.status <- s
 	}()
-	return waitTransition(ctx, done, &result)
+	return m.waitTransition(ctx, done, &result)
 }

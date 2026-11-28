@@ -17,14 +17,14 @@ import (
 
 func recipientExec(t *testing.T, db *sql.DB, query string, args ...any) {
 	t.Helper()
-	_, err := db.Exec(query, args...)
+	_, err := t1Exec(t, db, query, args...)
 	t1RequireOK(t, err)
 }
 func recipientAssign(t *testing.T, h *harness.Harness, db *sql.DB, foreign bool) {
 	t.Helper()
 	org := h.UUID("org-b")
 	if !foreign {
-		t1RequireOK(t, db.QueryRow(`SELECT organization_id FROM services WHERE id=$1`, h.UUID("svc-a")).Scan(&org))
+		t1Query(t, db, []any{&org}, `SELECT organization_id FROM services WHERE id=$1`, h.UUID("svc-a"))
 	}
 	recipientExec(t, db, `INSERT INTO user_organization_assignments(user_id,effective_organization_id,effective_organization_classification,effective_normal_organization_id,organization_role,mapping_outcome,authoritative_evaluated_at,source_config_version,matched_count)
  VALUES($1,$2,'NORMAL',$2,'ORG_MEMBER','EXACTLY_ONE',now(),'outbound-isolation-control',1)
@@ -33,7 +33,7 @@ func recipientAssign(t *testing.T, h *harness.Harness, db *sql.DB, foreign bool)
 func recipientAlert(t *testing.T, h *harness.Harness, db *sql.DB, service string) int {
 	t.Helper()
 	var id int
-	t1RequireOK(t, db.QueryRow(`INSERT INTO alerts(service_id,summary,details,dedup_key) VALUES($1,'Outbound isolation control','Synthetic control details','auto:1:'||gen_random_uuid()::text) RETURNING id`, h.UUID(service)).Scan(&id))
+	t1Query(t, db, []any{&id}, `INSERT INTO alerts(service_id,summary,details,dedup_key) VALUES($1,'Outbound isolation control','Synthetic control details','auto:1:'||gen_random_uuid()::text) RETURNING id`, h.UUID(service))
 	return id
 }
 func recipientQueue(t *testing.T, h *harness.Harness, db *sql.DB, id int, service string) string {
@@ -45,12 +45,17 @@ func recipientQueue(t *testing.T, h *harness.Harness, db *sql.DB, id int, servic
 }
 func recipientWait(t *testing.T, db *sql.DB, id, status, reason string) {
 	t.Helper()
-	require.Eventually(t, func() bool {
+	ctx, cancel := t1SQLContext(t)
+	defer cancel()
+	t1RequireOK(t, t1Poll(ctx, 25*time.Millisecond, func(ctx context.Context) (bool, error) {
 		var ok bool
-		err := db.QueryRow(`SELECT last_status=$2 AND ($3='' OR status_details=$3)
+		err := db.QueryRowContext(ctx, `SELECT last_status=$2 AND ($3='' OR status_details=$3)
  AND CASE WHEN $2='failed' THEN sent_at IS NULL AND provider_msg_id IS NULL AND cycle_id IS NULL AND next_retry_at IS NULL ELSE sent_at IS NOT NULL END FROM outgoing_messages WHERE id=$1`, id, status, reason).Scan(&ok)
-		return err == nil && ok
-	}, 15*time.Second, 25*time.Millisecond)
+		if err == sql.ErrNoRows {
+			return false, nil
+		}
+		return ok, err
+	}))
 }
 func recipientNoUnread(t *testing.T, h *harness.Harness) {
 	t.Helper()
@@ -111,7 +116,7 @@ func TestOutboundRecipientInvalidAuthorityAndRoots(t *testing.T) {
 			h.Trigger()
 			recipientWait(t, db, msg, "failed", reason)
 			var retries int
-			t1RequireOK(t, db.QueryRow(`SELECT retry_count FROM outgoing_messages WHERE id=$1`, msg).Scan(&retries))
+			t1Query(t, db, []any{&retries}, `SELECT retry_count FROM outgoing_messages WHERE id=$1`, msg)
 			require.Zero(t, retries)
 			t1Snapshot(t, db, "final")
 			t1Sink(t, h, "sink-final")
@@ -145,7 +150,7 @@ func TestOutboundRecipientStatusAndLifecycle(t *testing.T) {
 	recipientWait(t, db, msg, "failed", "notification_recipient_org_denied")
 	recipientNoUnread(t, h)
 	var state string
-	t1RequireOK(t, db.QueryRow(`SELECT status FROM alerts WHERE id=$1`, id).Scan(&state))
+	t1Query(t, db, []any{&state}, `SELECT status FROM alerts WHERE id=$1`, id)
 	require.Equal(t, "closed", state)
 	t1Snapshot(t, db, "final")
 	t1Sink(t, h, "sink-final")
@@ -236,7 +241,7 @@ func TestOutboundRecipientDatabaseTimeoutRetry(t *testing.T) {
 	recipientWait(t, db, msg, "sent", "")
 	recipientConsume(t, h, "Outbound isolation control")
 	var retries int
-	t1RequireOK(t, db.QueryRow(`SELECT retry_count FROM outgoing_messages WHERE id=$1`, msg).Scan(&retries))
+	t1Query(t, db, []any{&retries}, `SELECT retry_count FROM outgoing_messages WHERE id=$1`, msg)
 	require.Equal(t, 1, retries)
 	// A second pending retry must independently recheck a newly foreign user.
 	recipientExec(t, db, `UPDATE outgoing_messages SET last_status='failed',next_retry_at=now()-interval '1 second',sent_at=NULL,provider_msg_id=NULL WHERE id=$1`, msg)
