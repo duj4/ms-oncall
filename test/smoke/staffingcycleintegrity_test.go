@@ -4,10 +4,12 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/google/uuid"
@@ -46,7 +48,9 @@ func staffingNoIntent(t *testing.T, h *harness.Harness, db *sql.DB, alertID int)
 
 func staffingContext(t *testing.T) context.Context {
 	t.Helper()
-	return permission.SystemContext(t.Context(), "StaffingCycleIntegrity")
+	ctx, cancel := t1SQLContext(t)
+	t.Cleanup(cancel)
+	return permission.SystemContext(ctx, "StaffingCycleIntegrity")
 }
 
 // T2-04 and T2-06 exercise real source records and stale materialization. Apply
@@ -127,6 +131,35 @@ func TestStaffingDirectRotation(t *testing.T) {
 	t1Snapshot(t, db, "direct-rotation-final")
 }
 
+// startStaffingUpdate allows the assertion and cleanup to join the same worker.
+func startStaffingUpdate(ctx context.Context, update func(context.Context) error) func() error {
+	done := make(chan struct{})
+	var err error
+	go func() {
+		defer close(done)
+		err = update(ctx)
+	}()
+	return func() error {
+		<-done
+		return err
+	}
+}
+
+func TestStaffingUpdateWaitKeepsFailure(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		failure := errors.New("staffing update failed")
+		wait := startStaffingUpdate(ctx, func(ctx context.Context) error {
+			<-ctx.Done()
+			return failure
+		})
+		cancel()
+		require.ErrorIs(t, wait(), failure)
+		require.ErrorIs(t, wait(), failure, "cleanup must be able to join after the assertion reads the error")
+	})
+}
+
 // Hold the existing maintenance statement after on-call commits. The committed
 // assignment change then precedes each separate cycle statement, leaving stale
 // EP materialization on purpose. This is a DATA-PLANE SIMULATION, not transfer API.
@@ -155,18 +188,23 @@ func TestStaffingCycleCreationBranches(t *testing.T) {
 			t1RequireOK(t, gate.QueryRowContext(ctx, `SELECT pg_backend_pid()`).Scan(&pid))
 			_, err = gate.ExecContext(ctx, `LOCK services IN SHARE MODE`)
 			t1RequireOK(t, err)
-			done := make(chan error, 1)
-			go func() { done <- ep.UpdateAll(ctx) }()
-			defer func() { _ = gate.Rollback(); cancel(); <-done }()
-			require.Eventually(t, func() bool {
-				return staffingCount(t, db, `SELECT count(*) FROM pg_stat_activity WHERE $1=ANY(pg_blocking_pids(pid)) AND query LIKE '%maintenance_expires_at%'`, pid) == 1
-			}, 5*time.Second, 10*time.Millisecond)
+			wait := startStaffingUpdate(ctx, ep.UpdateAll)
+			defer func() {
+				recipientRollback(t, gate)
+				cancel()
+				_ = wait()
+			}()
+			waitCtx, stopWait := context.WithTimeout(ctx, 5*time.Second)
+			defer stopWait()
+			t1RequireOK(t, t1Poll(waitCtx, 10*time.Millisecond, func(ctx context.Context) (bool, error) {
+				var count int
+				err := db.QueryRowContext(ctx, `SELECT count(*) FROM pg_stat_activity WHERE $1=ANY(pg_blocking_pids(pid)) AND query LIKE '%maintenance_expires_at%'`, pid).Scan(&count)
+				return count == 1, err
+			}))
 			recipientAssign(t, h, db, true)
 			t1Snapshot(t, db, "committed-assignment-with-stale-ep")
 			t1RequireOK(t, gate.Commit())
-			// The deferred receive also joins the manager on assertion failures.
-			t1RequireOK(t, <-done)
-			done <- nil
+			t1RequireOK(t, wait())
 			require.Equal(t, 1, staffingCount(t, db, `SELECT count(*) FROM ep_step_on_call_users WHERE user_id=$1 AND end_time IS NULL`, h.UUID("target")))
 			staffingNoIntent(t, h, db, id)
 			require.Equal(t, 1, staffingCount(t, db, `SELECT count(*) FROM notification_policy_cycles WHERE alert_id=$1 AND user_id=$2`, id, h.UUID("control")))
@@ -221,11 +259,9 @@ func TestStaffingAuthorityReadFailureAtomicity(t *testing.T) {
 	id := recipientAlert(t, h, db, "svc-a")
 	recipientExec(t, db, `INSERT INTO notification_policy_cycles(alert_id,user_id) VALUES($1,$2)`, id, h.UUID("target"))
 	before := t1Snapshot(t, db, "before-authority-timeout")
-	gate, err := db.BeginTx(ctx, nil)
+	gate, err := recipientLock(ctx, db, `LOCK user_organization_assignments IN ACCESS EXCLUSIVE MODE`)
 	t1RequireOK(t, err)
-	defer func() { _ = gate.Rollback() }()
-	_, err = gate.ExecContext(ctx, `LOCK user_organization_assignments IN ACCESS EXCLUSIVE MODE`)
-	t1RequireOK(t, err)
+	defer recipientRollback(t, gate)
 	for _, mgr := range []interface{ UpdateAll(context.Context) error }{sm, ep, np} {
 		bounded, cancel := context.WithTimeout(ctx, 200*time.Millisecond)
 		err := mgr.UpdateAll(bounded)

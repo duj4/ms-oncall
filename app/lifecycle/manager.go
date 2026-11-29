@@ -36,7 +36,7 @@ var (
 
 // Manager is used to wrap lifecycle methods with strong guarantees.
 type Manager struct {
-	startupFunc       func(context.Context) error
+	startupFunc       func(context.Context, context.Context) error
 	runFunc           func(context.Context) error
 	shutdownFunc      func(context.Context) error
 	pauseResume       PauseResumer
@@ -96,6 +96,15 @@ func NewManager(run, shutdown func(context.Context) error, options ...func(*Mana
 // SetStartupFunc can be used to optionally specify a startup function that
 // will be called before calling run.
 func (m *Manager) SetStartupFunc(fn func(context.Context) error) error {
+	if fn == nil {
+		return m.SetStartupFuncWithRunContext(nil)
+	}
+	return m.SetStartupFuncWithRunContext(func(startupCtx, _ context.Context) error { return fn(startupCtx) })
+}
+
+// SetStartupFuncWithRunContext configures startup with separate operation and
+// ownership contexts. The run context is canceled if startup fails.
+func (m *Manager) SetStartupFuncWithRunContext(fn func(startupCtx, runCtx context.Context) error) error {
 	s := <-m.status
 	switch s {
 	case StatusShutdown:
@@ -183,6 +192,8 @@ func (m *Manager) RunWithStartupContext(ctx, startupCtx context.Context) error {
 		return ErrAlreadyStarted
 	}
 
+	runCtx, runCancel := context.WithCancel(ctx)
+	defer runCancel()
 	startCtx, cancel := context.WithCancel(startupCtx)
 	stop := context.AfterFunc(ctx, cancel)
 	defer stop()
@@ -193,7 +204,7 @@ func (m *Manager) RunWithStartupContext(ctx, startupCtx context.Context) error {
 
 	var startupErr error
 	if startCtx.Err() == nil && ctx.Err() == nil && startupFunc != nil {
-		startupErr = startupFunc(startCtx)
+		startupErr = startupFunc(startCtx, runCtx)
 	}
 
 	s = <-m.status
@@ -212,12 +223,14 @@ func (m *Manager) RunWithStartupContext(ctx, startupCtx context.Context) error {
 		if m.preparedResources && m.startupErr == nil {
 			m.startupErr = ErrShutdown
 		}
+		runCancel()
 		close(m.startupDone)
 		m.status <- s
 		// no error on shutdown while starting
 		return nil
 	case StatusStarting:
 		if m.startupErr != nil {
+			runCancel()
 			m.status <- s
 			close(m.startupDone)
 			return m.startupErr
@@ -228,9 +241,7 @@ func (m *Manager) RunWithStartupContext(ctx, startupCtx context.Context) error {
 		panic("unexpected lifecycle state")
 	}
 
-	runCtx, runCancel := context.WithCancel(ctx)
 	m.runCancel = runCancel
-	defer runCancel()
 	close(m.startupDone)
 	m.status <- StatusReady
 

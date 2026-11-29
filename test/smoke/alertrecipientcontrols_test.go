@@ -3,6 +3,7 @@ package smoke
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"testing"
 	"time"
 
@@ -57,6 +58,55 @@ func recipientWait(t *testing.T, db *sql.DB, id, status, reason string) {
 		return ok, err
 	}))
 }
+
+// recipientWaitRow shares a single budget across pool acquisition and polling.
+func recipientWaitRow(t *testing.T, db *sql.DB, dest []any, query string, args ...any) {
+	t.Helper()
+	ctx, cancel := t1SQLContext(t)
+	defer cancel()
+	t1RequireOK(t, t1Poll(ctx, 25*time.Millisecond, func(ctx context.Context) (bool, error) {
+		err := db.QueryRowContext(ctx, query, args...).Scan(dest...)
+		if errors.Is(err, sql.ErrNoRows) {
+			return false, nil
+		}
+		return err == nil, err
+	}))
+}
+
+const recipientLockPhaseTimeout = 45 * time.Second
+
+// recipientLock bounds acquisition within the lifetime of the transaction
+// that intentionally holds the lock while other connections run the fixture.
+func recipientLock(ctx context.Context, db *sql.DB, query string, args ...any) (*sql.Tx, error) {
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, err
+	}
+
+	acquireCtx, cancel := context.WithTimeout(ctx, t1SQLTimeout)
+	defer cancel()
+	if _, err := tx.ExecContext(acquireCtx, query, args...); err != nil {
+		return nil, errors.Join(err, tx.Rollback())
+	}
+	return tx, nil
+}
+
+func recipientRollback(t *testing.T, tx *sql.Tx) {
+	t.Helper()
+	if err := tx.Rollback(); err != nil && !errors.Is(err, sql.ErrTxDone) {
+		t.Error("release D08 transaction failed (details withheld)")
+	}
+}
+
+func recipientMessageGate(t *testing.T, db *sql.DB) *sql.Tx {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), recipientLockPhaseTimeout)
+	t.Cleanup(cancel)
+	tx, err := recipientLock(ctx, db, `SELECT pg_advisory_xact_lock($1)`, lock.GlobalMessageSending)
+	t1RequireOK(t, err)
+	return tx
+}
+
 func recipientNoUnread(t *testing.T, h *harness.Harness) {
 	t.Helper()
 	observation, err := h.D08T1Sink()
@@ -77,11 +127,8 @@ func TestOutboundRecipientInvalidAuthorityAndRoots(t *testing.T) {
 			recipientExec(t, db, `UPDATE users SET role='user' WHERE id=$1`, h.UUID("target"))
 			// The existing sender advisory lock prevents a send between the committed
 			// queue insertion and committed assignment change. No provider runs under it.
-			conn, err := db.Conn(t.Context())
-			t1RequireOK(t, err)
-			_, err = conn.ExecContext(t.Context(), `SELECT pg_advisory_lock($1)`, lock.GlobalMessageSending)
-			t1RequireOK(t, err)
-			defer conn.Close()
+			gate := recipientMessageGate(t, db)
+			defer recipientRollback(t, gate)
 			id := recipientAlert(t, h, db, "svc-a")
 			msg := recipientQueue(t, h, db, id, "svc-a")
 			reason := "notification_recipient_org_denied"
@@ -107,8 +154,7 @@ func TestOutboundRecipientInvalidAuthorityAndRoots(t *testing.T) {
 				recipientAssign(t, h, db, true)
 				recipientQueue(t, h, db, id, "svc-a")
 			}
-			_, err = conn.ExecContext(t.Context(), `SELECT pg_advisory_unlock($1)`, lock.GlobalMessageSending)
-			t1RequireOK(t, err)
+			t1RequireOK(t, gate.Rollback())
 			h.Trigger()
 			recipientWait(t, db, msg, "failed", reason)
 			recipientNoUnread(t, h)
@@ -130,23 +176,26 @@ func TestOutboundRecipientStatusAndLifecycle(t *testing.T) {
 	id := t1Alert(t, h, db, "D08 status lifecycle")
 	t1Receive(t, h, "target", "D08 status lifecycle")
 	t1Receive(t, h, "control", "D08 status lifecycle")
-	ctx := permission.SystemContext(context.Background(), "OutboundIsolationControl")
-	t1RequireOK(t, h.App().AlertStore.UpdateStatus(ctx, id, alert.StatusActive))
+	updateStatus := func(status alert.Status) {
+		ctx, cancel := t1SQLContext(t)
+		defer cancel()
+		ctx = permission.SystemContext(ctx, "OutboundIsolationControl")
+		t1RequireOK(t, h.App().AlertStore.UpdateStatus(ctx, id, status))
+	}
+	updateStatus(alert.StatusActive)
 	h.Trigger()
 	h.FastForward(4 * time.Minute)
 	h.Trigger()
 	t1RequireOK(t, h.D08T1Consume(h.Email("target"), "Acknowledged", ""))
 	t1RequireOK(t, h.D08T1Consume(h.Email("control"), "Acknowledged", ""))
 	recipientAssign(t, h, db, true)
-	t1RequireOK(t, h.App().AlertStore.UpdateStatus(ctx, id, alert.StatusClosed))
+	updateStatus(alert.StatusClosed)
 	h.Trigger()
 	h.FastForward(4 * time.Minute)
 	h.Trigger()
 	t1RequireOK(t, h.D08T1Consume(h.Email("control"), "Closed", ""))
 	var msg string
-	require.Eventually(t, func() bool {
-		return db.QueryRow(`SELECT id FROM outgoing_messages WHERE alert_id=$1 AND contact_method_id=$2 AND message_type='alert_status_update' AND last_status='failed'`, id, h.UUID("cm-target")).Scan(&msg) == nil
-	}, 15*time.Second, 25*time.Millisecond)
+	recipientWaitRow(t, db, []any{&msg}, `SELECT id FROM outgoing_messages WHERE alert_id=$1 AND contact_method_id=$2 AND message_type='alert_status_update' AND last_status='failed'`, id, h.UUID("cm-target"))
 	recipientWait(t, db, msg, "failed", "notification_recipient_org_denied")
 	recipientNoUnread(t, h)
 	var state string
@@ -163,11 +212,8 @@ func TestOutboundRecipientBundleSources(t *testing.T) {
 		t.Run(scenario, func(t *testing.T) {
 			h.FastForward(2 * time.Minute)
 			recipientAssign(t, h, db, scenario == "foreign")
-			conn, err := db.Conn(t.Context())
-			t1RequireOK(t, err)
-			defer conn.Close()
-			_, err = conn.ExecContext(t.Context(), `SELECT pg_advisory_lock($1)`, lock.GlobalMessageSending)
-			t1RequireOK(t, err)
+			gate := recipientMessageGate(t, db)
+			defer recipientRollback(t, gate)
 			bundle := uuid.NewString()
 			recipientExec(t, db, `INSERT INTO outgoing_messages(id,message_type,contact_method_id,user_id,service_id) VALUES($1,'alert_notification_bundle',$2,$3,$4)`, bundle, h.UUID("cm-target"), h.UUID("target"), h.UUID("svc-a"))
 			if scenario != "missing-source" {
@@ -186,8 +232,7 @@ func TestOutboundRecipientBundleSources(t *testing.T) {
 					recipientExec(t, db, `UPDATE outgoing_messages SET last_status='bundled',status_details=$1 WHERE id=$2`, parent, child)
 				}
 			}
-			_, err = conn.ExecContext(t.Context(), `SELECT pg_advisory_unlock($1)`, lock.GlobalMessageSending)
-			t1RequireOK(t, err)
+			t1RequireOK(t, gate.Rollback())
 			h.Trigger()
 			switch scenario {
 			case "valid", "nested":
@@ -215,21 +260,26 @@ func TestOutboundRecipientDatabaseTimeoutRetry(t *testing.T) {
 	recipientExec(t, db, `UPDATE engine_processing_versions SET version=version+1 WHERE type_id IN ('schedule','escalation','np_cycle')`)
 	// Block only the assignment read in the actual guard. PostgreSQL and the
 	// durable outbox remain available so the real message manager records retry.
-	tx, err := db.BeginTx(t.Context(), nil)
+	gateCtx, cancelGate := context.WithTimeout(t.Context(), recipientLockPhaseTimeout)
+	defer cancelGate()
+	tx, err := recipientLock(gateCtx, db, `LOCK user_organization_assignments IN ACCESS EXCLUSIVE MODE`)
 	t1RequireOK(t, err)
-	defer func() { _ = tx.Rollback() }()
-	_, err = tx.Exec(`LOCK user_organization_assignments IN ACCESS EXCLUSIVE MODE`)
-	t1RequireOK(t, err)
+	defer recipientRollback(t, tx)
 	expect := h.ExpectBackendError("notification_authority_unavailable")
 	expectSlow := h.ExpectBackendError("slow cycle finished")
 	id := recipientAlert(t, h, db, "svc-a")
 	msg := recipientQueue(t, h, db, id, "svc-a")
 	h.Trigger()
-	require.Eventually(t, func() bool {
+	pollCtx, cancelPoll := context.WithTimeout(gateCtx, 12*time.Second)
+	defer cancelPoll()
+	t1RequireOK(t, t1Poll(pollCtx, 25*time.Millisecond, func(ctx context.Context) (bool, error) {
 		var ok bool
-		err := db.QueryRow(`SELECT last_status='failed' AND status_details='notification_authority_unavailable' AND next_retry_at IS NOT NULL AND sent_at IS NULL AND provider_msg_id IS NULL FROM outgoing_messages WHERE id=$1`, msg).Scan(&ok)
-		return err == nil && ok
-	}, 12*time.Second, 25*time.Millisecond)
+		err := db.QueryRowContext(ctx, `SELECT last_status='failed' AND status_details='notification_authority_unavailable' AND next_retry_at IS NOT NULL AND sent_at IS NULL AND provider_msg_id IS NULL FROM outgoing_messages WHERE id=$1`, msg).Scan(&ok)
+		if errors.Is(err, sql.ErrNoRows) {
+			return false, nil
+		}
+		return ok, err
+	}))
 	expect()
 	expectSlow()
 	recipientNoUnread(t, h)
@@ -283,11 +333,8 @@ func TestOutboundRecipientUnrelatedDeliveries(t *testing.T) {
 func TestOutboundRecipientAutomaticBundle(t *testing.T) {
 	h, db := t1New(t, true, true)
 	h.SetConfigValue("General.DisableMessageBundles", "false")
-	conn, err := db.Conn(t.Context())
-	t1RequireOK(t, err)
-	defer conn.Close()
-	_, err = conn.ExecContext(t.Context(), `SELECT pg_advisory_lock($1)`, lock.GlobalMessageSending)
-	t1RequireOK(t, err)
+	gate := recipientMessageGate(t, db)
+	defer recipientRollback(t, gate)
 	for range 3 {
 		id := recipientAlert(t, h, db, "svc-a")
 		// Seed historical pending intents explicitly: R2 correctly no longer
@@ -296,18 +343,12 @@ func TestOutboundRecipientAutomaticBundle(t *testing.T) {
 		recipientQueue(t, h, db, id, "svc-a")
 	}
 	h.Trigger()
-	_, err = conn.ExecContext(t.Context(), `SELECT pg_advisory_unlock($1)`, lock.GlobalMessageSending)
-	t1RequireOK(t, err)
+	t1RequireOK(t, gate.Rollback())
 	h.Trigger()
 	var foreign, control string
-	require.Eventually(t, func() bool {
-		err := db.QueryRow(`SELECT id FROM outgoing_messages WHERE message_type='alert_notification_bundle' AND contact_method_id=$1 AND last_status='failed'`, h.UUID("cm-target")).Scan(&foreign)
-		return err == nil
-	}, 15*time.Second, 25*time.Millisecond)
+	recipientWaitRow(t, db, []any{&foreign}, `SELECT id FROM outgoing_messages WHERE message_type='alert_notification_bundle' AND contact_method_id=$1 AND last_status='failed'`, h.UUID("cm-target"))
 	recipientWait(t, db, foreign, "failed", "notification_recipient_org_denied")
-	require.Eventually(t, func() bool {
-		return db.QueryRow(`SELECT id FROM outgoing_messages WHERE message_type='alert_notification_bundle' AND contact_method_id=$1 AND last_status='sent'`, h.UUID("cm-control")).Scan(&control) == nil
-	}, 15*time.Second, 25*time.Millisecond)
+	recipientWaitRow(t, db, []any{&control}, `SELECT id FROM outgoing_messages WHERE message_type='alert_notification_bundle' AND contact_method_id=$1 AND last_status='sent'`, h.UUID("cm-control"))
 	recipientWait(t, db, control, "sent", "")
 	t1RequireOK(t, h.D08T1Consume(h.Email("control"), "unacknowledged alerts", ""))
 	recipientNoUnread(t, h)

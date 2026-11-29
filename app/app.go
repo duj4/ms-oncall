@@ -253,7 +253,7 @@ func NewApp(ctx context.Context, c Config, pool *pgxpool.Pool) (*App, error) {
 	}()
 
 	app.mgr = lifecycle.NewManager(app._Run, app._Shutdown, lifecycle.WithPreparedResources())
-	if err := app.mgr.SetStartupFunc(app.startup); err != nil {
+	if err := app.mgr.SetStartupFuncWithRunContext(app.startup); err != nil {
 		return nil, err
 	}
 	if err := ctx.Err(); err != nil {

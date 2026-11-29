@@ -25,16 +25,6 @@ func (app *App) RunWithStartupContext(ctx, startupCtx context.Context) error {
 }
 
 func (app *App) _Run(ctx context.Context) error {
-	go func() {
-		err := app.Engine.Run(ctx)
-		// ErrShutdown / context.Canceled mean the engine was shut down before
-		// this goroutine got scheduled (race between _Run and _Shutdown);
-		// it's expected during fast restarts, not a failure.
-		if err != nil && !errors.Is(err, lifecycle.ErrShutdown) && !errors.Is(err, context.Canceled) {
-			app.Logger.ErrorContext(ctx, "Failed to run engine.", slog.Any("error", err))
-		}
-	}()
-
 	err := app.RiverUI.Start(ctx)
 	if err != nil {
 		app.Logger.ErrorContext(ctx, "Failed to start River UI.", slog.Any("error", err))
