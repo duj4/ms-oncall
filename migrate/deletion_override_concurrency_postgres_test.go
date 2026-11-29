@@ -191,6 +191,7 @@ func TestPostgresDeletionEnforcementOverrideInvalidAndMixed(t *testing.T) {
 			f, other := overrideProfileFixture(t, ctx, db), overrideProfileFixture(t, ctx, db)
 			tx := nrBegin(t, ctx, db)
 			var q string
+			var foreignKey, definition string
 			args := []any{f.override}
 			switch kind {
 			case "foreign_add":
@@ -212,17 +213,27 @@ func TestPostgresDeletionEnforcementOverrideInvalidAndMixed(t *testing.T) {
 			case "equal_users":
 				q = `UPDATE user_overrides SET remove_user_id=add_user_id WHERE id=$1`
 			case "missing_schedule", "missing_user":
-				// Simulate pre-existing legacy corruption only in this rolled-back test tx.
-				_, err := tx.ExecContext(ctx, `SET LOCAL session_replication_role='replica'`)
-				require.NoError(t, err)
+				// Model an existing orphan in the disposable database. Only the
+				// specific FK is suspended while seeding the row. Reinstall the
+				// original enforcement for new writes before invoking the oracle.
 				if kind == "missing_schedule" {
 					q = `UPDATE user_overrides SET tgt_schedule_id=$2 WHERE id=$1`
+					foreignKey = "user_overrides_tgt_schedule_id_fkey"
 				} else {
 					q = `UPDATE user_overrides SET add_user_id=$2 WHERE id=$1`
+					foreignKey = "user_overrides_add_user_id_fkey"
 				}
+				require.NoError(t, tx.QueryRowContext(ctx, `SELECT pg_get_constraintdef(oid) FROM pg_constraint WHERE conrelid='user_overrides'::regclass AND conname=$1 AND convalidated`, foreignKey).Scan(&definition))
+				_, err := tx.ExecContext(ctx, `ALTER TABLE user_overrides DROP CONSTRAINT `+foreignKey)
+				require.NoError(t, err)
 				args = append(args, uuid.New())
 			}
 			_, err := tx.ExecContext(ctx, q, args...)
+			if foreignKey != "" {
+				require.NoError(t, err, "missing-reference fixture must reach the native oracle")
+				_, err = tx.ExecContext(ctx, `ALTER TABLE user_overrides ADD CONSTRAINT `+foreignKey+` `+definition+` NOT VALID`)
+				require.NoError(t, err)
+			}
 			if err != nil { // Existing CHECK/trigger rejection is stronger than admission.
 				require.NoError(t, tx.Rollback())
 				return

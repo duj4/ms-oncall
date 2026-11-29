@@ -100,27 +100,30 @@ func TestEscalationPolicyDeleteAuditHTTPRoles(t *testing.T) {
 			if mode == "valid_foreign_org_admin" {
 				ids = append(ids, sd5EP(t, h, h.UUID("org-b")))
 			}
-			var expected func()
-			if mode == "foreign_org_admin" || mode == "cross_org_pa" || mode == "missing" || mode == "pa_missing" || mode == "valid_foreign_org_admin" {
-				expected = h.ExpectBackendError("sql: no rows in result set")
+			missing := mode == "missing" || mode == "pa_missing"
+			effective := ids
+			if missing {
+				effective = ids[:1]
 			}
-			allowed := mode == "org_admin" || mode == "foreign_pa" || mode == "default_pa" || mode == "same_org_batch"
+			allowed := mode == "org_admin" || mode == "foreign_pa" || mode == "default_pa" || mode == "same_org_batch" || missing
 			query := sd5Query(append(ids, root))
 			if allowed {
-				query = nativeConfirmedQuery(t, h, h.UUID("user-a"), "ESCALATION_POLICY", ids, query)
+				query = nativeConfirmedQuery(t, h, h.UUID("user-a"), "ESCALATION_POLICY", effective, query)
 			}
 			response := stepOrganizationQuery(t, h, query)
-			if expected != nil {
-				expected()
-			}
 			if !allowed {
 				require.NotEmpty(t, response.Errors)
+				if mode == "foreign_org_admin" || mode == "valid_foreign_org_admin" || mode == "cross_org_pa" {
+					require.Equal(t, "DELETION_UNAVAILABLE", response.Errors[0].Extensions["code"])
+				}
 				require.Zero(t, sd5Count(t, h))
-				require.Equal(t, 1, serviceManagementCount(t, h, "escalation_policies", root))
+				for _, id := range ids {
+					require.Equal(t, 1, serviceManagementCount(t, h, "escalation_policies", id))
+				}
 				return
 			}
 			require.Empty(t, response.Errors)
-			require.Equal(t, len(ids), sd5Count(t, h))
+			require.Equal(t, len(effective), sd5Count(t, h))
 			var events []map[string]any
 			require.NoError(t, json.Unmarshal([]byte(sd5Rows(t, h)), &events))
 			var request, execution, attempt any
@@ -143,7 +146,7 @@ func TestEscalationPolicyDeleteAuditHTTPRoles(t *testing.T) {
 			response = stepOrganizationQuery(t, h, query)
 			require.NotEmpty(t, response.Errors)
 			require.Equal(t, "DELETION_DEPENDENCY_CHANGED", response.Errors[0].Extensions["code"])
-			require.Equal(t, len(ids), sd5Count(t, h))
+			require.Equal(t, len(effective), sd5Count(t, h))
 		})
 	}
 }
@@ -470,7 +473,7 @@ func TestEscalationPolicyDeleteAuditMixedAtomicity(t *testing.T) {
 			if mode == "key_append_failure" {
 				keyParent = h.UUID("service-c")
 			}
-			key, _ := sd3Key(t, h, keyParent)
+			key, safeKey := sd3Key(t, h, keyParent)
 			cm, nr := uuid.NewString(), uuid.NewString()
 			_, err := db.Exec(`INSERT INTO user_contact_methods(id,user_id,name,dest) VALUES($1,$2,'SD5 CM','{"Type":"builtin-smtp-email","Args":{"email_address":"SYNTHETIC_CM@example.invalid"}}')`, cm, h.UUID("user-a"))
 			require.NoError(t, err)
@@ -491,8 +494,10 @@ func TestEscalationPolicyDeleteAuditMixedAtomicity(t *testing.T) {
 			if mode != "in_use" && mode != "without_service" && mode != "ep_key" && mode != "ep_cmnr" {
 				others = append(others, fmt.Sprintf(`{type:service,id:%q}`, h.UUID("service-b")))
 			}
+			var foreignCM string
 			if mode == "later_group_failure" {
-				foreignOwner, foreignCM := uuid.NewString(), uuid.NewString()
+				foreignOwner := uuid.NewString()
+				foreignCM = uuid.NewString()
 				_, err = db.Exec(`INSERT INTO users(id,name) VALUES($1,'SD5 foreign CM owner')`, foreignOwner)
 				require.NoError(t, err)
 				_, err = db.Exec(`INSERT INTO user_contact_methods(id,user_id,name,dest) VALUES($1,$2,'foreign CM','{"Type":"builtin-smtp-email","Args":{"email_address":"foreign@example.invalid"}}')`, foreignCM, foreignOwner)
@@ -501,51 +506,119 @@ func TestEscalationPolicyDeleteAuditMixedAtomicity(t *testing.T) {
 			}
 			if strings.HasSuffix(mode, "append_failure") {
 				table := map[string]string{"ep_append_failure": "escalation_policy_delete_audit_events", "key_append_failure": "integration_key_delete_audit_events", "cmnr_append_failure": "user_cmnr_delete_audit_events"}[mode]
-				_, err = db.Exec(`CREATE FUNCTION sd5_append_fail() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'SYNTHETIC_SQL_DETAIL SYNTHETIC_CM@example.invalid'; END $$; CREATE TRIGGER sd5_append_fail BEFORE INSERT ON ` + table + ` FOR EACH ROW WHEN (NEW.record_kind='success_witness') EXECUTE FUNCTION sd5_append_fail()`)
+				_, err = db.Exec(`CREATE SEQUENCE sd5_append_visits;
+CREATE FUNCTION sd5_append_fail() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN IF nextval('sd5_append_visits')=2 THEN
+RAISE EXCEPTION 'SYNTHETIC_SQL_DETAIL SYNTHETIC_CM@example.invalid'; END IF; RETURN NEW; END $$;
+CREATE TRIGGER sd5_append_fail BEFORE INSERT ON ` + table + ` FOR EACH ROW WHEN (NEW.record_kind='success_witness') EXECUTE FUNCTION sd5_append_fail()`)
 				require.NoError(t, err)
 			}
-			var observed func()
-			if strings.HasSuffix(mode, "append_failure") || mode == "earlier_group_failure" {
-				observed = h.ExpectBackendError("deleteAll transaction failed")
-			}
 			response := stepOrganizationQuery(t, h, sd5Query([]string{root}, others...))
-			if observed != nil {
-				observed()
+			require.NotEmpty(t, response.Errors)
+			require.Equal(t, "DELETION_UNAVAILABLE", response.Errors[0].Extensions["code"])
+			require.Zero(t, sd5Count(t, h))
+			require.Zero(t, sd1Count(t, h, "committed"))
+			require.Zero(t, sd4Count(t, h))
+			require.Zero(t, cmnrAuditCount(t, h, "success_witness"))
+			require.Equal(t, 1, serviceManagementCount(t, h, "escalation_policy_steps", step))
+			require.Equal(t, 1, serviceManagementCount(t, h, "services", h.UUID("service-b")))
+			require.Equal(t, 1, serviceManagementCount(t, h, "integration_keys", key.String()))
+			require.Equal(t, 1, serviceManagementCount(t, h, "user_contact_methods", cm))
+			require.Equal(t, 1, serviceManagementCount(t, h, "user_notification_rules", nr))
+
+			run := func(kind, preview string, ids, safe []string) *stepOrganizationResponse {
+				t.Helper()
+				query := nativeConfirmedQuery(t, h, h.UUID("user-a"), preview, safe, nativeDelete(kind, ids...))
+				return stepOrganizationQuery(t, h, query)
 			}
 			if mode == "all_success" || mode == "without_service" || mode == "ep_key" || mode == "ep_cmnr" {
-				require.Empty(t, response.Errors)
-				require.Equal(t, 1, sd5Count(t, h))
 				serviceSuccess := 1
-				if mode != "all_success" {
+				if mode == "all_success" {
+					svc := h.UUID("service-b")
+					require.Empty(t, run("service", "SERVICE", []string{svc}, []string{svc}).Errors)
+					require.Zero(t, serviceManagementCount(t, h, "services", svc))
+				} else {
 					serviceSuccess = 0
 				}
+				require.Empty(t, run("escalationPolicy", "ESCALATION_POLICY", []string{root}, []string{root}).Errors)
+				require.Equal(t, 1, sd5Count(t, h))
 				require.Equal(t, serviceSuccess, sd1Count(t, h, "committed"))
-				var n int
-				require.NoError(t, db.QueryRow(`SELECT count(*) FROM user_cmnr_delete_audit_events WHERE record_kind='success_witness'`).Scan(&n))
 				wantCMNR := 2
 				if mode == "ep_key" {
 					wantCMNR = 0
+				} else {
+					require.Empty(t, run("notificationRule", "NOTIFICATION_RULE", []string{nr}, []string{nr}).Errors)
+					require.Empty(t, run("contactMethod", "CONTACT_METHOD", []string{cm}, []string{cm}).Errors)
+					require.Zero(t, serviceManagementCount(t, h, "user_notification_rules", nr))
+					require.Zero(t, serviceManagementCount(t, h, "user_contact_methods", cm))
 				}
-				require.Equal(t, wantCMNR, n)
+				require.Equal(t, wantCMNR, cmnrAuditCount(t, h, "success_witness"))
 				keySuccess := 0
 				if mode == "without_service" || mode == "ep_key" {
+					require.Empty(t, run("integrationKey", "INTEGRATION_KEY", []string{key.String()}, []string{safeKey.String()}).Errors)
 					keySuccess = 1
 				}
 				require.Equal(t, keySuccess, sd4Count(t, h))
 				require.Equal(t, 0, serviceManagementCount(t, h, "escalation_policy_steps", step))
-			} else {
+			}
+			if mode == "in_use" || mode == "remaining_reference" {
+				p, preview := nativePreview(t, h, h.UUID("user-a"), "ESCALATION_POLICY", []string{root}, 100, "")
+				require.Empty(t, preview.Errors)
+				require.True(t, p.Complete)
+				require.False(t, p.CanProceed)
+				response := stepOrganizationQuery(t, h, nativeWithConfirmation(nativeDelete("escalationPolicy", root), p.ImpactVersion))
 				require.NotEmpty(t, response.Errors)
+				require.Equal(t, "DELETION_BLOCKED", response.Errors[0].Extensions["code"])
 				require.Zero(t, sd5Count(t, h))
-				require.Zero(t, sd1Count(t, h, "committed"))
-				require.Zero(t, sd4Count(t, h))
 				require.Equal(t, 1, serviceManagementCount(t, h, "escalation_policy_steps", step))
-				require.Equal(t, 1, serviceManagementCount(t, h, "services", h.UUID("service-b")))
-				require.Equal(t, 1, serviceManagementCount(t, h, "integration_keys", key.String()))
-				if mode == "in_use" {
-					var reason string
-					require.NoError(t, db.QueryRow(`SELECT reason_code FROM escalation_policy_delete_audit_events LIMIT 1`).Scan(&reason))
-					require.Equal(t, "target_in_use", reason)
+			}
+			if mode == "earlier_group_failure" {
+				id := h.UUID("oncall-rotation")
+				expect := h.ExpectBackendError("deleteAll transaction failed")
+				require.NotEmpty(t, run("rotation", "ROTATION", []string{id}, []string{id}).Errors)
+				expect()
+				require.Equal(t, 1, serviceManagementCount(t, h, "rotations", id))
+				require.Zero(t, sd6Count(t, h))
+			}
+			if mode == "later_group_failure" {
+				before := cmnrSnapshot(t, db)
+				query := nativeDelete("contactMethod", cm, foreignCM)
+				rejected := stepOrganizationQuery(t, h, query)
+				require.NotEmpty(t, rejected.Errors)
+				require.Equal(t, "DELETION_UNAVAILABLE", rejected.Errors[0].Extensions["code"])
+				require.Equal(t, before, cmnrSnapshot(t, db))
+				require.Zero(t, cmnrAuditCount(t, h, "success_witness"))
+			}
+			if strings.HasSuffix(mode, "append_failure") {
+				var kind, preview, table string
+				var ids, safe []string
+				switch mode {
+				case "ep_append_failure":
+					kind, preview, table = "escalationPolicy", "ESCALATION_POLICY", "escalation_policies"
+					ids = []string{sd5EP(t, h, harness.SmokeOrganizationID), sd5EP(t, h, harness.SmokeOrganizationID)}
+				case "key_append_failure":
+					kind, preview, table = "integrationKey", "INTEGRATION_KEY", "integration_keys"
+					second, safeSecond := sd3Key(t, h, keyParent)
+					ids, safe = []string{key.String(), second.String()}, []string{safeKey.String(), safeSecond.String()}
+				case "cmnr_append_failure":
+					kind, preview, table = "contactMethod", "CONTACT_METHOD", "user_contact_methods"
+					second := uuid.NewString()
+					sd8Exec(t, h, `INSERT INTO user_contact_methods(id,user_id,name,dest) VALUES($1,$2,'SD5 CM second','{"Type":"builtin-smtp-email","Args":{"email_address":"second@example.invalid"}}')`, second, h.UUID("user-a"))
+					ids = []string{cm, second}
 				}
+				if safe == nil {
+					safe = ids
+				}
+				expect := h.ExpectBackendError("deleteAll transaction failed")
+				require.NotEmpty(t, run(kind, preview, ids, safe).Errors)
+				expect()
+				require.EqualValues(t, 2, sd8Scalar(t, h, `SELECT last_value FROM sd5_append_visits`))
+				for _, id := range ids {
+					require.Equal(t, 1, serviceManagementCount(t, h, table, id))
+				}
+				require.Zero(t, sd5Count(t, h))
+				require.Zero(t, sd4Count(t, h))
+				require.Zero(t, cmnrAuditCount(t, h, "success_witness"))
 			}
 			raw := sd5Rows(t, h) + sd1Rows(t, h) + cmnrAuditRows(t, h) + sd4Rows(t, h)
 			require.NotContains(t, raw, "SYNTHETIC_")

@@ -124,7 +124,7 @@ func TestIntegrationKeyDeleteAuditDeniedAndLimits(t *testing.T) {
 			if mode == "foreign" {
 				root = h.UUID("service-b")
 			}
-			key, _ := sd3Key(t, h, root)
+			key, safe := sd3Key(t, h, root)
 			id := key
 			if mode == "missing" {
 				id = uuid.New()
@@ -140,12 +140,23 @@ func TestIntegrationKeyDeleteAuditDeniedAndLimits(t *testing.T) {
 			for i := range keys {
 				keys[i] = id
 			}
-			r := stepOrganizationQuery(t, h, sd4Query(keys))
+			query := sd4Query(keys)
+			if mode == "50" {
+				query = nativeConfirmedQuery(t, h, h.UUID("user-a"), "INTEGRATION_KEY", []string{safe.String()}, query)
+			}
+			r := stepOrganizationQuery(t, h, query)
 			if mode == "50" {
 				require.Empty(t, r.Errors)
 				require.Equal(t, 1, sd4Count(t, h))
+				require.Zero(t, serviceManagementCount(t, h, "integration_keys", key.String()))
+				require.EqualValues(t, 1, sd8Scalar(t, h, `SELECT count(*) FROM integration_key_delete_audit_events WHERE root_resource_id=$1 AND parent_service_id=$2 AND record_kind='success_witness'`, safe, root))
 			} else {
-				require.NotEmpty(t, r.Errors)
+				if mode == "missing" {
+					require.Empty(t, r.Errors)
+					require.JSONEq(t, `{"deleteAll":true}`, string(r.Data))
+				} else {
+					require.NotEmpty(t, r.Errors)
+				}
 				require.Zero(t, sd4Count(t, h))
 				require.Equal(t, 1, serviceManagementCount(t, h, "integration_keys", key.String()))
 				require.NotContains(t, sd4Rows(t, h), key.String())

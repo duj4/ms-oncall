@@ -91,6 +91,8 @@ func TestUODeleteAuditSignedHTTPBefore(t *testing.T) {
 				end = end.Add(24 * time.Hour)
 			}
 			u, v := sd7User(t, h), sd7User(t, h)
+			sd8Assign(t, h, u, harness.SmokeOrganizationID)
+			sd8Assign(t, h, v, harness.SmokeOrganizationID)
 			var add, remove any
 			if kind != "remove" {
 				add = u
@@ -103,7 +105,8 @@ func TestUODeleteAuditSignedHTTPBefore(t *testing.T) {
 			expected[id] = sd7Before(t, h, id)
 		}
 	}
-	response := sd1HTTP(t, h, sd6Query("userOverride", append(ids, ids[0])), "")
+	query := nativeConfirmedQuery(t, h, h.UUID("user-a"), "USER_OVERRIDE", ids, sd6Query("userOverride", append(ids, ids[0])))
+	response := sd1HTTP(t, h, query, "")
 	require.Empty(t, response.Errors)
 	require.Equal(t, 9, sd7Count(t, h))
 	var rows []struct {
@@ -171,20 +174,21 @@ func TestUODeleteAuditHTTPRolesAndCompleteSet(t *testing.T) {
 			if mode == "partial_foreign" {
 				ids = append(ids, sd7Root(t, h, sd6Root(t, h, "schedule", h.UUID("org-b"))))
 			}
-			allowed := mode == "member" || mode == "org_admin" || mode == "home_pa"
-			var expected func()
-			if !allowed && mode != "default_pa" {
-				expected = h.ExpectBackendError("sql: no rows in result set")
+			allowed := mode == "member" || mode == "org_admin" || mode == "home_pa" || mode == "missing"
+			query := sd6Query("userOverride", ids)
+			if allowed {
+				query = nativeConfirmedQuery(t, h, h.UUID("user-a"), "USER_OVERRIDE", []string{id}, query)
 			}
-			r := sd1HTTP(t, h, sd6Query("userOverride", ids), "")
-			if expected != nil {
-				expected()
-			}
+			r := sd1HTTP(t, h, query, "")
 			if allowed {
 				require.Empty(t, r.Errors)
 				require.Equal(t, 1, sd7Count(t, h))
+				require.Zero(t, serviceManagementCount(t, h, "user_overrides", id))
 			} else {
 				require.NotEmpty(t, r.Errors)
+				if mode != "default_pa" {
+					require.Equal(t, "DELETION_UNAVAILABLE", r.Errors[0].Extensions["code"])
+				}
 				require.Zero(t, sd7Count(t, h))
 				require.Equal(t, 1, serviceManagementCount(t, h, "user_overrides", id))
 			}
@@ -260,6 +264,32 @@ func TestUODeleteAuditRollback(t *testing.T) {
 			others := []string{}
 			if mode == "late_service" {
 				others = append(others, fmt.Sprintf(`{type:service,id:%q}`, h.UUID("service-a")))
+				mixed := stepOrganizationQuery(t, h, sd6Query("userOverride", []string{id}, others...))
+				require.NotEmpty(t, mixed.Errors)
+				require.Equal(t, "DELETION_UNAVAILABLE", mixed.Errors[0].Extensions["code"])
+				require.Zero(t, sd7Count(t, h))
+				require.Zero(t, sd1Count(t, h, "committed"))
+				require.Equal(t, before, sd7Before(t, h, id))
+				require.Equal(t, 1, serviceManagementCount(t, h, "services", h.UUID("service-a")))
+
+				second := sd7Root(t, h, s)
+				secondBefore := sd7Before(t, h, second)
+				sd8Exec(t, h, `CREATE SEQUENCE sd7_delete_visits;
+CREATE FUNCTION sd7_fail_second() RETURNS trigger LANGUAGE plpgsql AS $$BEGIN
+IF nextval('sd7_delete_visits')=2 THEN RAISE EXCEPTION 'SYNTHETIC_PRIVATE'; END IF; RETURN OLD; END$$;
+CREATE TRIGGER sd7_fail_second BEFORE DELETE ON user_overrides FOR EACH ROW EXECUTE FUNCTION sd7_fail_second()`)
+				ids := []string{id, second}
+				query := nativeConfirmedQuery(t, h, h.UUID("user-a"), "USER_OVERRIDE", ids, sd6Query("userOverride", ids))
+				expected := h.ExpectBackendError("deleteAll transaction failed")
+				r := stepOrganizationQuery(t, h, query)
+				expected()
+				require.NotEmpty(t, r.Errors)
+				require.EqualValues(t, 2, sd8Scalar(t, h, `SELECT last_value FROM sd7_delete_visits`))
+				require.Equal(t, secondBefore, sd7Before(t, h, second))
+				require.Equal(t, before, sd7Before(t, h, id))
+				require.Zero(t, sd7Count(t, h))
+				require.NotContains(t, sd7Rows(t, h), "SYNTHETIC_PRIVATE")
+				return
 			}
 			expected := h.ExpectBackendError("deleteAll transaction failed")
 			r := stepOrganizationQuery(t, h, sd6Query("userOverride", []string{id}, others...))

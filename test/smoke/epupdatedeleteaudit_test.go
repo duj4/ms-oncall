@@ -8,6 +8,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
+	ds "github.com/target/goalert/deletionsafety"
 	epaudit "github.com/target/goalert/escalation/deleteaudit"
 	"github.com/target/goalert/gadb"
 	"github.com/target/goalert/graphql2"
@@ -70,6 +71,19 @@ func euEffects(t *testing.T, h *harness.Harness, operation, root, parent string)
 	return effects
 }
 
+func euConfirmation(t *testing.T, p *graphql2.UpdateDeletionPreview, err error) *graphql2.DeletionSafetyConfirmationInput {
+	t.Helper()
+	require.NoError(t, err)
+	require.NotNil(t, p)
+	require.True(t, p.Complete)
+	require.True(t, p.CanProceed)
+	require.NotEmpty(t, p.Removed)
+	require.NotEmpty(t, p.Impacts)
+	require.NotEmpty(t, p.ImpactVersion)
+	// Update previews return the complete impact list in one response.
+	return &graphql2.DeletionSafetyConfirmationInput{ExpectedImpactVersion: p.ImpactVersion, AcknowledgeImpacts: true}
+}
+
 func TestEPUpdateDeleteAuditStepSetsPostgres(t *testing.T) {
 	for _, mode := range []string{"nil", "same", "reorder", "remove_one", "remove_multiple", "empty", "invalid_owner", "audit_failure"} {
 		t.Run(mode, func(t *testing.T) {
@@ -112,7 +126,39 @@ func TestEPUpdateDeleteAuditStepSetsPostgres(t *testing.T) {
 				name := "EU mixed rollback " + uuid.NewString()
 				nameInput = &name
 			}
-			_, err := sd5App(h).Mutation().UpdateEscalationPolicy(sd3System(), graphql2.UpdateEscalationPolicyInput{ID: root, StepIDs: desired, Name: nameInput})
+			app := sd5App(h)
+			app.PreviewSigner = h.App().SessionKeyring
+			ctx := sd3System()
+			input := graphql2.UpdateEscalationPolicyInput{ID: root, StepIDs: desired, Name: nameInput}
+			destructive := desired != nil && len(desired) < len(steps) && mode != "invalid_owner"
+			if destructive {
+				_, err := app.Query().PreviewUpdateEscalationPolicy(ctx, input)
+				smokeDeletionCode(t, err, ds.DeletionUnavailable)
+				_, err = app.Mutation().UpdateEscalationPolicy(ctx, input)
+				smokeDeletionCode(t, err, ds.DeletionUnavailable)
+				require.Zero(t, euSuccessCount(t, h))
+				for _, step := range steps {
+					require.Equal(t, 1, serviceManagementCount(t, h, "escalation_policy_steps", step))
+					require.EqualValues(t, 1, sd8Scalar(t, h, `SELECT count(*) FROM ep_step_on_call_users WHERE ep_step_id=$1`, step))
+				}
+				for id := range actions {
+					require.Equal(t, 1, serviceManagementCount(t, h, "escalation_policy_actions", id))
+				}
+				// The current profile has no deletion receipt for derived history.
+				// Prepare a supported business shape while keeping the original refusal.
+				sd8Exec(t, h, `DELETE FROM ep_step_on_call_users WHERE ep_step_id IN (SELECT id FROM escalation_policy_steps WHERE escalation_policy_id=$1)`, root)
+			}
+			if mode == "remove_one" {
+				_, err := app.Mutation().UpdateEscalationPolicy(ctx, input)
+				smokeDeletionCode(t, err, ds.DeletionConfirmationRequired)
+				require.Zero(t, euSuccessCount(t, h))
+				require.Equal(t, 1, serviceManagementCount(t, h, "escalation_policy_steps", steps[2]))
+			}
+			if destructive {
+				preview, err := app.Query().PreviewUpdateEscalationPolicy(ctx, input)
+				input.Confirmation = euConfirmation(t, preview, err)
+			}
+			_, err := app.Mutation().UpdateEscalationPolicy(ctx, input)
 			if mode == "invalid_owner" || mode == "audit_failure" {
 				require.Error(t, err)
 				require.Zero(t, euSuccessCount(t, h))
@@ -160,9 +206,10 @@ func TestEPUpdateDeleteAuditStepSetsPostgres(t *testing.T) {
 				}
 			}
 			for step := range removed {
+				require.Zero(t, serviceManagementCount(t, h, "escalation_policy_steps", step))
 				var n int
 				require.NoError(t, db.QueryRow(`SELECT count(*) FROM ep_step_on_call_users WHERE ep_step_id=$1`, step).Scan(&n))
-				require.Zero(t, n, "derived rows are physically cascaded without business effects")
+				require.Zero(t, n, "eligible deletion leaves no derived rows")
 			}
 			require.Equal(t, 1, serviceManagementCount(t, h, "escalation_policies", root))
 		})
@@ -185,6 +232,8 @@ func TestEPUpdateDeleteAuditActionSetsPostgres(t *testing.T) {
 				require.NoError(t, err)
 			}
 			app := sd5App(h)
+			app.PreviewSigner = h.App().SessionKeyring
+			app.DestReg = h.App().DestRegistry
 			existing, err := app.PolicyStore.FindAllStepActionsTx(sd3System(), nil, uuid.MustParse(step))
 			require.NoError(t, err)
 			require.Len(t, existing, 4)
@@ -227,7 +276,13 @@ func TestEPUpdateDeleteAuditActionSetsPostgres(t *testing.T) {
 			var oldDelay int
 			require.NoError(t, db.QueryRow(`SELECT delay FROM escalation_policy_steps WHERE id=$1`, step).Scan(&oldDelay))
 			delay := oldDelay + 1
-			_, err = app.Mutation().UpdateEscalationPolicyStep(sd3System(), graphql2.UpdateEscalationPolicyStepInput{ID: step, Actions: desired, DelayMinutes: &delay})
+			ctx := sd3System()
+			input := graphql2.UpdateEscalationPolicyStepInput{ID: step, Actions: desired, DelayMinutes: &delay}
+			if expected > 0 || mode == "audit_failure" {
+				preview, err := app.Query().PreviewUpdateEscalationPolicyStep(ctx, input)
+				input.Confirmation = euConfirmation(t, preview, err)
+			}
+			_, err = app.Mutation().UpdateEscalationPolicyStep(ctx, input)
 			after := euActions(t, h, step)
 			var afterDelay int
 			require.NoError(t, db.QueryRow(`SELECT delay FROM escalation_policy_steps WHERE id=$1`, step).Scan(&afterDelay))
@@ -236,8 +291,8 @@ func TestEPUpdateDeleteAuditActionSetsPostgres(t *testing.T) {
 				require.Equal(t, before, after)
 				require.Zero(t, euSuccessCount(t, h))
 				require.Equal(t, oldDelay, afterDelay, "failed target/insert/audit rolls back the earlier Delay update")
-				if mode == "duplicate_new" {
-					require.EqualError(t, err, "same user cannot be assigned twice to the same step")
+				if mode == "duplicate_new" || mode == "invalid_target" {
+					smokeDeletionCode(t, err, ds.DeletionUnavailable)
 				}
 				return
 			}
@@ -276,7 +331,7 @@ func TestEPUpdateDeleteAuditActionSetsPostgres(t *testing.T) {
 
 func TestEPUpdateDeleteAuditRolesHTTP(t *testing.T) {
 	for _, operation := range []string{epaudit.PolicyUpdate, epaudit.StepUpdate} {
-		for _, mode := range []string{"org_admin", "member", "foreign_org_admin", "foreign_pa", "default_pa"} {
+		for _, mode := range []string{"org_admin", "member", "foreign_org_admin", "foreign_pa", "default_pa", "ordinary_default"} {
 			t.Run(operation+"/"+mode, func(t *testing.T) {
 				h := sd1Harness(t)
 				pa := mode == "foreign_pa" || mode == "default_pa"
@@ -289,17 +344,41 @@ func TestEPUpdateDeleteAuditRolesHTTP(t *testing.T) {
 				if mode == "foreign_pa" || mode == "foreign_org_admin" {
 					target = h.UUID("org-b")
 				}
-				if mode == "default_pa" {
+				if mode == "default_pa" || mode == "ordinary_default" {
 					_, err := h.App().DB().Exec(`UPDATE user_organization_assignments SET effective_organization_id='296e2656-7221-53fe-bd0a-832d24ccfd03',effective_organization_classification='DEFAULT',effective_normal_organization_id=NULL,organization_role='NONE',mapping_outcome='ZERO',matched_count=0 WHERE user_id=$1`, h.UUID("user-a"))
 					require.NoError(t, err)
 				}
 				root := sd5EP(t, h, target)
 				step := sd5Step(t, h, root)
-				_, err := h.App().DB().Exec(`INSERT INTO escalation_policy_actions(escalation_policy_step_id,user_id) VALUES($1,$2)`, step, h.UUID("user-a"))
+				actionUser := sd7User(t, h)
+				sd8Assign(t, h, actionUser, target)
+				var action string
+				err := h.App().DB().QueryRow(`INSERT INTO escalation_policy_actions(escalation_policy_step_id,user_id) VALUES($1,$2) RETURNING id`, step, actionUser).Scan(&action)
 				require.NoError(t, err)
 				input := fmt.Sprintf(`id:%q,stepIDs:[]`, root)
 				if operation == epaudit.StepUpdate {
 					input = fmt.Sprintf(`id:%q,actions:[]`, step)
+				}
+				allowed := mode != "member" && mode != "foreign_org_admin" && mode != "ordinary_default"
+				previewName := "previewUpdateEscalationPolicy"
+				if operation == epaudit.StepUpdate {
+					previewName = "previewUpdateEscalationPolicyStep"
+				}
+				previewQuery := fmt.Sprintf(`query { preview:%s(input:{%s}) { complete canProceed impactVersion removed { id } impacts { edgeID } } }`, previewName, input)
+				if mode == "ordinary_default" {
+					response := stepOrganizationQuery(t, h, previewQuery)
+					require.NotEmpty(t, response.Errors)
+					require.Equal(t, "access denied: operation is outside approved Default management", response.Errors[0].Message)
+				}
+				if allowed {
+					response := stepOrganizationQuery(t, h, previewQuery)
+					require.Empty(t, response.Errors)
+					var data struct {
+						Preview *graphql2.UpdateDeletionPreview
+					}
+					require.NoError(t, json.Unmarshal(response.Data, &data))
+					confirmation := euConfirmation(t, data.Preview, nil)
+					input += fmt.Sprintf(`,confirmation:{expectedImpactVersion:%q,acknowledgeImpacts:true}`, confirmation.ExpectedImpactVersion)
 				}
 				var expectedLog func()
 				if mode == "foreign_org_admin" && operation == epaudit.PolicyUpdate {
@@ -309,13 +388,15 @@ func TestEPUpdateDeleteAuditRolesHTTP(t *testing.T) {
 				if expectedLog != nil {
 					expectedLog()
 				}
-				allowed := mode != "member" && mode != "foreign_org_admin"
 				if !allowed {
 					require.NotEmpty(t, response.Errors)
 					require.Zero(t, euSuccessCount(t, h))
+					require.Equal(t, 1, serviceManagementCount(t, h, "escalation_policy_steps", step))
+					require.Equal(t, 1, serviceManagementCount(t, h, "escalation_policy_actions", action))
 					return
 				}
 				require.Empty(t, response.Errors)
+				require.Zero(t, serviceManagementCount(t, h, "escalation_policy_actions", action))
 				require.Equal(t, 1, euSuccessCount(t, h))
 				var actor, org, home, authority string
 				require.NoError(t, h.App().DB().QueryRow(`SELECT actor_id,target_organization_id,home_organization_id,authority_role FROM escalation_policy_delete_audit_events WHERE schema_version=2 AND record_kind='success_witness'`).Scan(&actor, &org, &home, &authority))

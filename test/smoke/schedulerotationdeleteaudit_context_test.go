@@ -2,6 +2,7 @@ package smoke
 
 import (
 	"fmt"
+	"strings"
 	"testing"
 
 	"github.com/google/uuid"
@@ -81,9 +82,19 @@ func TestSRDeleteAuditMixedOrganizationScopes(t *testing.T) {
 	ikSetAuthority(t, h, "ORG_MEMBER", true)
 	s, r := sd6Root(t, h, sraudit.Schedule, harness.SmokeOrganizationID), sd6Root(t, h, sraudit.Rotation, h.UUID("org-b"))
 	response := stepOrganizationQuery(t, h, sd6Query(sraudit.Schedule, []string{s}, fmt.Sprintf(`{type:rotation,id:%q}`, r)))
-	require.Empty(t, response.Errors)
+	require.NotEmpty(t, response.Errors)
+	require.Equal(t, "DELETION_UNAVAILABLE", response.Errors[0].Extensions["code"])
+	require.Zero(t, sd6Count(t, h))
+	require.Equal(t, 1, serviceManagementCount(t, h, "schedules", s))
+	require.Equal(t, 1, serviceManagementCount(t, h, "rotations", r))
+	for _, target := range []struct{ kind, id string }{{sraudit.Schedule, s}, {sraudit.Rotation, r}} {
+		query := nativeConfirmedQuery(t, h, h.UUID("user-a"), strings.ToUpper(target.kind), []string{target.id}, nativeDelete(target.kind, target.id))
+		response := stepOrganizationQuery(t, h, query)
+		require.Empty(t, response.Errors)
+		require.Zero(t, serviceManagementCount(t, h, target.kind+"s", target.id))
+	}
 	require.Equal(t, 2, sd6Count(t, h))
 	var count int
-	require.NoError(t, h.App().DB().QueryRow(`SELECT count(*) FROM schedule_rotation_delete_audit_events WHERE home_organization_id=$1 AND ((root_id=$2 AND target_organization_id=$1) OR (root_id=$3 AND target_organization_id=$4))`, harness.SmokeOrganizationID, s, r, h.UUID("org-b")).Scan(&count))
+	require.NoError(t, h.App().DB().QueryRow(`SELECT count(*) FROM schedule_rotation_delete_audit_events WHERE record_kind='success_witness' AND home_organization_id=$1 AND ((root_id=$2 AND target_organization_id=$1) OR (root_id=$3 AND target_organization_id=$4))`, harness.SmokeOrganizationID, s, r, h.UUID("org-b")).Scan(&count))
 	require.Equal(t, 2, count)
 }

@@ -177,14 +177,14 @@ func TestServiceDeleteAuditSignedHTTPTargetsAndMixedAtomicity(t *testing.T) {
 		{"sameOrgMulti", []string{"service-a", "sd1-second-a"}, true, 2},
 		{"duplicate", []string{"service-b", "service-b"}, true, 1},
 		{"crossOrg", []string{"service-a", "service-b"}, false, 0},
-		{"missing", []string{"service-missing"}, false, 0},
-		{"existingAndMissing", []string{"service-b", "service-missing"}, false, 0},
-		{"mixed", []string{"service-b", "escalationPolicy-b"}, true, 1},
-		{"mixedReversed", []string{"escalationPolicy-b", "service-b"}, true, 1},
+		{"missing", []string{"service-missing"}, true, 0},
+		{"existingAndMissing", []string{"service-b", "service-missing"}, true, 1},
+		{"mixed", []string{"service-b", "escalationPolicy-b"}, false, 0},
+		{"mixedReversed", []string{"escalationPolicy-b", "service-b"}, false, 0},
 		{"lateGroupFailure", []string{"service-b", "escalationPolicy-missing"}, false, 0},
 		{"mixedReferencedHomeEP", []string{"service-b", "escalationPolicy-a"}, false, 0},
 		{"earlyGroupRollback", []string{"schedule-a", "service-missing"}, false, 0},
-		{"independentGroupScopes", []string{"schedule-a", "service-b"}, true, 1},
+		{"independentGroupScopes", []string{"schedule-a", "service-b"}, false, 0},
 		{"badRelationship", []string{"service-b"}, false, 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -209,7 +209,7 @@ func TestServiceDeleteAuditSignedHTTPTargetsAndMixedAtomicity(t *testing.T) {
 				input = append(input, fmt.Sprintf(`{type:%s,id:%q}`, typ, id))
 			}
 			query := `mutation{deleteAll(input:[` + strings.Join(input, ",") + `])}`
-			if tc.name == "duplicate" || tc.name == "sameOrgMulti" {
+			if tc.name == "duplicate" || tc.name == "sameOrgMulti" || tc.name == "existingAndMissing" {
 				ids := []string{h.UUID(tc.targets[0])}
 				if tc.name == "sameOrgMulti" {
 					ids = append(ids, h.UUID(tc.targets[1]))
@@ -219,24 +219,25 @@ func TestServiceDeleteAuditSignedHTTPTargetsAndMixedAtomicity(t *testing.T) {
 			r := sd1HTTP(t, h, query, "")
 			if tc.allowed {
 				require.Empty(t, r.Errors)
+				require.JSONEq(t, `{"deleteAll":true}`, string(r.Data))
 			} else {
 				require.NotEmpty(t, r.Errors)
 			}
 			require.Equal(t, tc.committed, sd1Count(t, h, "committed"))
 			if !tc.allowed {
 				require.Equal(t, 1, sd1Count(t, h, "validation_failed"))
-				if tc.name == "mixedReferencedHomeEP" {
-					require.Equal(t, "EscalationPolicyID", r.Errors[0].Extensions["fieldName"])
-					require.Equal(t, "is currently in use", r.Errors[0].Message)
-				}
+				require.Equal(t, "DELETION_UNAVAILABLE", r.Errors[0].Extensions["code"])
 			}
 			require.Equal(t, 1, serviceManagementCount(t, h, "services", h.UUID("service-c")))
-			if tc.allowed {
+			if tc.committed > 0 {
 				var attempts, requests, services int
 				require.NoError(t, h.App().DB().QueryRow(`SELECT count(DISTINCT attempt_id),count(DISTINCT request_id),count(DISTINCT service_id) FROM service_delete_audit_events WHERE outcome='committed'`).Scan(&attempts, &requests, &services))
 				require.Equal(t, 1, attempts)
 				require.Equal(t, 1, requests)
 				require.Equal(t, tc.committed, services)
+			}
+			if tc.name == "missing" {
+				require.JSONEq(t, `[]`, sd1Rows(t, h))
 			}
 		})
 	}
@@ -286,16 +287,25 @@ func TestServiceDeleteAuditCascadeAndWitnessVisibility(t *testing.T) {
 	h := sd1Harness(t)
 	ikSetAuthority(t, h, "ORG_MEMBER", true)
 	for _, target := range []string{"service-a", "service-b"} {
-		epB1Exec(t, h, `INSERT INTO alerts(service_id,summary,dedup_key) VALUES($1,'SD1 synthetic sentinel','sd1-sentinel')`, h.UUID(target))
+		sd3Alert(t, h, h.UUID(target), "closed")
 	}
-	epB1Exec(t, h, `INSERT INTO heartbeat_monitors(id,service_id,name,heartbeat_interval) VALUES($1,$2,'SD1 heartbeat',interval '5 minutes')`, h.UUID("sd1-hb"), h.UUID("service-b"))
+	root, hb := h.UUID("service-b"), h.UUID("sd1-hb")
+	epB1Exec(t, h, `INSERT INTO heartbeat_monitors(id,service_id,name,heartbeat_interval) VALUES($1,$2,'SD1 heartbeat',interval '5 minutes')`, hb, root)
+	query := nativeDelete("service", root)
+	rejected := sd1HTTP(t, h, query, "")
+	require.NotEmpty(t, rejected.Errors)
+	require.Equal(t, "DELETION_UNAVAILABLE", rejected.Errors[0].Extensions["code"])
+	require.Equal(t, 1, serviceManagementCount(t, h, "heartbeat_monitors", hb))
+	require.Zero(t, sd1Count(t, h, "committed"))
+	epB1Exec(t, h, `DELETE FROM heartbeat_monitors WHERE id=$1`, hb)
+	query = nativeConfirmedQuery(t, h, h.UUID("user-a"), "SERVICE", []string{root}, query)
 	conn, err := h.App().DB().Conn(t.Context())
 	require.NoError(t, err)
 	defer conn.Close()
 	_, err = conn.ExecContext(t.Context(), `SELECT pg_advisory_lock(990091)`)
 	require.NoError(t, err)
 	epB1Exec(t, h, `CREATE FUNCTION sd1_visibility() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN PERFORM pg_advisory_xact_lock(990091); RETURN NEW; END $$;
-CREATE TRIGGER sd1_visibility BEFORE INSERT ON service_delete_audit_events FOR EACH ROW EXECUTE FUNCTION sd1_visibility()`)
+CREATE TRIGGER sd1_visibility BEFORE INSERT ON service_delete_audit_events FOR EACH ROW WHEN (NEW.outcome='committed') EXECUTE FUNCTION sd1_visibility()`)
 	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
 	defer cancel()
 	var wg sync.WaitGroup
@@ -304,7 +314,7 @@ CREATE TRIGGER sd1_visibility BEFORE INSERT ON service_delete_audit_events FOR E
 		require.NoError(t, err)
 		wg.Wait()
 	}()
-	done := serviceDeleteF1SecondRequest(t, ctx, h, &wg, serviceManagementDelete(h, "service-b"))
+	done := serviceDeleteF1SecondRequest(t, ctx, h, &wg, query)
 	require.Eventually(t, func() bool {
 		var n int
 		err := h.App().DB().QueryRow(`SELECT count(*) FROM pg_stat_activity WHERE datname=current_database() AND wait_event='advisory' AND query LIKE '%INSERT INTO service_delete_audit_events%'`).Scan(&n)

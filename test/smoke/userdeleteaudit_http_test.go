@@ -79,13 +79,26 @@ func TestUserDeleteAuditHTTPOrganizations(t *testing.T) {
 				if target != "missing" && target != "self" {
 					cm, _ = sd8CMNR(t, h, u)
 				}
-				extra := []string{}
+				query := sd8Query(u)
 				if cm != "" {
-					extra = append(extra, fmt.Sprintf(`{type:contactMethod,id:%q}`, cm))
+					status, result := sd8HTTP(t, h, sd8Query(u, fmt.Sprintf(`{type:contactMethod,id:%q}`, cm)), token)
+					require.Equal(t, 200, status)
+					require.NotEmpty(t, result.Errors)
+					require.Equal(t, "DELETION_UNAVAILABLE", result.Errors[0].Extensions["code"])
+					require.Equal(t, 1, serviceManagementCount(t, h, "users", u))
+					require.Equal(t, 1, serviceManagementCount(t, h, "user_contact_methods", cm))
+					require.Zero(t, sd8Scalar(t, h, `SELECT count(*) FROM user_delete_audit_events WHERE root_id=$1 AND record_kind='success_witness'`, u))
 				}
-				status, result := sd8HTTP(t, h, sd8Query(u, extra...), token)
+				allowed := target == "home" || target == "foreign" || target == "missing"
+				if allowed && target != "missing" {
+					actorID := h.UUID("user-a")
+					if actor == "default" {
+						actorID = harness.DefaultGraphQLAdminUserID
+					}
+					query = nativeConfirmedQuery(t, h, actorID, "USER", []string{u}, query)
+				}
+				status, result := sd8HTTP(t, h, query, token)
 				require.Equal(t, 200, status)
-				allowed := actor == "normal" || target == "home" || target == "foreign"
 				if !allowed {
 					require.NotEmpty(t, result.Errors)
 					require.Zero(t, sd8Scalar(t, h, `SELECT count(*) FROM user_delete_audit_events WHERE root_id=$1 AND record_kind='success_witness'`, u))
@@ -102,6 +115,8 @@ func TestUserDeleteAuditHTTPOrganizations(t *testing.T) {
 				var home, resolution string
 				var org *string
 				require.NoError(t, h.App().DB().QueryRow(`SELECT home_organization_id,target_org_resolution,target_organization_id FROM user_delete_audit_events WHERE root_id=$1 AND record_kind='success_witness'`, u).Scan(&home, &resolution, &org))
+				require.Zero(t, serviceManagementCount(t, h, "users", u))
+				require.Zero(t, serviceManagementCount(t, h, "user_contact_methods", cm))
 				wantHome := harness.SmokeOrganizationID
 				if actor == "default" {
 					wantHome = organization.DefaultOrganizationID
@@ -114,12 +129,6 @@ func TestUserDeleteAuditHTTPOrganizations(t *testing.T) {
 				case "foreign":
 					require.Equal(t, "known_normal", resolution)
 					require.Equal(t, h.UUID("org-b"), *org)
-				case "default":
-					require.Equal(t, "known_default", resolution)
-					require.Equal(t, organization.DefaultOrganizationID, *org)
-				case "unknown":
-					require.Equal(t, "unknown", resolution)
-					require.Nil(t, org)
 				}
 			})
 		}
@@ -131,11 +140,22 @@ func TestUserDeleteAuditHTTPOrganizations(t *testing.T) {
 func TestUserDeleteAuditHTTPLastAdminAndSelf(t *testing.T) {
 	h := sd1Harness(t)
 	u := h.UUID("user-a")
+	ikSetAuthority(t, h, "ORG_MEMBER", true)
 	sd8Exec(t, h, `UPDATE users SET role='user'`)
 	sd8Exec(t, h, `UPDATE users SET role='admin' WHERE id=$1`, u)
 	require.EqualValues(t, 1, sd8Scalar(t, h, `SELECT count(*) FROM users WHERE role='admin'`))
 	token := h.GraphQLToken(u)
 	status, result := sd8HTTP(t, h, sd8Query(u), token)
+	require.Equal(t, 200, status)
+	require.NotEmpty(t, result.Errors)
+	require.Equal(t, "DELETION_BLOCKED", result.Errors[0].Extensions["code"])
+	require.Equal(t, 1, serviceManagementCount(t, h, "rotation_participants", h.UUID("oncall-participant")))
+	require.Equal(t, 1, serviceManagementCount(t, h, "users", u))
+	require.Zero(t, sd8Scalar(t, h, `SELECT count(*) FROM user_delete_audit_events WHERE record_kind='success_witness'`))
+
+	sd8Exec(t, h, `DELETE FROM rotation_participants WHERE id=$1`, h.UUID("oncall-participant"))
+	query := nativeConfirmedQuery(t, h, u, "USER", []string{u}, sd8Query(u))
+	status, result = sd8HTTP(t, h, query, token)
 	require.Equal(t, 200, status)
 	require.Empty(t, result.Errors)
 	require.Zero(t, sd8Scalar(t, h, `SELECT count(*) FROM users WHERE id=$1`, u))

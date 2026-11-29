@@ -56,27 +56,30 @@ func TestSRDeleteAuditHTTPRoles(t *testing.T) {
 					if mode == "valid_foreign_org_admin" {
 						ids = append(ids, sd6Root(t, h, typ, h.UUID("org-b")))
 					}
-					var expected func()
-					if mode == "foreign_org_admin" || mode == "cross_org_pa" || mode == "missing" || mode == "pa_missing" || mode == "valid_foreign_org_admin" {
-						expected = h.ExpectBackendError("sql: no rows in result set")
+					missing := mode == "missing" || mode == "pa_missing"
+					effective := ids
+					if missing {
+						effective = ids[:1]
 					}
-					allowed := mode == "org_admin" || mode == "foreign_pa" || mode == "default_pa" || mode == "same_org_batch"
+					allowed := mode == "org_admin" || mode == "foreign_pa" || mode == "default_pa" || mode == "same_org_batch" || missing
 					query := sd6Query(typ, append(ids, root))
 					if allowed {
-						query = nativeConfirmedQuery(t, h, h.UUID("user-a"), strings.ToUpper(typ), ids, query)
+						query = nativeConfirmedQuery(t, h, h.UUID("user-a"), strings.ToUpper(typ), effective, query)
 					}
 					response := stepOrganizationQuery(t, h, query)
-					if expected != nil {
-						expected()
-					}
 					if !allowed {
 						require.NotEmpty(t, response.Errors)
+						if mode == "foreign_org_admin" || mode == "valid_foreign_org_admin" || mode == "cross_org_pa" {
+							require.Equal(t, "DELETION_UNAVAILABLE", response.Errors[0].Extensions["code"])
+						}
 						require.Zero(t, sd6Count(t, h))
-						require.Equal(t, 1, serviceManagementCount(t, h, typ+"s", root))
+						for _, id := range ids {
+							require.Equal(t, 1, serviceManagementCount(t, h, typ+"s", id))
+						}
 						return
 					}
 					require.Empty(t, response.Errors)
-					require.Equal(t, len(ids), sd6Count(t, h))
+					require.Equal(t, len(effective), sd6Count(t, h))
 					var events []map[string]any
 					require.NoError(t, json.Unmarshal([]byte(sd6Rows(t, h)), &events))
 					var request, execution, attempt any
@@ -99,7 +102,7 @@ func TestSRDeleteAuditHTTPRoles(t *testing.T) {
 					response = stepOrganizationQuery(t, h, query)
 					require.NotEmpty(t, response.Errors)
 					require.Equal(t, "DELETION_DEPENDENCY_CHANGED", response.Errors[0].Extensions["code"])
-					require.Equal(t, len(ids), sd6Count(t, h))
+					require.Equal(t, len(effective), sd6Count(t, h))
 				})
 			}
 
@@ -153,10 +156,19 @@ func TestSRDeleteAuditRawLimitsAndSystem(t *testing.T) {
 			}
 			require.Equal(t, 51, sd6Count(t, h))
 			// No authenticated/canonical authority: no resource lookup attribution.
-			_, err := app.Mutation().DeleteAll(context.Background(), []assignment.RawTarget{sd3Target(targetType, uuid.NewString())}, nil)
+			protected := sd6Root(t, h, typ, harness.SmokeOrganizationID)
+			scheduleID, rotationID := protected, h.UUID("oncall-rotation")
+			if typ == sraudit.Rotation {
+				scheduleID, rotationID = h.UUID("schedule-a"), protected
+			}
+			rule := sd6Rule(t, h, scheduleID, rotationID)
+			_, err := app.Mutation().DeleteAll(context.Background(), []assignment.RawTarget{sd3Target(targetType, protected)}, nil)
 			require.Error(t, err)
+			require.Equal(t, 1, serviceManagementCount(t, h, typ+"s", protected))
+			require.Equal(t, 1, serviceManagementCount(t, h, "schedule_rules", rule))
+			require.Equal(t, 51, sd6Count(t, h))
 			var unknownRoots int
-			require.NoError(t, h.App().DB().QueryRow(`SELECT count(*) FROM escalation_policy_delete_audit_events WHERE actor_kind='unknown' AND root_id IS NOT NULL`).Scan(&unknownRoots))
+			require.NoError(t, h.App().DB().QueryRow(`SELECT count(*) FROM schedule_rotation_delete_audit_events WHERE actor_kind='unknown' AND root_id IS NOT NULL`).Scan(&unknownRoots))
 			require.Zero(t, unknownRoots)
 
 		})
