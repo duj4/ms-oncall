@@ -71,10 +71,13 @@ func TestHumanOperationAdmissionNormalDefaultAndNonHuman(t *testing.T) {
 		require.NoError(t, err)
 		require.Equal(t, validDefaultHuman, state)
 		require.NoError(t, defaultHumanOperation(ctx, "Query", "currentOrganizationContext", nil))
+		previewErr := defaultHumanOperation(ctx, "Query", "previewUpdateScheduleTarget", nil)
 		err = defaultHumanOperation(ctx, "Mutation", "updateUser", nil)
 		if pa {
+			require.NoError(t, previewErr)
 			require.NoError(t, err)
 		} else {
+			require.True(t, permission.IsPermissionError(previewErr))
 			require.True(t, permission.IsPermissionError(err))
 		}
 		require.True(t, permission.IsPermissionError(defaultHumanOperation(ctx, "Mutation", "endAllAuthSessionsByCurrentUser", nil)))
