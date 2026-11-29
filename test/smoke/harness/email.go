@@ -1,11 +1,9 @@
 package harness
 
 import (
+	"context"
 	"net"
-	"strings"
 	"time"
-
-	"github.com/stretchr/testify/assert"
 )
 
 type EmailServer interface {
@@ -42,8 +40,9 @@ func findOpenPorts(num int) ([]string, error) {
 	return addrs, nil
 }
 
-func isListening(addr string) bool {
-	c, err := net.Dial("tcp", addr)
+func isListening(ctx context.Context, addr string) bool {
+	d := net.Dialer{Timeout: time.Second}
+	c, err := d.DialContext(ctx, "tcp", addr)
 	if err != nil {
 		return false
 	}
@@ -51,11 +50,8 @@ func isListening(addr string) bool {
 	return true
 }
 
-func newEmailServer(h *Harness) *emailServer {
-	mp := newMailpit(h.t)
-
-	h.t.Logf("mailpit: smtp: %s", mp.smtpAddr)
-	h.t.Logf("mailpit: api: %s", mp.apiAddr)
+func newEmailServer(ctx context.Context, h *Harness) *emailServer {
+	mp := newMailpitContext(ctx, h.t)
 
 	return &emailServer{
 		h:  h,
@@ -71,16 +67,16 @@ func (h *Harness) SMTP() EmailServer { return h.email }
 func (e *emailServer) ExpectMessage(address string, keywords ...string) {
 	e.h.t.Helper()
 
-	gotMessage := assert.Eventuallyf(e.h.t, func() bool {
-		found := e.mp.ReadMessage(address, keywords...)
-		return found
-	}, 15*time.Second, 10*time.Millisecond, "expected to find email: address=%s; keywords=%v", address, keywords)
-	if gotMessage {
+	ctx, cancel := context.WithTimeout(e.h.workContext(), 15*time.Second)
+	defer cancel()
+	if pollUntil(ctx, 10*time.Millisecond, func() bool {
+		return e.mp.readMessage(ctx, address, keywords...)
+	}) {
 		return
 	}
 
-	msgs := e.mp.UnreadMessages()
-	e.h.t.Fatalf("timeout waiting for email; Got:\n%v", msgs)
+	e.h.t.Error("expected to find email")
+	e.h.t.Fatalf("timeout waiting for email; unread messages: %d", len(e.mp.UnreadMessages()))
 }
 
 type emailMessage struct {
@@ -91,7 +87,7 @@ type emailMessage struct {
 func (e *emailServer) WaitAndAssert() {
 	e.h.t.Helper()
 
-	for _, msg := range e.mp.UnreadMessages() {
-		e.h.t.Errorf("unexpected message: to=%s; body=%s", strings.Join(msg.address, ","), msg.body)
+	if count := len(e.mp.UnreadMessages()); count != 0 {
+		e.h.t.Errorf("unexpected email messages: %d (details withheld)", count)
 	}
 }

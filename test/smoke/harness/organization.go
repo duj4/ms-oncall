@@ -23,9 +23,9 @@ const (
 // NormalOrganization whenever the target schema contains the Organization
 // foundation. It is intentionally a fixture operation, not production
 // bootstrap or fallback behavior.
-func (h *Harness) ensureSmokeOrganization() {
+func (h *Harness) ensureSmokeOrganization(parent context.Context) {
 	h.t.Helper()
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	ctx, cancel := context.WithTimeout(parent, 15*time.Second)
 	defer cancel()
 
 	conn, err := pgx.Connect(ctx, h.dbURL)
@@ -44,7 +44,7 @@ func (h *Harness) ensureSmokeOrganization() {
 
 	tx, err := conn.Begin(ctx)
 	requireDBNoError(h.t, err, "begin smoke Organization fixture")
-	defer func() { _ = tx.Rollback(context.Background()) }()
+	defer func() { _ = tx.Rollback(ctx) }()
 
 	_, err = tx.Exec(ctx, `
 		INSERT INTO public.organizations (
@@ -83,12 +83,12 @@ func (h *Harness) ensureSmokeOrganization() {
 		&timeZone,
 	)
 	requireDBNoError(h.t, err, "read smoke NormalOrganization fixture")
-	require.Equal(h.t, "NORMAL", classification)
-	require.Equal(h.t, smokeOrganizationDisplayName, displayName)
-	require.Equal(h.t, smokeOrganizationCanonicalName, canonicalName)
-	require.Equal(h.t, "NORMAL", subtypeClassification)
-	require.Equal(h.t, smokeOrganizationCorporateMappingKey, mappingKey)
-	require.Equal(h.t, smokeOrganizationTimeZone, timeZone)
+	require.True(h.t, classification == "NORMAL", "smoke Organization classification differs")
+	require.True(h.t, smokeOrganizationDisplayName == displayName, "smoke Organization displayName differs")
+	require.True(h.t, smokeOrganizationCanonicalName == canonicalName, "smoke Organization canonicalName differs")
+	require.True(h.t, subtypeClassification == "NORMAL", "smoke Organization subtypeClassification differs")
+	require.True(h.t, smokeOrganizationCorporateMappingKey == mappingKey, "smoke Organization mappingKey differs")
+	require.True(h.t, smokeOrganizationTimeZone == timeZone, "smoke Organization timeZone differs")
 	requireDBNoError(h.t, tx.Commit(ctx), "commit smoke Organization fixture")
 }
 
@@ -96,9 +96,9 @@ func (h *Harness) ensureSmokeOrganization() {
 // complete durable NormalOrganization admission record. Tests that need a
 // missing or Default-restricted assignment create those users explicitly after
 // harness initialization.
-func (h *Harness) ensureSmokeUserOrganizationAssignments() {
+func (h *Harness) ensureSmokeUserOrganizationAssignments(parent context.Context) {
 	h.t.Helper()
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	ctx, cancel := context.WithTimeout(parent, 15*time.Second)
 	defer cancel()
 
 	conn, err := pgx.Connect(ctx, h.dbURL)

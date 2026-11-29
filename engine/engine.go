@@ -55,8 +55,11 @@ type Engine struct {
 	a   *alert.Store
 	cfg *Config
 
-	// needed to re-start river during switchover
-	runCtx context.Context
+	// The startup callback creates the first generation. The Manager
+	// serializes subsequent pause, resume, and shutdown callbacks.
+	runCtx        context.Context
+	riverCancel   context.CancelFunc
+	riverStopping bool
 
 	triggerPauseCh chan *pauseReq
 }
@@ -86,7 +89,10 @@ func NewEngine(ctx context.Context, db *sql.DB, c *Config) (*Engine, error) {
 		a: c.AlertStore,
 	}
 
-	p.mgr = lifecycle.NewManager(p._run, p._shutdown)
+	p.mgr = lifecycle.NewManager(p._run, p._shutdown, lifecycle.WithPreparedResources())
+	if err := p.mgr.SetStartupFuncWithRunContext(p._startup); err != nil {
+		return nil, err
+	}
 	err = p.mgr.SetPauseResumer(lifecycle.PauseResumerFunc(
 		p._pause,
 		p._resume,
@@ -244,7 +250,27 @@ func recoverPanic(ctx context.Context, name string) {
 }
 
 // Trigger will force notifications to be processed immediately.
-func (p *Engine) Trigger() { <-p.triggerCh }
+func (p *Engine) Trigger() { _ = p.TriggerContext(context.Background()) }
+
+// TriggerContext requests an engine cycle with a cancellable handoff.
+func (p *Engine) TriggerContext(ctx context.Context) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	select {
+	case _, ok := <-p.triggerCh:
+		if !ok {
+			return lifecycle.ErrShutdown
+		}
+		return nil
+	case <-p.shutdownCh:
+		return lifecycle.ErrShutdown
+	case <-p.runLoopExit:
+		return lifecycle.ErrShutdown
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
 
 // Pause will attempt to gracefully stop engine processing.
 func (p *Engine) Pause(ctx context.Context) error {
@@ -254,20 +280,24 @@ func (p *Engine) Pause(ctx context.Context) error {
 func (p *Engine) _pause(ctx context.Context) error {
 	ch := make(chan error, 1)
 
-	err := p.cfg.River.Stop(ctx)
-	if err != nil {
-		return errors.Wrap(err, "pause river")
+	if !p.cfg.DisableCycle {
+		if err := p.stopRiver(ctx); err != nil {
+			return errors.Wrap(err, "pause river")
+		}
 	}
 
 	select {
+	case <-p.runLoopExit:
+		return lifecycle.ErrShutdown
 	case <-p.shutdownCh:
 		return errors.New("shutting down")
 	case <-ctx.Done():
 		return ctx.Err()
 	case p.triggerPauseCh <- &pauseReq{ch: ch, ctx: ctx}:
 		select {
+		case <-p.runLoopExit:
+			return lifecycle.ErrShutdown
 		case <-ctx.Done():
-			defer func() { _ = p.Resume(ctx) }()
 			return ctx.Err()
 		case err := <-ch:
 			return err
@@ -277,6 +307,11 @@ func (p *Engine) _pause(ctx context.Context) error {
 
 // Resume will allow the engine to resume processing.
 func (p *Engine) Resume(ctx context.Context) error {
+	if p.mgr.Status() == lifecycle.StatusStarting {
+		if err := p.WaitForStartup(ctx); err != nil {
+			return err
+		}
+	}
 	return p.mgr.Resume(ctx)
 }
 
@@ -285,19 +320,38 @@ func (p *Engine) _resume(ctx context.Context) error {
 		return nil
 	}
 
-	err := p.cfg.River.QueueResume(ctx, "*", nil)
-	if err != nil {
-		return errors.Wrap(err, "resume river")
+	if err := p.runCtx.Err(); err != nil {
+		return err
 	}
-
-	p.startRiver()
-
-	return nil
+	if p.riverStopping {
+		// River.Stop may have canceled fetch before returning an error.
+		// Finish joining that generation before Start can accept new work.
+		if err := p.stopRiver(ctx); err != nil {
+			return errors.Wrap(err, "finish stopping river")
+		}
+	}
+	if p.riverCancel != nil {
+		return p.runCtx.Err()
+	}
+	if err := p.cfg.River.QueueResume(ctx, "*", nil); err != nil {
+		return errors.Wrap(err, "resume river queues")
+	}
+	return errors.Wrap(p.startRiver(ctx), "start river")
 }
 
-// Run will being the engine loop.
+// Run starts the engine and waits for its processing loop to stop.
 func (p *Engine) Run(ctx context.Context) error {
-	return p.mgr.Run(ctx)
+	return p.RunWithStartupContext(ctx, ctx)
+}
+
+// RunWithStartupContext starts River before the manager publishes readiness.
+func (p *Engine) RunWithStartupContext(runCtx, startupCtx context.Context) error {
+	return p.mgr.RunWithStartupContext(runCtx, startupCtx)
+}
+
+// WaitForStartup returns the result of starting the engine.
+func (p *Engine) WaitForStartup(ctx context.Context) error {
+	return p.mgr.WaitForStartup(ctx)
 }
 
 // Shutdown will gracefully shutdown the processor, finishing any ongoing tasks.
@@ -309,13 +363,19 @@ func (p *Engine) Shutdown(ctx context.Context) error {
 	return p.mgr.Shutdown(ctx)
 }
 
-func (p *Engine) _shutdown(ctx context.Context) (err error) {
+func (p *Engine) _shutdown(ctx context.Context) error {
 	close(p.shutdownCh)
-	<-p.runLoopExit
-	if !p.cfg.DisableCycle {
-		err = p.cfg.River.Stop(ctx)
+	if p.runCtx == nil {
+		return nil
 	}
-	return err
+	select {
+	case <-p.runLoopExit:
+	case <-p.runCtx.Done():
+		// Startup can fail before the run loop is entered.
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+	return p.stopRiver(ctx)
 }
 
 // SetSendResult will update the status of a message.
@@ -560,12 +620,55 @@ func (p *Engine) handlePause(ctx context.Context, respCh chan error) {
 	respCh <- nil
 }
 
-func (p *Engine) startRiver() {
-	ctx := p.runCtx
-	err := p.cfg.River.Start(ctx)
-	if err != nil {
-		log.Log(ctx, errors.Wrap(err, "start river"))
+func (p *Engine) stopRiver(ctx context.Context) error {
+	if p.riverCancel == nil {
+		return nil
 	}
+	p.riverStopping = true
+	if err := p.cfg.River.Stop(ctx); err != nil {
+		return err
+	}
+	p.riverCancel()
+	p.riverCancel = nil
+	p.riverStopping = false
+	return nil
+}
+
+func (p *Engine) startRiver(ctx context.Context) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	// River keeps the Start context for its workers. Link the startup
+	// deadline only until Start returns, then leave lifetime with Run.
+	riverCtx, cancel := context.WithCancel(p.runCtx)
+	stop := context.AfterFunc(ctx, cancel)
+	err := p.cfg.River.Start(riverCtx)
+	stop()
+	if err != nil {
+		cancel()
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		return err
+	}
+
+	p.riverCancel = cancel
+	if err := ctx.Err(); err != nil {
+		p.riverStopping = true
+		cancel()
+		return err
+	}
+	return p.runCtx.Err()
+}
+
+func (p *Engine) _startup(ctx, runCtx context.Context) error {
+	p.runCtx = permission.SystemContext(runCtx, "Engine")
+	if p.cfg.DisableCycle {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	return errors.Wrap(p.startRiver(ctx), "start river")
 }
 
 func (p *Engine) _run(ctx context.Context) error {
@@ -588,9 +691,6 @@ func (p *Engine) _run(ctx context.Context) error {
 			}
 		}
 	}
-
-	p.runCtx = ctx
-	p.startRiver()
 
 	dur := p.cfg.CycleTime
 	if dur == 0 {

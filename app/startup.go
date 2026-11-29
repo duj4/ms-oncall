@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	stderrors "errors"
 	"log/slog"
 	"time"
 
@@ -19,13 +20,17 @@ func (app *App) initStartup(ctx context.Context, label string, fn func(context.C
 		return
 	}
 
+	if err := ctx.Err(); err != nil {
+		app.startupErr = errors.Wrap(err, label)
+		return
+	}
 	err := fn(ctx)
 	if err != nil {
 		app.startupErr = errors.Wrap(err, label)
 	}
 }
 
-func (app *App) startup(ctx context.Context) error {
+func (app *App) startup(ctx, runCtx context.Context) error {
 	for _, f := range app.cfg.ExpFlags {
 		if expflag.Description(f) == "" {
 			app.Logger.WarnContext(ctx, "Unknown experimental flag.", slog.String("flag", string(f)))
@@ -38,7 +43,9 @@ func (app *App) startup(ctx context.Context) error {
 	}
 
 	app.initStartup(ctx, "Startup.TestDBConn", func(ctx context.Context) error {
-		err := app.db.PingContext(ctx)
+		// database/sql's pgx adapter turns server Ping errors into
+		// driver.ErrBadConn, hiding permanent failures from retry policy.
+		err := app.pgx.Ping(ctx)
 		if err == nil { // success
 			return nil
 		}
@@ -51,7 +58,7 @@ func (app *App) startup(ctx context.Context) error {
 			case <-ctx.Done():
 				return ctx.Err()
 			case <-t.C:
-				err = app.db.PingContext(ctx)
+				err = app.pgx.Ping(ctx)
 			}
 		}
 
@@ -112,12 +119,32 @@ func (app *App) startup(ctx context.Context) error {
 		return err
 	}
 
+	app.setupListenEvents()
+	if err := app.startEngine(ctx, runCtx); err != nil {
+		return err
+	}
+
 	if app.cfg.SWO != nil {
 		app.cfg.SWO.SetPauseResumer(app)
 		app.Logger.InfoContext(ctx, "SWO Enabled.")
 	}
 
-	app.setupListenEvents()
+	return nil
+}
 
+func (app *App) startEngine(startupCtx, runCtx context.Context) error {
+	go func() {
+		err := app.Engine.RunWithStartupContext(runCtx, startupCtx)
+		if err != nil && !errors.Is(err, lifecycle.ErrShutdown) && !errors.Is(err, context.Canceled) {
+			app.Logger.ErrorContext(runCtx, "Failed to run engine.", slog.Any("error", err))
+		}
+	}()
+
+	if err := app.Engine.WaitForStartup(startupCtx); err != nil {
+		cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(startupCtx), 5*time.Second)
+		defer cancel()
+		cleanupErr := app.Engine.Shutdown(cleanupCtx)
+		return stderrors.Join(errors.Wrap(err, "start engine"), errors.Wrap(cleanupErr, "stop engine after failed startup"))
+	}
 	return nil
 }

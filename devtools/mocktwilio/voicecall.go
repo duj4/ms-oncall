@@ -1,6 +1,7 @@
 package mocktwilio
 
 import (
+	"context"
 	"encoding/json"
 	"encoding/xml"
 	"fmt"
@@ -65,7 +66,7 @@ func (vc *VoiceCall) process() {
 	var err error
 	vc.lastMessage, err = vc.fetchMessage("")
 	if err != nil {
-		vc.s.errs <- fmt.Errorf("fetch message: %w", err)
+		vc.s.reportError(fmt.Errorf("fetch message: %w", err))
 		return
 	}
 	select {
@@ -105,7 +106,7 @@ waitForAccept:
 		case digits := <-vc.pressCh:
 			vc.lastMessage, err = vc.fetchMessage(digits)
 			if err != nil {
-				vc.s.errs <- fmt.Errorf("fetch message: %w", err)
+				vc.s.reportError(fmt.Errorf("fetch message: %w", err))
 				return
 			}
 			if vc.hangup {
@@ -197,7 +198,13 @@ func (s *Server) serveNewCall(w http.ResponseWriter, req *http.Request) {
 	s.mx.Lock()
 	s.calls[vc.call.SID] = &vc
 	s.mx.Unlock()
-	s.callInCh <- &vc
+	select {
+	case s.callInCh <- &vc:
+	case <-req.Context().Done():
+		return
+	case <-s.shutdown:
+		return
+	}
 
 	data, err := json.Marshal(vc.cloneCall())
 	if err != nil {
@@ -244,7 +251,7 @@ func (vc *VoiceCall) updateStatus(stat twilio.CallStatus) {
 	// attempt post to status callback
 	_, err := vc.s.post(vc.callbackURL, vc.values(""))
 	if err != nil {
-		vc.s.errs <- errors.Wrap(err, "post to call status callback")
+		vc.s.reportError(errors.Wrap(err, "post to call status callback"))
 	}
 }
 
@@ -279,6 +286,10 @@ func (vc *VoiceCall) cloneCall() *twilio.Call {
 	defer vc.mx.Unlock()
 
 	call := vc.call
+	if call.SequenceNumber != nil {
+		seq := *call.SequenceNumber
+		call.SequenceNumber = &seq
+	}
 	return &call
 }
 
@@ -286,16 +297,35 @@ func (vc *VoiceCall) cloneCall() *twilio.Call {
 func (vc *VoiceCall) Accept() { close(vc.acceptCh) }
 
 // Reject will reject a call, moving it to a "failed" state.
-func (vc *VoiceCall) Reject() { close(vc.rejectCh); <-vc.doneCh }
+func (vc *VoiceCall) Reject() { _ = vc.RejectContext(context.Background()) }
+
+// RejectContext signals rejection and bounds the time waiting for the call to finish.
+func (vc *VoiceCall) RejectContext(ctx context.Context) error {
+	close(vc.rejectCh)
+	return vc.waitForEnd(ctx)
+}
 
 // Hangup will end the call, setting it's state to "completed".
-func (vc *VoiceCall) Hangup() { close(vc.hangupCh); <-vc.doneCh }
+func (vc *VoiceCall) Hangup() { _ = vc.HangupContext(context.Background()) }
+
+// HangupContext signals hangup and bounds the time waiting for the call to finish.
+func (vc *VoiceCall) HangupContext(ctx context.Context) error {
+	close(vc.hangupCh)
+	return vc.waitForEnd(ctx)
+}
+
+func (vc *VoiceCall) waitForEnd(ctx context.Context) error {
+	select {
+	case <-vc.doneCh:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
 
 func (vc *VoiceCall) fetchMessage(digits string) (string, error) {
-	data, err := vc.s.post(vc.url, vc.values(digits))
-	if err != nil {
-		return "", fmt.Errorf("post voice endpoint: %w", err)
-	}
+	ctx, cancel := context.WithTimeout(vc.s.ctx, callbackTimeout)
+	defer cancel()
 	type resp struct {
 		XMLName xml.Name `xml:"Response"`
 		Say     []string `xml:"Say>prosody"`
@@ -306,30 +336,29 @@ func (vc *VoiceCall) fetchMessage(digits string) (string, error) {
 		RedirectURL string    `xml:"Redirect"`
 		Hangup      *struct{} `xml:"Hangup"`
 	}
-	var r resp
-	err = xml.Unmarshal(data, &r)
-	if err != nil {
-		return "", fmt.Errorf("unmarshal XML voice response: %w", err)
+	for {
+		data, err := vc.s.postWithin(ctx, vc.url, vc.values(digits))
+		if err != nil {
+			return "", fmt.Errorf("post voice endpoint: %w", err)
+		}
+		var r resp
+		if err := xml.Unmarshal(data, &r); err != nil {
+			return "", fmt.Errorf("unmarshal XML voice response: %w", err)
+		}
+		if r.Hangup != nil {
+			vc.hangup = true
+		}
+		if r.RedirectURL != "" {
+			// Twilio expects an absolute redirect URL.
+			vc.url = r.RedirectURL
+			digits = ""
+			continue
+		}
+		if r.Gather.Action != "" {
+			vc.url = r.Gather.Action
+		}
+		return strings.Join(append(r.Say, r.Gather.Say...), "\n"), nil
 	}
-
-	s := append(r.Say, r.Gather.Say...)
-	if r.Gather.Action != "" {
-		vc.url = r.Gather.Action
-	}
-	if r.RedirectURL != "" {
-		// Twilio's own implementation is totally broken with relative URLs, so we assume absolute (since that's all we use as a consequence)
-		vc.url = r.RedirectURL
-	}
-	if r.Hangup != nil {
-		vc.hangup = true
-	}
-
-	if r.RedirectURL != "" {
-		// redirect and get new message
-		return vc.fetchMessage("")
-	}
-
-	return strings.Join(s, "\n"), nil
 }
 
 // Status will return the current status of the call.
@@ -338,7 +367,23 @@ func (vc *VoiceCall) Status() twilio.CallStatus {
 }
 
 // PressDigits will re-query for a spoken message with the given digits.
-func (vc *VoiceCall) PressDigits(digits string) { vc.pressCh <- digits }
+func (vc *VoiceCall) PressDigits(digits string) {
+	_ = vc.PressDigitsContext(context.Background(), digits)
+}
+
+// PressDigitsContext allows the test to stop waiting for an inactive call.
+func (vc *VoiceCall) PressDigitsContext(ctx context.Context, digits string) error {
+	select {
+	case vc.pressCh <- digits:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-vc.doneCh:
+		return errors.New("call already ended")
+	case <-vc.s.shutdown:
+		return context.Canceled
+	}
+}
 
 // ID returns the unique ID of this phone call.
 // It is analogous to the Twilio SID of a call.
@@ -358,12 +403,20 @@ func (vc *VoiceCall) From() string {
 
 // Body will return the last spoken message of the call.
 func (vc *VoiceCall) Body() string {
+	body, _ := vc.BodyContext(context.Background())
+	return body
+}
+
+// BodyContext reads the current prompt or returns when the wait is canceled.
+func (vc *VoiceCall) BodyContext(ctx context.Context) (string, error) {
 	select {
 	case <-vc.doneCh:
-		return vc.lastMessage
+		return vc.lastMessage, nil
 	case msg := <-vc.messageCh:
-		return msg
+		return msg, nil
 	case <-vc.s.shutdown:
-		return ""
+		return "", context.Canceled
+	case <-ctx.Done():
+		return "", ctx.Err()
 	}
 }

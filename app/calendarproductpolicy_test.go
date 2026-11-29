@@ -123,13 +123,13 @@ func newCalendarPolicyRuntime(t *testing.T) *calendarPolicyRuntime {
 }
 
 func (h *calendarPolicyRuntime) start() {
+	ctx, cancel := context.WithTimeout(h.t.Context(), 30*time.Second)
+	defer cancel()
 	var err error
-	h.app, err = NewApp(h.cfg, h.pool)
+	h.app, err = NewApp(ctx, h.cfg, h.pool)
 	require.NoError(h.t, err)
 	h.done = make(chan error, 1)
-	go func() { h.done <- h.app.Run(context.Background()) }()
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
+	go func() { h.done <- h.app.RunWithStartupContext(context.Background(), ctx) }()
 	require.NoError(h.t, h.app.WaitForStartup(ctx))
 }
 

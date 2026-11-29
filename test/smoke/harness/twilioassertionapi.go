@@ -1,6 +1,8 @@
 package harness
 
 import (
+	"context"
+	"errors"
 	"sync"
 	"testing"
 	"time"
@@ -21,7 +23,7 @@ func (w *twilioAssertionAPIContext) WaitAndAssert() { w.twilioAssertionAPI.WaitA
 type twilioAssertionAPI struct {
 	*mocktwilio.Server
 
-	triggerFn   func()
+	triggerFn   func(context.Context) error
 	sendSMSDest string
 	messages    []*mocktwilio.SMS
 	calls       []*mocktwilio.VoiceCall
@@ -31,20 +33,19 @@ type twilioAssertionAPI struct {
 	ignoredSMS   anyMessage
 	ignoredVoice anyMessage
 
-	formatNumber func(string) string
-
 	mx sync.Mutex
 
-	abortCh chan struct{}
+	abortCh    chan struct{}
+	triggersMu sync.Mutex
+	triggers   map[*twilioTrigger]struct{}
 }
 
-func newTwilioAssertionAPI(triggerFn func(), formatNumber func(string) string, srv *mocktwilio.Server, sendSMSDest string) *twilioAssertionAPI {
+func newTwilioAssertionAPI(triggerFn func(context.Context) error, srv *mocktwilio.Server, sendSMSDest string) *twilioAssertionAPI {
 	return &twilioAssertionAPI{
-		triggerFn:    triggerFn,
-		Server:       srv,
-		sendSMSDest:  sendSMSDest,
-		formatNumber: formatNumber,
-		abortCh:      make(chan struct{}),
+		triggerFn:   triggerFn,
+		Server:      srv,
+		sendSMSDest: sendSMSDest,
+		abortCh:     make(chan struct{}),
 	}
 }
 func (tw *twilioAssertionAPI) Close() { close(tw.abortCh); tw.Server.Close() }
@@ -61,37 +62,86 @@ func (tw *twilioAssertionAPI) Device(t *testing.T, number string) PhoneDevice {
 	}
 }
 
-func (tw *twilioAssertionAPI) triggerTimeout() (<-chan string, func()) {
-	cancelCh := make(chan struct{})
+const twilioTriggerBudget = 10 * time.Second
+const twilioTriggerJoinBudget = time.Second
 
-	errMsgCh := make(chan string, 1)
-	t := time.NewTimer(10 * time.Second)
+type twilioTrigger struct {
+	cancel context.CancelFunc
+	done   chan struct{}
+	err    error // Published by closing done.
+}
+
+func (tw *twilioAssertionAPI) triggerTimeout(parent context.Context) *twilioTrigger {
+	ctx, cancel := context.WithTimeout(parent, twilioTriggerBudget)
+	trigger := &twilioTrigger{cancel: cancel, done: make(chan struct{})}
+	tw.triggersMu.Lock()
+	if tw.triggers == nil {
+		tw.triggers = make(map[*twilioTrigger]struct{})
+	}
+	tw.triggers[trigger] = struct{}{}
+	tw.triggersMu.Unlock()
 	go func() {
-		defer t.Stop()
-
-		// 3 engine cycles, or timeout/cancel (whichever is sooner)
-		for i := 0; i < 3; i++ {
-			select {
-			case <-tw.abortCh:
-				errMsgCh <- "test exiting"
+		defer close(trigger.done)
+		trigger.err = errCleanupGoexit
+		defer func() {
+			if recover() != nil {
+				trigger.err = errCleanupPanic
+			}
+		}()
+		for range 3 {
+			if err := tw.triggerFn(ctx); err != nil {
+				trigger.err = err
 				return
-			case <-t.C:
-				errMsgCh <- "10 seconds"
-				return
-			default:
-				tw.triggerFn()
 			}
 		}
 		select {
-		case <-t.C:
-			errMsgCh <- "10 seconds"
 		case <-tw.abortCh:
-			errMsgCh <- "test exiting"
-			return
+			trigger.err = context.Canceled
+		case <-ctx.Done():
+			// A complete set of cycles followed by a quiet observation
+			// window is the successful negative-notification oracle.
+			trigger.err = nil
 		}
 	}()
+	return trigger
+}
 
-	return errMsgCh, func() { close(cancelCh) }
+func (tw *twilioAssertionAPI) stopTrigger(t *testing.T, trigger *twilioTrigger) {
+	t.Helper()
+	trigger.cancel()
+	timer := time.NewTimer(twilioTriggerJoinBudget)
+	defer timer.Stop()
+	select {
+	case <-trigger.done:
+		tw.triggersMu.Lock()
+		delete(tw.triggers, trigger)
+		tw.triggersMu.Unlock()
+		if trigger.err != nil && !errors.Is(trigger.err, context.Canceled) {
+			assertDBNoError(t, trigger.err, "join Twilio trigger")
+		}
+	case <-timer.C:
+		t.Error("join Twilio trigger: TIMED OUT / STILL ACTIVE / NOT VERIFIED")
+	}
+}
+
+// The cleanup phase owns the wait and reports any overrun. Background
+// triggers publish their actual results without calling testing.T.
+func (tw *twilioAssertionAPI) joinTriggers(context.Context) error {
+	tw.triggersMu.Lock()
+	triggers := make([]*twilioTrigger, 0, len(tw.triggers))
+	for trigger := range tw.triggers {
+		triggers = append(triggers, trigger)
+	}
+	tw.triggersMu.Unlock()
+	var result error
+	for _, trigger := range triggers {
+		trigger.cancel()
+		<-trigger.done
+		if trigger.err != nil && !errors.Is(trigger.err, context.Canceled) {
+			result = cleanupDiagnostic(safeDBError(trigger.err))
+		}
+	}
+	return result
 }
 
 func (tw *twilioAssertionAPI) WaitAndAssert(t *testing.T) {
@@ -100,6 +150,8 @@ func (tw *twilioAssertionAPI) WaitAndAssert(t *testing.T) {
 		// don't wait if test has already failed
 		return
 	}
+	ctx, finish := context.WithTimeout(context.Background(), 2*twilioActionTimeout)
+	defer finish()
 	tw.mx.Lock()
 	defer tw.mx.Unlock()
 	t.Log("WaitAndAssert: waiting for unexpected messages")
@@ -108,34 +160,40 @@ func (tw *twilioAssertionAPI) WaitAndAssert(t *testing.T) {
 		if tw.ignoredSMS.match(sms) {
 			continue
 		}
-		t.Fatalf("found unexpected SMS to %s: %s", tw.formatNumber(sms.To()), sms.Body())
+		t.Fatal("found unexpected SMS (details withheld)")
 	}
 	for _, call := range tw.calls {
-		if tw.ignoredVoice.match(call) {
+		if tw.ignoredVoice.matchVoice(t, ctx, call) {
 			continue
 		}
-		t.Fatalf("found unexpected voice call to %s: %s", tw.formatNumber(call.To()), call.Body())
+		t.Fatal("found unexpected voice call (details withheld)")
 	}
 
-	timeout, cancel := tw.triggerTimeout()
-	defer cancel()
+	trigger := tw.triggerTimeout(ctx)
+	defer tw.stopTrigger(t, trigger)
 waitLoop:
 	for {
+		if ctx.Err() != nil {
+			t.Fatal("Twilio notification check timed out")
+		}
 		select {
+		case <-ctx.Done():
+			t.Fatal("Twilio notification check timed out")
 		case sms := <-tw.SMS():
 			if tw.ignoredSMS.match(sms) {
 				sms.Accept()
 				continue
 			}
-			t.Fatalf("got unexpected SMS to %s: %s", tw.formatNumber(sms.To()), sms.Body())
+			t.Fatal("got unexpected SMS (details withheld)")
 		case call := <-tw.VoiceCalls():
-			if tw.ignoredVoice.match(call) {
+			if tw.ignoredVoice.matchVoice(t, ctx, call) {
 				call.Accept()
-				call.Hangup()
+				hangupVoice(t, ctx, call)
 				continue
 			}
-			t.Fatalf("got unexpected voice call to %s: %s", tw.formatNumber(call.To()), call.Body())
-		case <-timeout:
+			t.Fatal("got unexpected voice call (details withheld)")
+		case <-trigger.done:
+			requireDBNoError(t, trigger.err, "advance Twilio notification cycle")
 			break waitLoop
 		}
 	}
@@ -145,7 +203,7 @@ waitLoop:
 	tw.calls = nil
 	tw.messages = nil
 	for _, call := range tw.activeCalls {
-		call.Hangup()
+		hangupVoice(t, ctx, call)
 	}
 	tw.activeCalls = nil
 }

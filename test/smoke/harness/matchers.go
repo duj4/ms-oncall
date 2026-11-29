@@ -1,6 +1,12 @@
 package harness
 
-import "strings"
+import (
+	"context"
+	"strings"
+	"testing"
+
+	"github.com/target/goalert/devtools/mocktwilio"
+)
 
 func containsAllIgnoreCase(s string, substrs []string) bool {
 	s = strings.ToLower(s)
@@ -31,6 +37,21 @@ type anyMessage []messageMatcher
 func (any anyMessage) match(msg devMessage) bool {
 	for _, m := range any {
 		if m.match(msg) {
+			return true
+		}
+	}
+	return false
+}
+
+func (m messageMatcher) matchVoice(t *testing.T, ctx context.Context, call *mocktwilio.VoiceCall) bool {
+	t.Helper()
+	return strings.TrimPrefix(call.To(), "rcs:") == m.number && containsAllIgnoreCase(readVoiceBody(t, ctx, call), m.keywords)
+}
+
+func (any anyMessage) matchVoice(t *testing.T, ctx context.Context, call *mocktwilio.VoiceCall) bool {
+	t.Helper()
+	for _, m := range any {
+		if m.matchVoice(t, ctx, call) {
 			return true
 		}
 	}

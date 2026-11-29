@@ -16,13 +16,10 @@ import (
 // DataGen handles generating random data for tests. It ties arbitrary ids to
 // generated values so they can be re-used during a test.
 type DataGen struct {
-	data  map[dataGenKey]string
-	uniq  map[dataGenKey]bool
-	names map[string]string
-	mx    sync.Mutex
-	g     Generator
-	t     *testing.T
-	name  string
+	data map[dataGenKey]string
+	uniq map[dataGenKey]bool
+	mx   sync.Mutex
+	g    Generator
 }
 
 type DataGenFunc func() string
@@ -42,14 +39,11 @@ func (d DataGenArgFunc) Generate(a string) string {
 }
 
 // NewDataGen will create a new data generator. fn should return a new/unique string each time
-func NewDataGen(t *testing.T, name string, g Generator) *DataGen {
+func NewDataGen(_ *testing.T, _ string, g Generator) *DataGen {
 	return &DataGen{
-		data:  make(map[dataGenKey]string),
-		uniq:  make(map[dataGenKey]bool),
-		names: make(map[string]string),
-		g:     g,
-		t:     t,
-		name:  name,
+		data: make(map[dataGenKey]string),
+		uniq: make(map[dataGenKey]bool),
+		g:    g,
 	}
 }
 
@@ -79,8 +73,6 @@ func (d *DataGen) GetWithArg(arg, id string) string {
 			val.id = d.g.Generate(arg)
 		}
 		d.uniq[val] = true
-		d.t.Logf(`%s(%s) = %s`, d.name, id, val.id)
-		d.names[val.id] = id
 		d.data[key] = val.id
 	}
 

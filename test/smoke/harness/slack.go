@@ -1,8 +1,8 @@
 package harness
 
 import (
+	"context"
 	"fmt"
-	"net/http/httptest"
 	"sort"
 	"strings"
 	"time"
@@ -116,7 +116,7 @@ func (msg *slackMessage) AssertActions(text ...string) {
 	sort.Slice(text, func(i, j int) bool { return text[i] < text[j] })
 	sort.Slice(msg.Actions, func(i, j int) bool { return msg.Actions[i].Text < msg.Actions[j].Text })
 	for i, a := range msg.Actions {
-		require.Equalf(msg.h.t, text[i], a.Text, "message action text")
+		require.True(msg.h.t, text[i] == a.Text, "Slack message action text differs")
 	}
 }
 
@@ -131,8 +131,8 @@ func (msg *slackMessage) Action(text string) SlackAction {
 		a = &action
 		break
 	}
-	require.NotNilf(msg.h.t, a, `expected action "%s"; got %#v`, text, msg.Actions)
-	msg.h.t.Logf("found action: %s\n%#v", text, *a)
+	require.NotNil(msg.h.t, a, "expected Slack action was absent")
+	msg.h.t.Log("found Slack action")
 
 	return &slackAction{
 		slackMessage: msg,
@@ -148,26 +148,23 @@ func (a *slackAction) URL() string {
 func (a *slackAction) Click() {
 	a.h.t.Helper()
 
-	a.h.t.Logf("clicking action: %s", a.Text)
+	a.h.t.Log("click Slack action")
 	asID := a.h.slackUser.ID
 	if strings.HasPrefix(a.ChannelID, "W") {
 		// Perform actions in DMs as the user who received the DM.
 		asID = a.ChannelID
 	}
-	err := a.h.slack.PerformActionAs(asID, a.Action)
-	require.NoError(a.h.t, err, "perform Slack action")
+	ctx, cancel := context.WithTimeout(a.h.workContext(), 10*time.Second)
+	defer cancel()
+	if err := a.h.slack.PerformActionAsContext(ctx, asID, a.Action); err != nil {
+		a.h.t.Fatalf("perform Slack action: %s", safeRequestError(err))
+	}
 }
 
 func (h *Harness) Slack() SlackServer { return h.slack }
 
 func (s *slackServer) WaitAndAssert() {
 	s.h.t.Helper()
-	timeout := time.NewTimer(15 * time.Second)
-	defer timeout.Stop()
-
-	t := time.NewTicker(time.Millisecond)
-	defer t.Stop()
-
 	for i := 0; i < 3; i++ {
 		s.h.Trigger()
 		var hasFailure bool
@@ -249,13 +246,16 @@ func (ug *slackUserGroup) ExpectUsers(names ...string) {
 func (ug *slackUserGroup) ExpectUserIDs(ids ...string) {
 	ug.h.t.Helper()
 
-	require.EventuallyWithT(ug.h.t, func(t *assert.CollectT) {
-		if assert.ElementsMatch(t, ug.h.slack.UserGroupUserIDs(ug.ugID), ids, "List A = expected; List B = actual") {
-			return
+	ctx, cancel := context.WithTimeout(ug.h.workContext(), 15*time.Second)
+	defer cancel()
+	matched := pollUntil(ctx, time.Millisecond, func() bool {
+		if equalMembers(ug.h.slack.UserGroupUserIDs(ug.ugID), ids) {
+			return true
 		}
-
-		ug.h.Trigger()
-	}, 15*time.Second, time.Millisecond, "UserGroup Users should match")
+		ug.h.triggerWithin(ctx)
+		return false
+	})
+	require.True(ug.h.t, matched, "Slack user group members differ")
 }
 
 func (ch *slackChannel) ID() string   { return ch.id }
@@ -289,47 +289,45 @@ func containsAllKeywords(text string, keywords ...string) bool {
 func (ch *slackChannel) expectMessageFunc(desc string, test func(mockslack.Message) bool, keywords ...string) (found *slackMessage) {
 	ch.h.t.Helper()
 
-	require.Eventually(ch.h.t, func() bool {
-		ch.h.Trigger()
-		for _, msg := range ch.h.slack.Messages(ch.id) {
-			if !test(msg) {
-				continue
-			}
-			if !containsAllKeywords(msg.Text, keywords...) {
-				continue
-			}
-			ch.h.t.Logf("received Slack message to %s: %s", ch.name, msg.Text)
-			ch.h.slack.DeleteMessage(ch.id, msg.TS)
-
-			found = &slackMessage{
-				h:       ch.h,
-				channel: ch,
-				Message: msg,
-			}
-			return true
-		}
-		return false
-	}, 30*time.Second, 100*time.Millisecond, "expected to find Slack %s: Channel=%s; ID=%s; keywords=%v", desc, ch.name, ch.id, keywords)
+	ctx, cancel := context.WithTimeout(ch.h.workContext(), 30*time.Second)
+	defer cancel()
+	matched := pollUntil(ctx, 100*time.Millisecond, func() bool {
+		ch.h.triggerWithin(ctx)
+		found = ch.takeMatchingMessage(test, keywords)
+		return found != nil
+	})
+	require.True(ch.h.t, matched, "timeout waiting for Slack "+desc)
 	return found
+}
+
+func (ch *slackChannel) takeMatchingMessage(test func(mockslack.Message) bool, keywords []string) *slackMessage {
+	ch.h.t.Helper()
+	for _, msg := range ch.h.slack.Messages(ch.id) {
+		if !test(msg) || !containsAllKeywords(msg.Text, keywords...) {
+			continue
+		}
+		ch.h.t.Log("matched Slack message")
+		ch.h.slack.DeleteMessage(ch.id, msg.TS)
+		return &slackMessage{h: ch.h, channel: ch, Message: msg}
+	}
+	return nil
 }
 
 func (ch *slackChannel) hasUnexpectedMessages() bool {
 	ch.h.t.Helper()
 
-	var hasFailure bool
-	for _, msg := range ch.h.slack.Messages(ch.id) {
-		ch.h.t.Errorf("unexpected slack message: Channel=%s; ID=%s; Text=%s", ch.name, ch.id, msg.Text)
-		hasFailure = true
+	count := len(ch.h.slack.Messages(ch.id))
+	if count != 0 {
+		ch.h.t.Errorf("unexpected Slack messages: %d (details withheld)", count)
 	}
-
-	return hasFailure
+	return count != 0
 }
 
 func (msg *slackMessage) AssertColor(color string) {
 	msg.h.t.Helper()
 
 	if msg.Color != color {
-		require.Equalf(msg.h.t, color, msg.Color, "message color")
+		msg.h.t.Fatal("Slack message color differs")
 	}
 }
 
@@ -337,7 +335,7 @@ func (msg *slackMessage) AssertText(keywords ...string) {
 	msg.h.t.Helper()
 
 	for _, w := range keywords {
-		require.Contains(msg.h.t, msg.Text, w)
+		require.True(msg.h.t, strings.Contains(msg.Text, w), "Slack message does not contain expected text")
 	}
 }
 
@@ -345,7 +343,7 @@ func (msg *slackMessage) AssertNotText(keywords ...string) {
 	msg.h.t.Helper()
 
 	for _, w := range keywords {
-		require.NotContains(msg.h.t, msg.Text, w)
+		require.False(msg.h.t, strings.Contains(msg.Text, w), "Slack message contains disallowed text")
 	}
 }
 
@@ -384,10 +382,11 @@ func (h *Harness) initSlack() {
 		ug:       make(map[string]*slackUserGroup),
 		Server:   mockslack.NewServer(),
 	}
-	h.slackS = httptest.NewServer(h.slack)
+	h.slackS, h.cancelSlackHTTP = newMockHTTPServer(h.slack)
+	h.t.Logf("harness loopback Slack %s", h.slackS.Listener.Addr())
 
 	app, err := h.slack.InstallStaticApp(mockslack.AppInfo{Name: "GoAlert Smoketest", SigningSecret: SlackTestSigningSecret}, "bot")
-	require.NoError(h.t, err)
+	require.True(h.t, err == nil, "install Slack mock app failed")
 	h.slackApp = *app
 	h.slackUser = h.slack.NewUser("GoAlert Smoketest User")
 

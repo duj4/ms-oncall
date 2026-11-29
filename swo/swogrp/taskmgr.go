@@ -20,7 +20,7 @@ type TaskMgr struct {
 	waitMsg map[uuid.UUID]chan struct{}
 	state   ClusterState
 
-	cancelTask func()
+	activeTask *taskRun
 	lastMsgID  uuid.UUID
 	leaderID   uuid.UUID
 
@@ -113,10 +113,10 @@ func (t *TaskMgr) messageLoop() {
 		switch {
 		case msg.Type == "reset":
 			t.state = ClusterStateResetting
+			t.lastError = ""
 			t.cancel()
 			t.leaderID = uuid.Nil
 			t.lastStatus = ""
-			t.lastError = ""
 			t.pendingStatus = ""
 			t.lastMsgID = msg.ID
 			for id := range t.nodes {
@@ -164,7 +164,7 @@ func (t *TaskMgr) messageLoop() {
 			t.lastMsgID = msg.ID
 
 			t.startTask(func(ctx context.Context) error {
-				ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+				ctx, cancel := context.WithTimeout(ctx, lifecycleTaskTimeout)
 				defer cancel()
 				return t.cfg.PauseFunc(ctx)
 			}, "paused")

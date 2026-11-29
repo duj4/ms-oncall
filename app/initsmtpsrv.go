@@ -2,7 +2,6 @@ package app
 
 import (
 	"context"
-	"crypto/tls"
 	"net"
 	_ "net/url"
 	"strings"
@@ -47,14 +46,15 @@ func (app *App) initSMTPServer(ctx context.Context) error {
 	app.smtpsrv = smtpsrv.NewServer(cfg)
 	var err error
 	if app.cfg.SMTPListenAddr != "" {
-		app.smtpsrvL, err = net.Listen("tcp", app.cfg.SMTPListenAddr)
+		lc := net.ListenConfig{}
+		app.smtpsrvL, err = lc.Listen(ctx, "tcp", app.cfg.SMTPListenAddr)
 		if err != nil {
 			return err
 		}
 	}
 
 	if app.cfg.SMTPListenAddrTLS != "" {
-		l, err := tls.Listen("tcp", app.cfg.SMTPListenAddrTLS, cfg.TLSConfig)
+		l, err := listenTLS(ctx, app.cfg.SMTPListenAddrTLS, cfg.TLSConfig)
 		if err != nil {
 			return err
 		}

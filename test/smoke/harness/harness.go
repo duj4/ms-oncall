@@ -10,11 +10,8 @@ import (
 	"log/slog"
 	"net"
 	"net/http/httptest"
-	"net/smtp"
 	"net/url"
 	"os"
-	"path/filepath"
-	"reflect"
 	"sort"
 	"strings"
 	"sync"
@@ -28,14 +25,12 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/pkg/errors"
 	sloglogrus "github.com/samber/slog-logrus/v2"
-	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/target/goalert/alert"
 	"github.com/target/goalert/app"
 	"github.com/target/goalert/config"
 	"github.com/target/goalert/devtools/mockslack"
 	"github.com/target/goalert/devtools/mocktwilio"
-	"github.com/target/goalert/devtools/pgdump-lite"
 	"github.com/target/goalert/devtools/pgmocktime"
 	"github.com/target/goalert/expflag"
 	"github.com/target/goalert/migrate"
@@ -144,8 +139,9 @@ type Harness struct {
 	msgSvcID    string
 	expFlags    expflag.FlagSet
 
-	tw  *twilioAssertionAPI
-	twS *httptest.Server
+	tw                 *twilioAssertionAPI
+	closeTwilioWorkers func()
+	twS                *httptest.Server
 
 	cfg config.Config
 
@@ -162,9 +158,28 @@ type Harness struct {
 	ignoreErrors          []string
 	expectedBackendErrors []*expectedBackendError
 
-	backend     *app.App
-	backendLogs io.Closer
-	logsDone    chan struct{}
+	backend            *app.App
+	backendLogs        io.Closer
+	backendEvidence    io.Writer
+	logsDone           chan struct{}
+	backendDone        <-chan error
+	cancelBackend      context.CancelFunc
+	backendLogReader   *io.PipeReader
+	backendDiagnostics sync.Mutex
+	diagnosticsEnded   bool
+	started            bool
+	shutdownBackend    func(context.Context) error
+	dropDatabase       func(context.Context) error
+	keepDatabase       bool
+	closeBudget        cleanupBudget
+	pendingCleanup     []pendingCleanup
+	logDrainPending    bool
+	work               context.Context
+	cancelWork         context.CancelFunc
+	cancelSlackHTTP    context.CancelFunc
+	cancelTwilioHTTP   context.CancelFunc
+	sessionMu          sync.Mutex
+	closeOnce          sync.Once
 
 	dbURL  string
 	dbName string
@@ -212,12 +227,18 @@ func NewHarnessDebugDB(t *testing.T, initSQL, migrationName string) *Harness {
 	t.Helper()
 	h := NewStoppedHarness(t, initSQL, nil, migrationName)
 	h.Migrate("")
+	h.keepDatabase = true
 
 	stopForDebugDB(t, h.dbName)
 	return nil
 }
 
 const (
+	allocationBudget  = 90 * time.Second
+	migrationBudget   = 60 * time.Second
+	startupBudget     = 30 * time.Second
+	testConnectBudget = 5 * time.Second
+
 	twilioAuthToken  = "11111111111111111111111111111111"
 	twilioAccountSID = "AC00000000000000000000000000000000"
 	mailgunAPIKey    = "key-00000000000000000000000000000000"
@@ -233,7 +254,11 @@ func NewStoppedHarness(t *testing.T, initSQL string, sqlData interface{}, migrat
 // passing in a set of experimental flags to be used for the test.
 func NewStoppedHarnessWithFlags(t *testing.T, initSQL string, sqlData interface{}, migrationName string, expFlags expflag.FlagSet) *Harness {
 	t.Helper()
+	return newStoppedHarness(t, t.Context(), initSQL, sqlData, migrationName, expFlags)
+}
 
+func newStoppedHarness(t *testing.T, parent context.Context, initSQL string, sqlData interface{}, migrationName string, expFlags expflag.FlagSet) *Harness {
+	t.Helper()
 	if testing.Short() {
 		t.Skip("skipping Harness tests for short mode")
 	}
@@ -241,17 +266,33 @@ func NewStoppedHarnessWithFlags(t *testing.T, initSQL string, sqlData interface{
 	t.Log("Connecting to smoke test database")
 	name := strings.ReplaceAll("smoketest_"+time.Now().Format("2006_01_02_15_04_05")+uuid.New().String(), "-", "")
 
-	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
+	ctx, cancel := context.WithTimeout(parent, allocationBudget)
 	defer cancel()
+
+	h := &Harness{t: t, dbName: name, dbURL: DBURL(name)}
+	h.work, h.cancelWork = context.WithCancel(context.Background())
+	t.Cleanup(h.closeResources)
+	ready := false
+	defer func() {
+		if !ready {
+			h.closeResources()
+		}
+	}()
 
 	conn, err := pgx.Connect(ctx, DBURL(""))
 	requireDBNoError(t, err, "connect to db")
-	defer conn.Close(ctx)
+	defer func() { assertDBNoError(t, conn.Close(ctx), "close create database connection") }()
+	// Allocation can succeed server-side before a connection error is
+	// reported. Register the exact generated name before issuing CREATE.
+	h.dropDatabase = h.dropSmokeDatabase
 	_, err = conn.Exec(ctx, "create database "+sqlutil.QuoteID(name))
+	var rejected *pgconn.PgError
+	if errors.As(err, &rejected) || pgconn.SafeToRetry(err) {
+		h.dropDatabase = nil
+	}
 	requireDBNoError(t, err, "create db")
-	conn.Close(ctx)
-
 	t.Logf("created test database %q", name)
+	requireDBNoError(t, conn.Close(ctx), "close create database connection")
 
 	twCfg := mocktwilio.Config{
 		AuthToken:    twilioAuthToken,
@@ -259,50 +300,35 @@ func NewStoppedHarnessWithFlags(t *testing.T, initSQL string, sqlData interface{
 		MinQueueTime: 100 * time.Millisecond, // until we have a stateless backend for answering calls
 	}
 
-	pgTime, err := pgmocktime.New(ctx, DBURL(name))
+	h.pgTime, err = pgmocktime.New(ctx, h.dbURL)
 	requireDBNoError(t, err, "create pgmocktime")
 
-	h := &Harness{
-		uuidG:    NewDataGen(t, "UUID", DataGenFunc(GenUUID)),
-		phoneCCG: NewDataGen(t, "Phone", DataGenArgFunc(GenPhoneCC)),
-		emailG:   NewDataGen(t, "Email", DataGenFunc(func() string { return GenUUID() + "@example.com" })),
-		dbName:   name,
-		dbURL:    DBURL(name),
-		pgTime:   pgTime,
+	h.uuidG = NewDataGen(t, "UUID", DataGenFunc(GenUUID))
+	h.phoneCCG = NewDataGen(t, "Phone", DataGenArgFunc(GenPhoneCC))
+	h.emailG = NewDataGen(t, "Email", DataGenFunc(func() string { return GenUUID() + "@example.com" }))
+	h.gqlSessions = make(map[string]string)
+	h.expFlags = expFlags
+	h.email = newEmailServer(ctx, h)
 
-		gqlSessions: make(map[string]string),
-
-		expFlags: expFlags,
-
-		t: t,
-	}
-	h.email = newEmailServer(h)
-
-	h.tw = newTwilioAssertionAPI(func() {
-		h.FastForward(time.Minute)
-		h.Trigger()
-	}, func(num string) string {
-		id, ok := h.phoneCCG.names[num]
-		if !ok {
-			return num
-		}
-
-		return fmt.Sprintf("%s/Phone(%s)", num, id)
-	}, mocktwilio.NewServer(twCfg), h.phoneCCG.Get("twilio"))
-
-	h.twS = httptest.NewServer(h.tw)
+	h.tw = newTwilioAssertionAPI(h.advanceTwilioCycle, mocktwilio.NewServer(twCfg), h.phoneCCG.Get("twilio"))
+	h.closeTwilioWorkers = h.tw.Close
+	h.twS, h.cancelTwilioHTTP = newMockHTTPServer(h.tw)
+	t.Logf("harness loopback Twilio %s", h.twS.Listener.Addr())
 
 	err = h.pgTime.Inject(ctx)
 	requireDBNoError(t, err, "inject pgmocktime")
 	err = h.pgTime.SetSpeed(ctx, 0)
 	requireDBNoError(t, err, "freeze pgmocktime")
 
-	h.Migrate(migrationName)
-	h.ensureSmokeOrganization()
+	h.migrate(ctx, migrationName)
+	h.ensureSmokeOrganization(ctx)
+	requireDBNoError(t, ctx.Err(), "prepare Slack mock")
 	h.initSlack()
-	h.execQuery(initSQL, sqlData)
-	h.ensureSmokeUserOrganizationAssignments()
+	h.execQuery(ctx, initSQL, sqlData)
+	h.ensureSmokeUserOrganizationAssignments(ctx)
+	requireDBNoError(t, ctx.Err(), "allocate harness resources")
 
+	ready = true
 	return h
 }
 
@@ -313,6 +339,11 @@ func (h *Harness) Start() {
 
 func (h *Harness) StartWithAppCfgHook(fn func(*app.Config)) {
 	h.t.Helper()
+	defer func() {
+		if !h.started {
+			h.closeResources()
+		}
+	}()
 
 	var cfg config.Config
 	cfg.General.DisableMessageBundles = true
@@ -338,18 +369,13 @@ func (h *Harness) StartWithAppCfgHook(fn func(*app.Config)) {
 	cfg.Mailgun.EmailDomain = "smoketest.example.com"
 	h.cfg = cfg
 
-	l := log.NewLogger()
-	l.ErrorsOnly()
-	// Migration failures are reported through the credential-safe diagnostic below.
-	l.SetOutput(io.Discard)
-	_, err := migrate.ApplyAll(log.WithLogger(context.Background(), l), h.dbURL)
-	requireDBNoError(h.t, err, "migrate backend")
-	h.ensureSmokeOrganization()
+	h.migrate(h.workContext(), "")
 
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	ctx, cancel := context.WithTimeout(h.workContext(), startupBudget)
 	defer cancel()
+	h.ensureSmokeOrganization(ctx)
 
-	err = h.pgTime.SetSpeed(ctx, 1)
+	err := h.pgTime.SetSpeed(ctx, 1)
 	requireDBNoError(h.t, err, "resume flow of time")
 
 	appCfg := app.Defaults()
@@ -369,10 +395,9 @@ func (h *Harness) StartWithAppCfgHook(fn func(*app.Config)) {
 	appCfg.SMTPListenAddr = "localhost:0"
 	appCfg.EmailIntegrationDomain = "smoketest.example.com"
 	appCfg.InitialConfig = &h.cfg
-	h.appCfg = appCfg
-
 	r, w := io.Pipe()
 	h.backendLogs = w
+	h.backendLogReader = r
 	h.logsDone = make(chan struct{})
 
 	appCfg.LegacyLogger.EnableJSON()
@@ -383,6 +408,7 @@ func (h *Harness) StartWithAppCfgHook(fn func(*app.Config)) {
 	poolCfg, err := pgxpool.ParseConfig(h.dbURL)
 	requireDBNoError(h.t, err, "parse db url")
 	poolCfg.MaxConns = 5
+	poolCfg.ConnConfig.ConnectTimeout = testConnectBudget
 
 	h.appPool, err = pgxpool.NewWithConfig(ctx, poolCfg)
 	requireDBNoError(h.t, err, "create pgx pool")
@@ -391,16 +417,35 @@ func (h *Harness) StartWithAppCfgHook(fn func(*app.Config)) {
 		fn(&appCfg)
 	}
 
-	h.backend, err = app.NewApp(appCfg, h.appPool)
-	requireDBNoError(h.t, err, "start backend")
+	h.appCfg = appCfg
+	h.startBackend(ctx, appCfg, h.appPool)
 	h.TwilioNumber("") // register default number
-	h.slack.SetActionURL(h.slackApp.ClientID, h.backend.URL()+"/api/v2/slack/message-action")
+}
 
+func (h *Harness) startBackend(ctx context.Context, cfg app.Config, pool *pgxpool.Pool) {
+	h.t.Helper()
+	backend, err := app.NewApp(ctx, cfg, pool)
+	requireDBNoError(h.t, err, "construct backend")
+	h.backend = backend
+	h.shutdownBackend = backend.Shutdown
+	h.t.Logf("harness loopback application HTTP %s", strings.TrimPrefix(backend.URL(), "http://"))
+	h.slack.SetActionURL(h.slackApp.ClientID, backend.URL()+"/api/v2/slack/message-action")
+
+	runCtx, cancel := context.WithCancel(h.workContext())
+	h.cancelBackend = cancel
+	done := make(chan error, 1)
+	h.backendDone = done
 	go func() {
-		assertDBNoError(h.t, h.backend.Run(context.Background()), "run backend") // cannot fail immediately from a background goroutine
+		defer close(done)
+		if err := backend.RunWithStartupContext(runCtx, ctx); err != nil {
+			done <- cleanupDiagnostic(safeDBError(err))
+		}
 	}()
-	err = h.backend.WaitForStartup(ctx)
-	requireDBNoError(h.t, err, "start backend")
+	requireDBNoError(h.t, backend.WaitForStartup(ctx), "start backend")
+	if addr := backend.SMTPAddr(); addr != "" {
+		h.t.Logf("harness loopback application SMTP %s", addr)
+	}
+	h.started = true
 }
 
 // RestartGoAlertWithConfig will restart the backend with the provided config.
@@ -415,26 +460,29 @@ func (h *Harness) RestartGoAlertWithConfig(cfg config.Config) {
 func (h *Harness) RestartGoAlertWithAppCfgHook(reconfig func(*app.Config)) {
 	h.t.Helper()
 
-	h.t.Logf("Stopping backend for restart")
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	h.t.Log("Stopping backend for restart")
+	h.started = false
+	defer func() {
+		if !h.started {
+			h.closeResources()
+		}
+	}()
+	stopped := h.stopBackend(defaultCleanupBudget.application)
+	h.backend, h.backendDone, h.shutdownBackend, h.cancelBackend = nil, nil, nil, nil
+	if !stopped {
+		h.t.FailNow()
+	}
+	ctx, cancel := context.WithTimeout(h.workContext(), startupBudget)
 	defer cancel()
 
-	err := h.backend.Shutdown(ctx)
-	assertDBNoError(h.t, err, "shutdown backend cleanly")
-
-	h.t.Logf("Restarting backend")
-	reconfig(&h.appCfg)
-	h.backend, err = app.NewApp(h.appCfg, h.appPool)
-	requireDBNoError(h.t, err, "start backend")
-	h.slack.SetActionURL(h.slackApp.ClientID, h.backend.URL()+"/api/v2/slack/message-action")
-
-	go func() {
-		assertDBNoError(h.t, h.backend.Run(context.Background()), "run backend") // cannot fail immediately from a background goroutine
-	}()
-	err = h.backend.WaitForStartup(ctx)
-	requireDBNoError(h.t, err, "start backend")
-
-	h.t.Logf("Backend restarted")
+	h.t.Log("Restarting backend")
+	cfg := h.appCfg
+	if reconfig != nil {
+		reconfig(&cfg)
+	}
+	h.startBackend(ctx, cfg, h.appPool)
+	h.appCfg = cfg
+	h.t.Log("Backend restarted")
 }
 
 // URL returns the backend server's URL
@@ -446,19 +494,24 @@ func (h *Harness) URL() string {
 func (h *Harness) SendMail(from, to, subject, body string) {
 	h.t.Helper()
 
-	err := smtp.SendMail(h.App().SMTPAddr(), nil, from, []string{to}, []byte(fmt.Sprintf("Subject: %s\r\n\r\n%s", subject, body)))
-	require.NoError(h.t, err)
+	sendMail(h.t, h.App().SMTPAddr(), from, to, subject, body)
 }
 
 // Migrate will perform `steps` number of migrations.
 func (h *Harness) Migrate(migrationName string) {
 	h.t.Helper()
-	h.t.Logf("Running migrations (target: %s)", migrationName)
+	h.migrate(h.workContext(), migrationName)
+}
+
+func (h *Harness) migrate(parent context.Context, name string) {
+	h.t.Helper()
+	ctx, cancel := context.WithTimeout(parent, migrationBudget)
+	defer cancel()
+	h.t.Log("run migrations")
 	l := log.NewLogger()
 	l.ErrorsOnly()
-	// Migration failures are reported through the credential-safe diagnostic below.
 	l.SetOutput(io.Discard)
-	_, err := migrate.Up(log.WithLogger(context.Background(), l), h.dbURL, migrationName)
+	_, err := migrate.Up(log.WithLogger(ctx, l), h.dbURL, name)
 	requireDBNoError(h.t, err, "run migration")
 }
 
@@ -469,12 +522,16 @@ func (h *Harness) IgnoreErrorsWith(substr string) {
 	h.ignoreErrors = append(h.ignoreErrors, substr)
 }
 
+const clockSQLTimeout = 15 * time.Second
+
 // Now returns the current time, as observed by the DB.
 func (h *Harness) Now() time.Time {
 	h.t.Helper()
 
+	ctx, cancel := context.WithTimeout(h.t.Context(), clockSQLTimeout)
+	defer cancel()
 	var now time.Time
-	err := h.appPool.QueryRow(context.Background(), "SELECT NOW()").Scan(&now)
+	err := h.appPool.QueryRow(ctx, "SELECT NOW()").Scan(&now)
 	requireDBNoError(h.t, err, "get now()")
 
 	return now
@@ -485,7 +542,7 @@ func (h *Harness) FastForwardToTime(t timeutil.Clock, zoneName string) {
 	h.t.Helper()
 
 	zone, err := time.LoadLocation(zoneName)
-	require.NoError(h.t, err, "load location")
+	require.True(h.t, err == nil, "load location failed")
 
 	now := h.Now()
 
@@ -501,11 +558,13 @@ func (h *Harness) FastForwardToTime(t timeutil.Clock, zoneName string) {
 func (h *Harness) FastForward(d time.Duration) {
 	h.t.Helper()
 	h.t.Logf("Fast-forward %s", d.String())
-	err := h.pgTime.AdvanceTime(context.Background(), d)
+	ctx, cancel := context.WithTimeout(h.t.Context(), clockSQLTimeout)
+	defer cancel()
+	err := h.pgTime.AdvanceTime(ctx, d)
 	requireDBNoError(h.t, err, "fast-forward time")
 }
 
-func (h *Harness) execQuery(sql string, data interface{}) {
+func (h *Harness) execQuery(ctx context.Context, sql string, data interface{}) {
 	h.t.Helper()
 	t := template.New("sql")
 	t.Funcs(template.FuncMap{
@@ -522,16 +581,16 @@ func (h *Harness) execQuery(sql string, data interface{}) {
 	})
 	_, err := t.Parse(sql)
 	if err != nil {
-		h.t.Fatalf("failed to parse query template: %v", err)
+		h.t.Fatal("failed to parse query template")
 	}
 
 	b := new(bytes.Buffer)
 	err = t.Execute(b, data)
 	if err != nil {
-		h.t.Fatalf("failed to render query template: %v", err)
+		h.t.Fatal("failed to render query template")
 	}
 
-	err = ExecSQLBatch(context.Background(), h.dbURL, b.String())
+	err = ExecSQLBatch(ctx, h.dbURL, b.String())
 	requireDBNoError(h.t, err, "exec query")
 }
 
@@ -602,11 +661,11 @@ func (h *Harness) CreateAlertWithDetails(serviceID, summary, details string) Tes
 			Details:   details,
 		}
 
-		h.t.Logf("insert alert: %v", a)
+		h.t.Log("insert alert")
 		_newAlert, isNew, err := h.backend.AlertStore.CreateOrUpdateTx(ctx, tx, a)
 		requireDBNoError(h.t, err, "insert alert")
 		if !isNew {
-			h.t.Fatal("could not create duplicate alert with summary: " + summary)
+			h.t.Fatal("could not create duplicate alert")
 		}
 		newAlert = *_newAlert
 
@@ -625,7 +684,7 @@ func (h *Harness) AddNotificationRule(userID, cmID string, delayMinutes int) {
 		UserID:          userID,
 		ContactMethodID: uuid.MustParse(cmID),
 	}
-	h.t.Logf("insert notification rule: %v", nr)
+	h.t.Log("insert notification rule")
 	permission.SudoContext(context.Background(), func(ctx context.Context) {
 		h.t.Helper()
 		_, err := h.backend.NotificationRuleStore.Insert(ctx, nr)
@@ -635,9 +694,31 @@ func (h *Harness) AddNotificationRule(userID, cmID string, delayMinutes int) {
 
 // Trigger will trigger, and wait for, an engine cycle.
 func (h *Harness) Trigger() {
-	id := h.backend.Engine.NextCycleID()
-	go h.backend.Engine.Trigger()
-	requireDBNoError(h.t, h.backend.Engine.WaitCycleID(context.Background(), id), "wait for engine cycle")
+	h.t.Helper()
+	ctx, cancel := context.WithTimeout(h.workContext(), 15*time.Second)
+	defer cancel()
+	h.triggerWithin(ctx)
+}
+
+func (h *Harness) triggerWithin(ctx context.Context) {
+	h.t.Helper()
+	requireDBNoError(h.t, h.advanceEngineCycle(ctx), "wait for engine cycle")
+}
+
+func (h *Harness) advanceEngineCycle(ctx context.Context) error {
+	eng := h.backend.Engine
+	id := eng.NextCycleID()
+	if err := eng.TriggerContext(ctx); err != nil {
+		return err
+	}
+	return eng.WaitCycleID(ctx, id)
+}
+
+func (h *Harness) advanceTwilioCycle(ctx context.Context) error {
+	if err := h.pgTime.AdvanceTime(ctx, time.Minute); err != nil {
+		return err
+	}
+	return h.advanceEngineCycle(ctx)
 }
 
 // Escalate will escalate an alert in the database, when 'level' matches.
@@ -649,7 +730,7 @@ func (h *Harness) Escalate(alertID, level int) {
 
 func (h *Harness) EscalateAlertErr(alertID int) (err error) {
 	h.t.Helper()
-	h.t.Logf("escalate alert #%d", alertID)
+	h.t.Log("escalate alert")
 	permission.SudoContext(context.Background(), func(ctx context.Context) {
 		h.t.Helper()
 		err = h.backend.AlertStore.Escalate(ctx, alertID, -1)
@@ -672,93 +753,21 @@ func (h *Harness) isClosing() bool {
 	return h.closing
 }
 
-func (h *Harness) dumpDB() {
-	testName := reflect.ValueOf(h.t).Elem().FieldByName("name").String()
-	file := filepath.Join("smoketest_db_dump", testName+".sql")
-	file, err := filepath.Abs(file)
-	if err != nil {
-		h.t.Fatalf("failed to get abs dump path: %v", err)
-	}
-	if err := os.MkdirAll(filepath.Dir(file), 0o755); err != nil {
-		h.t.Fatalf("failed to create abs dump path: %v", err)
-	}
-
-	conn, err := pgx.Connect(context.Background(), h.dbURL)
-	requireDBNoError(h.t, err, "connect to dump database")
-	defer conn.Close(context.Background())
-
-	var t time.Time
-	err = conn.QueryRow(context.Background(), "select now()").Scan(&t)
-	requireDBNoError(h.t, err, "read dump timestamp")
-
-	fd, err := os.Create(file)
-	if err != nil {
-		h.t.Fatalf("failed to open dump file: %v", err)
-	}
-	defer fd.Close()
-
-	err = pgdump.DumpData(context.Background(), conn, fd, nil)
-	assertDBNoError(h.t, err, "dump database")
-
-	_, err = fmt.Fprintf(fd, "\n-- Last Timestamp: %s\n", t.Format(time.RFC3339Nano))
-	if err != nil {
-		h.t.Fatalf("failed to open DB dump: %v", err)
-	}
-}
-
-// Close terminates any background processes, and drops the testing database.
-// It should be called at the end of all tests (usually with `defer h.Close()`).
+// Close checks for unexpected notifications and releases the Harness resources.
+// Use defer h.Close() to release them during test failure or panic as well.
 func (h *Harness) Close() {
 	h.t.Helper()
-	if recErr := recover(); recErr != nil {
-		defer panic(recErr)
+	primaryPanic := recover()
+	if primaryPanic != nil {
+		defer panic(primaryPanic)
 	}
+	defer h.closeResources()
 
-	// Deferred so it still runs if a later WaitAndAssert or Shutdown call
-	// triggers Goexit (e.g. via t.Fatalf). Closes the log pipe writer and
-	// blocks until watchBackendLogs has drained, preventing it from calling
-	// t.Logf after the test has been marked complete.
-	defer func() {
-		h.mx.Lock()
-		h.closing = true
-		h.mx.Unlock()
-		if h.backendLogs != nil {
-			h.backendLogs.Close()
-		}
-		if h.logsDone != nil {
-			<-h.logsDone
-		}
-	}()
-
-	h.dumpDB() // early as possible
-
-	// If backend startup never completed, Engine is nil and Trigger would panic;
-	// skip assertions that depend on driving engine cycles.
-	if h.backend != nil && h.backend.Engine != nil {
+	if primaryPanic == nil && h.started && !h.t.Failed() {
 		h.tw.WaitAndAssert(h.t)
 		h.slack.WaitAndAssert()
 		h.email.WaitAndAssert()
 	}
-
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
-	err := h.backend.Shutdown(ctx)
-	assertDBNoError(h.t, err, "shutdown backend cleanly")
-
-	h.slackS.Close()
-	h.twS.Close()
-
-	h.tw.Close()
-
-	h.pgTime.Close()
-
-	h.appPool.Close()
-
-	conn, err := pgx.Connect(ctx, DBURL(""))
-	assertDBNoError(h.t, err, "connect to drop database")
-	defer conn.Close(ctx)
-	_, err = conn.Exec(ctx, "drop database "+sqlutil.QuoteID(h.dbName))
-	assertDBNoError(h.t, err, "drop database")
 }
 
 // SetCarrierName will set the carrier name for the given phone number.
@@ -776,11 +785,11 @@ func (h *Harness) TwilioNumber(id string) string {
 
 	err := h.tw.RegisterSMSCallback(num, h.URL()+"/v1/twilio/sms/messages")
 	if err != nil {
-		h.t.Fatalf("failed to init twilio (SMS callback): %v", err)
+		h.t.Fatal("failed to init twilio (SMS callback)")
 	}
 	err = h.tw.RegisterVoiceCallback(num, h.URL()+"/v1/twilio/voice/call")
 	if err != nil {
-		h.t.Fatalf("failed to init twilio (voice callback): %v", err)
+		h.t.Fatal("failed to init twilio (voice callback)")
 	}
 
 	return num
@@ -797,9 +806,7 @@ func (h *Harness) TwilioMessagingService() string {
 
 	nums := []string{h.phoneCCG.Get("twilio:sid1"), h.phoneCCG.Get("twilio:sid2"), h.phoneCCG.Get("twilio:sid3")}
 	newID, err := h.tw.NewMessagingService(h.URL()+"/v1/twilio/sms/messages", nums...)
-	if err != nil {
-		panic(err)
-	}
+	require.True(h.t, err == nil, "create Twilio messaging service failed")
 
 	h.msgSvcID = newID
 	return newID
@@ -815,14 +822,12 @@ func (h *Harness) TwilioMessagingServiceRCS() (rcs, msg string) {
 
 	nums := []string{h.phoneCCG.Get("twilio:rcs:sid1"), h.phoneCCG.Get("twilio:rcs:sid2"), h.phoneCCG.Get("twilio:rcs:sid3")}
 	newID, err := h.tw.NewMessagingService(h.URL()+"/v1/twilio/sms/messages", nums...)
-	if err != nil {
-		panic(err)
-	}
+	require.True(h.t, err == nil, "create Twilio messaging service failed")
 
 	h.rcsMsgSvcID = newID
 
 	rcsID, err := h.tw.EnableRCS(newID)
-	require.NoError(h.t, err)
+	require.True(h.t, err == nil, "enable Twilio RCS failed")
 	h.rcsSenderID = rcsID
 
 	return rcsID, newID
@@ -850,18 +855,13 @@ func (h *Harness) WaitAndAssertOnCallUsers(serviceID string, userIDs ...string) 
 	h.t.Helper()
 	doQL := func(query string, res interface{}) {
 		g := h.GraphQLQuery2(query)
-		for _, err := range g.Errors {
-			h.t.Error("GraphQL Error:", err.Message)
-		}
-		if len(g.Errors) > 0 {
-			h.t.Fatal("errors returned from GraphQL")
-		}
+		requireGraphQLSuccess(h.t, g)
 		if res == nil {
 			return
 		}
 		err := json.Unmarshal(g.Data, &res)
 		if err != nil {
-			h.t.Fatal("failed to parse response:", err)
+			h.t.Fatal("failed to parse GraphQL data")
 		}
 	}
 
@@ -905,13 +905,12 @@ func (h *Harness) WaitAndAssertOnCallUsers(serviceID string, userIDs ...string) 
 		}
 		return uniq
 	}
-	sort.Strings(userIDs)
-	check := func(t *assert.CollectT) {
-		ids := getUsers()
-		require.Lenf(t, ids, len(userIDs), "number of on-call users")
-		require.ElementsMatch(t, userIDs, ids, "on-call users")
+	h.Trigger()
+	ctx, cancel := context.WithTimeout(h.workContext(), 15*time.Second)
+	defer cancel()
+	if !pollUntil(ctx, time.Second, func() bool {
+		return equalMembers(userIDs, getUsers())
+	}) {
+		h.t.Error("on-call users differ")
 	}
-	h.Trigger() // run engine cycle
-
-	assert.EventuallyWithT(h.t, check, 15*time.Second, time.Second)
 }

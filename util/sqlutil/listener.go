@@ -3,6 +3,7 @@ package sqlutil
 import (
 	"context"
 	"errors"
+	"fmt"
 	"sync"
 
 	"github.com/jackc/pgx/v5"
@@ -14,115 +15,213 @@ import (
 
 // Listener will listen for NOTIFY commands on a set of channels.
 type Listener struct {
-	l      *pgxlisten.Listener
-	cancel context.CancelCauseFunc
+	l        *pgxlisten.Listener
+	cancel   context.CancelCauseFunc
+	handlers map[string]struct{}
 
-	mx sync.Mutex
-	c  *sync.Cond
-
-	isStopped  bool
-	isShutdown bool
-	resume     chan struct{}
+	mx        sync.Mutex
+	changed   chan struct{}
+	paused    bool
+	listening bool
+	shutdown  bool
+	ready     bool
+	remaining int
+	done      chan struct{}
 }
 
 // NewListener will create and initialize a Listener which will automatically reconnect and listen to the provided channels when running.
 func NewListener(p *pgxpool.Pool) *Listener {
 	l := &Listener{
-		l: &pgxlisten.Listener{
-			Connect: func(ctx context.Context) (*pgx.Conn, error) {
-				// We use the same connection config as the pool, but without the pool. This is because we can't reuse the same connection for both listening and querying.
-				return pgx.ConnectConfig(ctx, p.Config().ConnConfig)
-			},
-			LogError: log.Log,
-		},
-		cancel:    func(error) {},
-		isStopped: true,
-		resume:    make(chan struct{}),
+		cancel:   func(error) {},
+		changed:  make(chan struct{}),
+		handlers: make(map[string]struct{}),
 	}
-	l.c = sync.NewCond(&l.mx)
-
+	l.l = &pgxlisten.Listener{
+		Connect: func(ctx context.Context) (*pgx.Conn, error) {
+			l.mx.Lock()
+			l.remaining = len(l.handlers)
+			l.mx.Unlock()
+			// The listener connection is exclusive and is never returned to the pool.
+			return pgx.ConnectConfig(ctx, p.Config().ConnConfig)
+		},
+		LogError: func(ctx context.Context, err error) {
+			l.mx.Lock()
+			l.ready = false
+			l.signalLocked()
+			l.mx.Unlock()
+			log.Log(ctx, err)
+		},
+	}
 	return l
 }
 
-// Handle will register a handler for a specific channel.
-func (l *Listener) Handle(channel string, fn func(context.Context, string) error) {
-	l.l.Handle(channel, pgxlisten.HandlerFunc(func(ctx context.Context, n *pgconn.Notification, conn *pgx.Conn) error {
-		return fn(ctx, n.Payload)
-	}))
+type listenerHandler struct {
+	notify     pgxlisten.HandlerFunc
+	registered func(context.Context)
 }
 
-var (
-	errPause = errors.New("pause")
-	errStop  = errors.New("stop")
-)
+func (h listenerHandler) HandleNotification(ctx context.Context, n *pgconn.Notification, conn *pgx.Conn) error {
+	return h.notify(ctx, n, conn)
+}
 
-// Run will start the listener and begin listening for notifications.
-func (l *Listener) Run(ctx context.Context) {
-	defer close(l.resume)
+func (h listenerHandler) HandleBacklog(ctx context.Context, _ string, _ *pgx.Conn) error {
+	h.registered(ctx)
+	return nil
+}
 
-	for {
-		l.mx.Lock()
-		if l.isShutdown {
-			l.mx.Unlock()
-			return
-		}
-		cancelCtx, cancel := context.WithCancelCause(ctx)
-		l.cancel = cancel
-		l.isStopped = false
-		l.c.Broadcast()
-		l.mx.Unlock()
-
-		err := l.l.Listen(cancelCtx)
-
-		l.mx.Lock()
-		l.isStopped = true
-		l.c.Broadcast()
-		l.mx.Unlock()
-
-		if errors.Is(context.Cause(cancelCtx), errStop) {
-			return
-		}
-		if errors.Is(context.Cause(cancelCtx), errPause) {
-			select {
-			case <-ctx.Done():
-				return
-			case l.resume <- struct{}{}:
+// Handle registers a channel before Run.
+func (l *Listener) Handle(channel string, fn func(context.Context, string) error) {
+	l.handlers[channel] = struct{}{}
+	l.l.Handle(channel, listenerHandler{
+		notify: func(ctx context.Context, n *pgconn.Notification, _ *pgx.Conn) error {
+			if err := fn(ctx, n.Payload); err != nil {
+				log.Log(ctx, fmt.Errorf("handle %s notification: %w", channel, err))
 			}
-			continue
-		}
+			return nil
+		},
+		registered: func(ctx context.Context) {
+			l.mx.Lock()
+			defer l.mx.Unlock()
+			l.remaining--
+			if l.remaining == 0 && ctx.Err() == nil && !l.paused {
+				l.ready = true
+				l.signalLocked()
+			}
+		},
+	})
+}
 
-		log.Log(ctx, err)
+func (l *Listener) signalLocked() {
+	close(l.changed)
+	l.changed = make(chan struct{})
+}
+
+// Run listens and owns the connection until Shutdown or cancellation.
+func (l *Listener) Run(ctx context.Context) {
+	l.mx.Lock()
+	if l.shutdown || l.done != nil {
+		l.mx.Unlock()
 		return
 	}
+	l.done = make(chan struct{})
+	defer func() {
+		l.mx.Lock()
+		defer l.mx.Unlock()
+		close(l.done)
+		l.signalLocked()
+	}()
+	for !l.shutdown && ctx.Err() == nil {
+		if l.paused {
+			changed := l.changed
+			l.mx.Unlock()
+			select {
+			case <-ctx.Done():
+			case <-changed:
+			}
+			l.mx.Lock()
+			continue
+		}
+		listenCtx, cancel := context.WithCancelCause(ctx)
+		l.cancel = cancel
+		l.listening = true
+		l.mx.Unlock()
+
+		err := l.l.Listen(listenCtx)
+
+		l.mx.Lock()
+		l.listening = false
+		l.ready = false
+		l.signalLocked()
+		canceled := listenCtx.Err() != nil
+		cancel(nil)
+		if !canceled {
+			l.mx.Unlock()
+			log.Log(ctx, err)
+			return
+		}
+	}
+	l.mx.Unlock()
 }
 
-// Start will enable reconnections and messages.
-func (l *Listener) Start() { <-l.resume }
-
-// Stop will end all current connections and stop reconnecting.
-func (l *Listener) Stop() {
+// Start resumes the Run owner and waits until it has registered all LISTENs.
+func (l *Listener) Start(ctx context.Context) error {
 	l.mx.Lock()
 	defer l.mx.Unlock()
 
-	l.cancel(errPause)
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if l.paused {
+		l.paused = false
+		l.signalLocked()
+	}
+	for {
+		select {
+		case <-l.done:
+			return errors.New("event listener stopped")
+		default:
+		}
+		if l.shutdown {
+			return errors.New("event listener shutting down")
+		}
+		if l.ready {
+			return nil
+		}
 
-	for !l.isStopped {
-		l.c.Wait()
+		changed := l.changed
+		l.mx.Unlock()
+		select {
+		case <-ctx.Done():
+		case <-changed:
+		}
+		l.mx.Lock()
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 	}
 }
 
-// Shutdown will shut down the listener and returns after all connections have been completed.
-// It is not necessary to call Stop() before Close().
-func (l *Listener) Shutdown(context.Context) error {
+// Stop requests a pause and waits for the connection to stop. A timed-out
+// waiter leaves the pause request in place until Start or Shutdown.
+func (l *Listener) Stop(ctx context.Context) error {
 	l.mx.Lock()
 	defer l.mx.Unlock()
-
-	l.isShutdown = true
-	l.cancel(errStop)
-
-	for !l.isStopped {
-		l.c.Wait()
+	if err := ctx.Err(); err != nil {
+		return err
 	}
-
+	l.paused = true
+	l.ready = false
+	l.cancel(nil)
+	for l.listening {
+		changed := l.changed
+		l.mx.Unlock()
+		select {
+		case <-ctx.Done():
+		case <-changed:
+		}
+		l.mx.Lock()
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+	}
 	return nil
+}
+
+// Shutdown cancels listening and waits for the Run owner to exit.
+func (l *Listener) Shutdown(ctx context.Context) error {
+	l.mx.Lock()
+	l.shutdown = true
+	l.cancel(nil)
+	l.signalLocked()
+	done := l.done
+	l.mx.Unlock()
+	if done == nil {
+		return nil
+	}
+	select {
+	case <-done:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
 }

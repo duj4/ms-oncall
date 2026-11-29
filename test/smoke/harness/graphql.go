@@ -10,10 +10,10 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/pkg/errors"
-	"github.com/stretchr/testify/require"
 	"github.com/target/goalert/auth"
 	"github.com/target/goalert/limit"
 	"github.com/target/goalert/organization"
@@ -33,9 +33,7 @@ func (h *Harness) createGraphQLUser(userID string) {
 			ID:   userID,
 			Role: permission.RoleAdmin,
 		})
-		if err != nil {
-			h.t.Fatal(errors.Wrap(err, "create GraphQL user"))
-		}
+		requireDBNoError(h.t, err, "create GraphQL user")
 		_, err = h.backend.OrganizationStore.CreateUserOrganizationAssignment(ctx, organization.CreateUserOrganizationAssignmentInput{
 			UserID: uuid.MustParse(userID),
 			UserOrganizationAssignmentValues: organization.UserOrganizationAssignmentValues{
@@ -50,25 +48,32 @@ func (h *Harness) createGraphQLUser(userID string) {
 				},
 			},
 		})
-		if err != nil {
-			h.t.Fatal(errors.Wrap(err, "create GraphQL user Organization assignment"))
-		}
+		requireDBNoError(h.t, err, "create GraphQL user Organization assignment")
 	})
 }
 
-func (h *Harness) createGraphQLSession(userID string) string {
+func (h *Harness) createGraphQLSession(ctx context.Context, userID string) string {
 	h.t.Helper()
-	tok, err := h.backend.AuthHandler.CreateSession(context.Background(), "goalert-smoketest", userID)
-	if err != nil {
-		h.t.Fatal(errors.Wrap(err, "create auth session"))
-	}
-
-	h.gqlSessions[userID], err = tok.Encode(h.backend.SessionKeyring.Sign)
-	if err != nil {
-		h.t.Fatal(errors.Wrap(err, "sign auth session"))
-	}
-
+	tok, err := h.backend.AuthHandler.CreateSession(ctx, "goalert-smoketest", userID)
+	requireDBNoError(h.t, err, "create auth session")
+	signed, err := tok.Encode(h.backend.SessionKeyring.Sign)
+	h.gqlSessions[userID] = signedGraphQLSession(h.t, signed, err)
 	return h.gqlSessions[userID]
+}
+
+func signedGraphQLSession(t *testing.T, token string, err error) string {
+	t.Helper()
+	if err != nil {
+		t.Fatal("sign auth session failed (details withheld)")
+	}
+	return token
+}
+
+func requireGraphQLSuccess(t *testing.T, response *QLResponse) {
+	t.Helper()
+	if count := len(response.Errors); count != 0 {
+		t.Fatalf("errors returned from GraphQL: %d", count)
+	}
 }
 
 // GraphQLQuery2 will perform a GraphQL2 query against the backend, internally
@@ -82,7 +87,7 @@ func (h *Harness) GraphQLQuery2(query string) *QLResponse {
 func (h *Harness) SetConfigValue(id, value string) {
 	h.t.Helper()
 	res := h.GraphQLQuery2(fmt.Sprintf(`mutation{setConfig(input:[{id: %s, value: %s}])}`, strconv.Quote(id), strconv.Quote(value)))
-	require.Empty(h.t, res.Errors)
+	requireGraphQLSuccess(h.t, res)
 
 	// wait for engine cycle to complete to ensure next action
 	// uses new config only
@@ -93,7 +98,9 @@ func (h *Harness) SetConfigValue(id, value string) {
 // TODO repalce SetSystemLimit with new mutation (work anticipated to be done with Admin Config view)
 func (h *Harness) SetSystemLimit(id limit.ID, value int) {
 	h.t.Helper()
-	h.execQuery(fmt.Sprintf(`
+	ctx, cancel := context.WithTimeout(h.workContext(), 15*time.Second)
+	defer cancel()
+	h.execQuery(ctx, fmt.Sprintf(`
 		UPDATE config_limits
 		SET max = %d
 		WHERE id='%s'; 
@@ -108,15 +115,18 @@ func (h *Harness) GraphQLQueryT(t *testing.T, query string) *QLResponse {
 }
 
 func (h *Harness) GraphQLToken(userID string) string {
-	h.mx.Lock()
+	h.t.Helper()
+	h.sessionMu.Lock()
+	defer h.sessionMu.Unlock()
 	tok := h.gqlSessions[userID]
 	if tok == "" {
+		ctx, cancel := context.WithTimeout(h.workContext(), 15*time.Second)
+		defer cancel()
 		if userID == DefaultGraphQLAdminUserID {
 			h.createGraphQLUser(userID)
 		}
-		tok = h.createGraphQLSession(userID)
+		tok = h.createGraphQLSession(ctx, userID)
 	}
-	h.mx.Unlock()
 	return tok
 }
 
@@ -131,69 +141,60 @@ func (h *Harness) GraphQLQueryUserT(t *testing.T, userID, query string) *QLRespo
 // handling authentication. Queries are performed with the provided UserID.
 func (h *Harness) GraphQLQueryUserVarsT(t *testing.T, userID, query, opName string, vars any) *QLResponse {
 	t.Helper()
-	retry := 1
-	var err error
-	var resp *http.Response
+	ctx, cancel := context.WithTimeout(h.workContext(), 15*time.Second)
+	defer cancel()
+	return queryGraphQL(t, ctx, h.URL()+"/api/graphql", h.GraphQLToken(userID), query, opName, vars, func() string {
+		h.sessionMu.Lock()
+		defer h.sessionMu.Unlock()
+		return h.createGraphQLSession(ctx, userID)
+	})
+}
 
-	tok := h.GraphQLToken(userID)
+func queryGraphQL(t *testing.T, ctx context.Context, url, token, query, opName string, vars any, refreshSession func() string) *QLResponse {
+	t.Helper()
+	q := struct {
+		Query         string
+		Variables     any    `json:"variables,omitempty"`
+		OperationName string `json:"operationName,omitempty"`
+	}{Query: strings.ReplaceAll(query, "\t", ""), Variables: vars, OperationName: opName}
 
-	for {
-		query = strings.ReplaceAll(query, "\t", "")
-		q := struct {
-			Query         string
-			Variables     any    `json:"variables,omitempty"`
-			OperationName string `json:"operationName,omitempty"`
-		}{Query: query, Variables: vars, OperationName: opName}
-
-		data, err := json.Marshal(q)
+	data, err := json.Marshal(q)
+	if err != nil {
+		t.Fatal("failed to marshal GraphQL query")
+	}
+	for retry := 1; ; retry-- {
+		t.Log("send GraphQL request")
+		req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(data))
 		if err != nil {
-			h.t.Fatal("failed to marshal graphql query")
-		}
-		t.Log("Query:", query)
-
-		url := h.URL() + "/api/graphql"
-		req, err := http.NewRequest("POST", url, bytes.NewBuffer(data))
-		if err != nil {
-			t.Fatal("failed to make request:", err)
+			t.Fatal("failed to construct GraphQL request")
 		}
 		req.Header.Set("Content-Type", "application/json")
-		req.AddCookie(&http.Cookie{
-			Name:  auth.CookieName,
-			Value: tok,
-		})
-		resp, err = http.DefaultClient.Do(req)
+		req.AddCookie(&http.Cookie{Name: auth.CookieName, Value: token})
+		resp, err := http.DefaultClient.Do(req)
 		if err != nil {
-			t.Fatal("failed to make http request:", err)
+			t.Fatalf("send GraphQL request: %s", safeRequestError(err))
 		}
-		if resp.StatusCode == 401 && retry > 0 {
-			h.t.Logf("GraphQL request failed with 401, retrying with new session (%d left)", retry)
-			h.mx.Lock()
-			tok = h.createGraphQLSession(userID)
-			h.mx.Unlock()
+		if resp.StatusCode == http.StatusUnauthorized && retry > 0 {
 			resp.Body.Close()
-			retry--
+			t.Log("GraphQL request returned HTTP 401; attempting session renewal")
+			token = refreshSession()
 			continue
 		}
-		if resp.StatusCode != 200 {
-			data, _ := io.ReadAll(resp.Body)
-			t.Fatal("failed to make graphql request:", resp.Status, string(data))
+		defer resp.Body.Close()
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("GraphQL request failed: HTTP %d", resp.StatusCode)
 		}
-		break
-	}
-	defer resp.Body.Close()
 
-	data, err := io.ReadAll(resp.Body)
-	if err != nil {
-		t.Fatal("failed to read response body:", err)
+		var response QLResponse
+		raw, err := io.ReadAll(resp.Body)
+		if err != nil {
+			t.Fatalf("read GraphQL response: %s", safeRequestError(err))
+		}
+		if err := json.Unmarshal(raw, &response); err != nil {
+			t.Fatal("failed to parse GraphQL response")
+		}
+		return &response
 	}
-
-	var r QLResponse
-	err = json.Unmarshal(data, &r)
-	if err != nil {
-		t.Log("Response:", string(data))
-		t.Fatal("failed to parse GraphQL response:", err)
-	}
-	return &r
 }
 
 // QLResponse is a generic GraphQL response.

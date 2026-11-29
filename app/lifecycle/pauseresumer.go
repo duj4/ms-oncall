@@ -3,25 +3,18 @@ package lifecycle
 import (
 	"context"
 
-	"github.com/pkg/errors"
+	"errors"
+	"fmt"
 )
 
-// A PauseResumer can be atomically paused and resumed.
+// A PauseResumer controls the work of a lifecycle participant.
 type PauseResumer interface {
-	// Pause should result in pausing all operations if nil is returned.
-	//
-	// If a pause cannot complete within the context deadline,
-	// the context error should be returned, and normal operation should
-	// resume, as if pause was never called.
+	// Pause returns nil only after work has stopped. On error the
+	// transition owner may call Resume to undo any partial pause.
 	Pause(context.Context) error
 
-	// Resume should always result in normal operation.
-	//
-	// Context can be used for control of graceful operations,
-	// but Resume should not return until normal operation is restored.
-	//
-	// Operations that are required for resuming, should use a background context
-	// internally (possibly linking any trace spans).
+	// Resume returns nil only after restoring normal operation. It must
+	// tolerate retries and a Pause that only partially completed.
 	Resume(context.Context) error
 }
 
@@ -38,86 +31,42 @@ func PauseResumerFunc(pause, resume func(context.Context) error) PauseResumer {
 	return prFunc{pause: pause, resume: resume}
 }
 
-// MultiPauseResume will join multiple PauseResumers where
-// all will be paused, or none.
-//
-// Any that pause successfully, when another fails, will
-// have Resume called.
+// MultiPauseResume runs the participants in parallel and joins all callbacks.
+// The owning Manager compensates a failed pause with a fresh Resume budget.
 func MultiPauseResume(pr ...PauseResumer) PauseResumer {
 	pause := func(ctx context.Context) error {
 		ctx, cancel := context.WithCancel(ctx)
 		defer cancel()
-
-		pass := make(chan struct{})
-		fail := make(chan struct{})
-		errCh := make(chan error, len(pr))
-		resumeErrCh := make(chan error, len(pr))
-
-		doPause := func(p PauseResumer) {
-			err := errors.Wrapf(p.Pause(ctx), "pause")
-			errCh <- err
-			select {
-			case <-pass:
-				resumeErrCh <- nil
-			case <-fail:
-				if err == nil {
-					resumeErrCh <- errors.Wrapf(p.Resume(ctx), "resume")
-				} else {
-					resumeErrCh <- nil
-				}
-			}
-		}
-
-		for _, p := range pr {
-			go doPause(p)
-		}
-
-		var hasErr bool
-		var errs []error
-		for range pr {
-			err := <-errCh
+		return runParticipants(pr, func(p PauseResumer) error {
+			err := p.Pause(ctx)
 			if err != nil {
-				errs = append(errs, err)
-				if !hasErr {
-					cancel()
-					close(fail)
-					hasErr = true
-				}
+				cancel()
+				return fmt.Errorf("pause participant: %w", err)
 			}
-		}
-		if !hasErr {
-			close(pass)
-		}
-		for range pr {
-			err := <-resumeErrCh
-			if err != nil {
-				errs = append(errs, err)
-			}
-		}
-		if len(errs) > 0 {
-			return errors.Errorf("multiple errors: %v", errs)
-		}
-
-		return nil
+			return nil
+		})
 	}
 	resume := func(ctx context.Context) error {
-		ch := make(chan error)
-		res := func(fn func(context.Context) error) { ch <- fn(ctx) }
-		for _, p := range pr {
-			go res(p.Resume)
-		}
-		var errs []error
-		for range pr {
-			err := <-ch
-			if err != nil {
-				errs = append(errs, err)
+		return runParticipants(pr, func(p PauseResumer) error {
+			if err := p.Resume(ctx); err != nil {
+				return fmt.Errorf("resume participant: %w", err)
 			}
-		}
-		if len(errs) > 0 {
-			return errors.Errorf("multiple errors: %v", errs)
-		}
-		return nil
+			return nil
+		})
 	}
-
 	return PauseResumerFunc(pause, resume)
+}
+
+func runParticipants(pr []PauseResumer, operation func(PauseResumer) error) error {
+	results := make(chan error, len(pr))
+	for _, p := range pr {
+		go func() { results <- operation(p) }()
+	}
+	var errs []error
+	for range pr {
+		if err := <-results; err != nil {
+			errs = append(errs, err)
+		}
+	}
+	return errors.Join(errs...)
 }

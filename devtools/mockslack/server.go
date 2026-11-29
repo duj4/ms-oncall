@@ -56,7 +56,7 @@ func NewServer() *Server {
 	srv.mux.HandleFunc("/api/", func(w http.ResponseWriter, req *http.Request) {
 		err := json.NewEncoder(w).Encode(response{Err: "unknown_method: " + strings.TrimPrefix(req.URL.Path, "/api/")})
 		if err != nil {
-			log.Println("ERROR:", err)
+			log.Print("Slack mock response write failed")
 		}
 	})
 
@@ -293,6 +293,5 @@ func (st *state) DeleteMessage(chanID, ts string) bool {
 
 // ServeHTTP serves the Slack API.
 func (s *Server) ServeHTTP(w http.ResponseWriter, req *http.Request) {
-	log.Printf("%s %s", req.Method, req.URL.Path)
 	s.handler.ServeHTTP(w, req)
 }

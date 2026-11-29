@@ -1,8 +1,10 @@
 package app
 
 import (
+	"context"
 	"crypto/tls"
 	"fmt"
+	"net"
 
 	"github.com/spf13/viper"
 )
@@ -50,4 +52,17 @@ func getTLSConfig(t tlsFlagPrefix) (*tls.Config, error) {
 	}
 
 	return &tls.Config{Certificates: []tls.Certificate{cert}}, nil
+}
+
+// listenTLS prepares the socket within the startup context.
+func listenTLS(ctx context.Context, addr string, cfg *tls.Config) (net.Listener, error) {
+	if cfg == nil || (len(cfg.Certificates) == 0 && cfg.GetCertificate == nil && cfg.GetConfigForClient == nil) {
+		return nil, fmt.Errorf("TLS listener requires a certificate or configuration callback")
+	}
+	lc := net.ListenConfig{}
+	l, err := lc.Listen(ctx, "tcp", addr)
+	if err != nil {
+		return nil, err
+	}
+	return tls.NewListener(l, cfg), nil
 }

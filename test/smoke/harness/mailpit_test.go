@@ -61,8 +61,8 @@ func assertMailpitCleaned(t *testing.T, mp *mailpit) {
 	}
 	require.NotNil(t, mp.cmd.ProcessState, "expected Wait to reap Mailpit")
 	assert.ErrorIs(t, mp.cmd.Process.Signal(os.Interrupt), os.ErrProcessDone)
-	assert.False(t, isListening(mp.smtpAddr), "SMTP listener must close")
-	assert.False(t, isListening(mp.apiAddr), "API listener must close")
+	assert.False(t, isListening(t.Context(), mp.smtpAddr), "SMTP listener must close")
+	assert.False(t, isListening(t.Context(), mp.apiAddr), "API listener must close")
 	for _, path := range []string{filepath.Dir(mp.database), mp.database, mp.database + "-wal", mp.database + "-shm"} {
 		_, err := os.Stat(path)
 		assert.ErrorIs(t, err, os.ErrNotExist, "owned path must be removed: %s", path)
@@ -114,8 +114,8 @@ func TestNewMailpitParallel(t *testing.T) {
 			default:
 			}
 			assertMailpitStorage(t, mp)
-			require.True(t, isListening(mp.smtpAddr), "overlapping SMTP listener must be responsive")
-			require.True(t, isListening(mp.apiAddr), "overlapping API listener must be responsive")
+			require.True(t, isListening(t.Context(), mp.smtpAddr), "overlapping SMTP listener must be responsive")
+			require.True(t, isListening(t.Context(), mp.apiAddr), "overlapping API listener must be responsive")
 			require.Empty(t, mp.UnreadMessages(), "each instance must start with an empty mailbox")
 		}
 
@@ -145,18 +145,20 @@ func TestNewMailpitStartupFailure(t *testing.T) {
 	defer cancel()
 	cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestNewMailpitStartupFailure$", "-test.v", "-test.timeout=15s")
 	cmd.Env = append(os.Environ(), marker+"=1", "TMPDIR="+dir, "TMP="+dir, "TEMP="+dir,
-		"MP_SMTP_AUTH_FILE="+filepath.Join(dir, "missing-auth-file"))
+		"MP_SMTP_AUTH_FILE="+filepath.Join(dir, "synthetic-mailpit-auth-sentinel"))
 	output, err := cmd.CombinedOutput()
 	require.NoError(t, ctx.Err(), "startup failure must not wait for readiness timeout")
 	var exitErr *exec.ExitError
 	require.ErrorAs(t, err, &exitErr)
 	require.Equal(t, 1, exitErr.ExitCode())
-	require.Contains(t, string(output), "mailpit exited before readiness")
-	require.Contains(t, string(output), "missing-auth-file", "preserve startup diagnostics")
+	if strings.Contains(string(output), "synthetic-mailpit-auth-sentinel") {
+		t.Fatal("Mailpit startup output contained the synthetic credential marker")
+	}
+	require.True(t, strings.Contains(string(output), "mailpit exited before readiness"), "missing Mailpit readiness diagnostic")
+	require.True(t, strings.Contains(string(output), "process output withheld"), "missing Mailpit output policy diagnostic")
 	entries, err := os.ReadDir(dir)
 	require.NoError(t, err)
 	assert.Empty(t, entries, "readiness failure must remove owned storage")
-	t.Logf("expected startup failure diagnostics:\n%s", output)
 }
 
 func testMailpitMessages(t *testing.T, mp *mailpit) {
@@ -174,7 +176,7 @@ func testMailpitMessages(t *testing.T, mp *mailpit) {
 	}, 5*time.Second, 100*time.Millisecond, "expected to find email to foo@bar.com containing 'World'")
 	if !found {
 		msgs := mp.UnreadMessages()
-		t.Fatalf("timeout waiting for email; Got:\n%v", msgs)
+		t.Fatalf("timeout waiting for email; unread messages: %d", len(msgs))
 	}
 
 	found = mp.ReadMessage("foo@bar.com", "World")

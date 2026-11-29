@@ -4,10 +4,12 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/google/uuid"
@@ -24,7 +26,7 @@ import (
 func staffingCount(t *testing.T, db *sql.DB, query string, args ...any) int {
 	t.Helper()
 	var count int
-	require.NoError(t, db.QueryRow(query, args...).Scan(&count))
+	t1Query(t, db, []any{&count}, query, args...)
 	return count
 }
 
@@ -46,7 +48,9 @@ func staffingNoIntent(t *testing.T, h *harness.Harness, db *sql.DB, alertID int)
 
 func staffingContext(t *testing.T) context.Context {
 	t.Helper()
-	return permission.SystemContext(t.Context(), "StaffingCycleIntegrity")
+	ctx, cancel := t1SQLContext(t)
+	t.Cleanup(cancel)
+	return permission.SystemContext(ctx, "StaffingCycleIntegrity")
 }
 
 // T2-04 and T2-06 exercise real source records and stale materialization. Apply
@@ -58,7 +62,7 @@ func TestStaffingAlternateScheduleSources(t *testing.T) {
 			pauseStepOrganizationEngine(t, h)
 			ctx := staffingContext(t)
 			mgr, err := schedulemanager.NewDB(ctx, db)
-			require.NoError(t, err)
+			t1RequireOK(t, err)
 			recipientExec(t, db, `DELETE FROM schedule_rules WHERE schedule_id=$1`, h.UUID("sched-a"))
 			wantControl := 1
 			rule := func(user string) {
@@ -98,17 +102,17 @@ func TestStaffingAlternateScheduleSources(t *testing.T) {
 			recipientExec(t, db, `INSERT INTO schedule_on_call_users(schedule_id,user_id) VALUES($1,$2) ON CONFLICT DO NOTHING`, h.UUID("sched-a"), h.UUID("target"))
 			recipientExec(t, db, `INSERT INTO ep_step_on_call_users(ep_step_id,user_id) VALUES($1,$2) ON CONFLICT DO NOTHING`, h.UUID("step-a"), h.UUID("target"))
 			before := t1Snapshot(t, db, "before-reconciliation")
-			require.NoError(t, mgr.UpdateAll(ctx))
+			t1RequireOK(t, mgr.UpdateAll(ctx))
 			require.Zero(t, staffingCount(t, db, `SELECT count(*) FROM schedule_on_call_users WHERE schedule_id=$1 AND user_id=$2 AND end_time IS NULL`, h.UUID("sched-a"), h.UUID("target")))
 			require.Equal(t, wantControl, staffingCount(t, db, `SELECT count(*) FROM schedule_on_call_users WHERE schedule_id=$1 AND user_id=$2 AND end_time IS NULL`, h.UUID("sched-a"), h.UUID("control")))
 			ep, err := escalationmanager.NewDB(ctx, db, h.App().AlertLogStore)
-			require.NoError(t, err)
-			require.NoError(t, ep.UpdateAll(ctx))
+			t1RequireOK(t, err)
+			t1RequireOK(t, ep.UpdateAll(ctx))
 			require.Zero(t, staffingCount(t, db, `SELECT count(*) FROM ep_step_on_call_users WHERE user_id=$1 AND end_time IS NULL`, h.UUID("target")))
 			require.Positive(t, staffingCount(t, db, `SELECT count(*) FROM schedule_on_call_users WHERE user_id=$1 AND end_time IS NOT NULL`, h.UUID("target")))
 			after := t1Snapshot(t, db, "after-reconciliation")
 			for _, table := range []string{"rotation_participants", "schedule_rules", "user_overrides", "schedule_data", "escalation_policy_actions"} {
-				require.JSONEq(t, string(before[table]), string(after[table]), table)
+				t1AssertSnapshotTable(t, before[table], after[table], table)
 			}
 		})
 	}
@@ -121,10 +125,39 @@ func TestStaffingDirectRotation(t *testing.T) {
 	recipientExec(t, db, `INSERT INTO escalation_policy_actions(escalation_policy_step_id,rotation_id) VALUES($1,$2)`, h.UUID("step-a"), h.UUID("rot-a"))
 	recipientExec(t, db, `INSERT INTO escalation_policy_actions(escalation_policy_step_id,user_id) VALUES($1,$2)`, h.UUID("step-a"), h.UUID("control"))
 	ep, err := escalationmanager.NewDB(staffingContext(t), db, h.App().AlertLogStore)
-	require.NoError(t, err)
-	require.NoError(t, ep.UpdateAll(staffingContext(t)))
+	t1RequireOK(t, err)
+	t1RequireOK(t, ep.UpdateAll(staffingContext(t)))
 	staffingContained(t, h, db, false)
 	t1Snapshot(t, db, "direct-rotation-final")
+}
+
+// startStaffingUpdate allows the assertion and cleanup to join the same worker.
+func startStaffingUpdate(ctx context.Context, update func(context.Context) error) func() error {
+	done := make(chan struct{})
+	var err error
+	go func() {
+		defer close(done)
+		err = update(ctx)
+	}()
+	return func() error {
+		<-done
+		return err
+	}
+}
+
+func TestStaffingUpdateWaitKeepsFailure(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		failure := errors.New("staffing update failed")
+		wait := startStaffingUpdate(ctx, func(ctx context.Context) error {
+			<-ctx.Done()
+			return failure
+		})
+		cancel()
+		require.ErrorIs(t, wait(), failure)
+		require.ErrorIs(t, wait(), failure, "cleanup must be able to join after the assertion reads the error")
+	})
 }
 
 // Hold the existing maintenance statement after on-call commits. The committed
@@ -138,7 +171,7 @@ func TestStaffingCycleCreationBranches(t *testing.T) {
 			ctx, cancel := context.WithTimeout(staffingContext(t), 15*time.Second)
 			defer cancel()
 			ep, err := escalationmanager.NewDB(ctx, db, h.App().AlertLogStore)
-			require.NoError(t, err)
+			t1RequireOK(t, err)
 			id := recipientAlert(t, h, db, "svc-a")
 			if branch != "initial" {
 				recipientExec(t, db, `UPDATE escalation_policy_state SET last_escalation=now()-interval '2 hours',next_escalation=now()-interval '1 hour',escalation_policy_step_id=$1,escalation_policy_step_number=0 WHERE alert_id=$2`, h.UUID("step-a"), id)
@@ -149,24 +182,29 @@ func TestStaffingCycleCreationBranches(t *testing.T) {
 				}
 			}
 			gate, err := db.BeginTx(ctx, nil)
-			require.NoError(t, err)
+			t1RequireOK(t, err)
 			defer func() { _ = gate.Rollback() }()
 			var pid int
-			require.NoError(t, gate.QueryRowContext(ctx, `SELECT pg_backend_pid()`).Scan(&pid))
+			t1RequireOK(t, gate.QueryRowContext(ctx, `SELECT pg_backend_pid()`).Scan(&pid))
 			_, err = gate.ExecContext(ctx, `LOCK services IN SHARE MODE`)
-			require.NoError(t, err)
-			done := make(chan error, 1)
-			go func() { done <- ep.UpdateAll(ctx) }()
-			defer func() { _ = gate.Rollback(); cancel(); <-done }()
-			require.Eventually(t, func() bool {
-				return staffingCount(t, db, `SELECT count(*) FROM pg_stat_activity WHERE $1=ANY(pg_blocking_pids(pid)) AND query LIKE '%maintenance_expires_at%'`, pid) == 1
-			}, 5*time.Second, 10*time.Millisecond)
+			t1RequireOK(t, err)
+			wait := startStaffingUpdate(ctx, ep.UpdateAll)
+			defer func() {
+				recipientRollback(t, gate)
+				cancel()
+				_ = wait()
+			}()
+			waitCtx, stopWait := context.WithTimeout(ctx, 5*time.Second)
+			defer stopWait()
+			t1RequireOK(t, t1Poll(waitCtx, 10*time.Millisecond, func(ctx context.Context) (bool, error) {
+				var count int
+				err := db.QueryRowContext(ctx, `SELECT count(*) FROM pg_stat_activity WHERE $1=ANY(pg_blocking_pids(pid)) AND query LIKE '%maintenance_expires_at%'`, pid).Scan(&count)
+				return count == 1, err
+			}))
 			recipientAssign(t, h, db, true)
 			t1Snapshot(t, db, "committed-assignment-with-stale-ep")
-			require.NoError(t, gate.Commit())
-			// The deferred receive also joins the manager on assertion failures.
-			require.NoError(t, <-done)
-			done <- nil
+			t1RequireOK(t, gate.Commit())
+			t1RequireOK(t, wait())
 			require.Equal(t, 1, staffingCount(t, db, `SELECT count(*) FROM ep_step_on_call_users WHERE user_id=$1 AND end_time IS NULL`, h.UUID("target")))
 			staffingNoIntent(t, h, db, id)
 			require.Equal(t, 1, staffingCount(t, db, `SELECT count(*) FROM notification_policy_cycles WHERE alert_id=$1 AND user_id=$2`, id, h.UUID("control")))
@@ -196,11 +234,11 @@ func TestStaffingInvalidAssignments(t *testing.T) {
 				recipientExec(t, db, `UPDATE users SET role='admin' WHERE id=$1`, h.UUID("target"))
 			}
 			sm, err := schedulemanager.NewDB(staffingContext(t), db)
-			require.NoError(t, err)
+			t1RequireOK(t, err)
 			ep, err := escalationmanager.NewDB(staffingContext(t), db, h.App().AlertLogStore)
-			require.NoError(t, err)
-			require.NoError(t, sm.UpdateAll(staffingContext(t)))
-			require.NoError(t, ep.UpdateAll(staffingContext(t)))
+			t1RequireOK(t, err)
+			t1RequireOK(t, sm.UpdateAll(staffingContext(t)))
+			t1RequireOK(t, ep.UpdateAll(staffingContext(t)))
 			staffingContained(t, h, db, true)
 			t1Snapshot(t, db, "invalid-authority-final")
 		})
@@ -213,29 +251,27 @@ func TestStaffingAuthorityReadFailureAtomicity(t *testing.T) {
 	pauseStepOrganizationEngine(t, h)
 	ctx := staffingContext(t)
 	sm, err := schedulemanager.NewDB(ctx, db)
-	require.NoError(t, err)
+	t1RequireOK(t, err)
 	ep, err := escalationmanager.NewDB(ctx, db, h.App().AlertLogStore)
-	require.NoError(t, err)
+	t1RequireOK(t, err)
 	np, err := npcyclemanager.NewDB(ctx, db, h.App().AlertLogStore)
-	require.NoError(t, err)
+	t1RequireOK(t, err)
 	id := recipientAlert(t, h, db, "svc-a")
 	recipientExec(t, db, `INSERT INTO notification_policy_cycles(alert_id,user_id) VALUES($1,$2)`, id, h.UUID("target"))
 	before := t1Snapshot(t, db, "before-authority-timeout")
-	gate, err := db.BeginTx(ctx, nil)
-	require.NoError(t, err)
-	defer func() { _ = gate.Rollback() }()
-	_, err = gate.ExecContext(ctx, `LOCK user_organization_assignments IN ACCESS EXCLUSIVE MODE`)
-	require.NoError(t, err)
+	gate, err := recipientLock(ctx, db, `LOCK user_organization_assignments IN ACCESS EXCLUSIVE MODE`)
+	t1RequireOK(t, err)
+	defer recipientRollback(t, gate)
 	for _, mgr := range []interface{ UpdateAll(context.Context) error }{sm, ep, np} {
 		bounded, cancel := context.WithTimeout(ctx, 200*time.Millisecond)
 		err := mgr.UpdateAll(bounded)
 		cancel()
 		require.Error(t, err, "unavailable authority must fail the transaction")
 	}
-	require.NoError(t, gate.Rollback())
+	t1RequireOK(t, gate.Rollback())
 	after := t1Snapshot(t, db, "after-authority-timeout")
 	for _, table := range []string{"schedule_on_call_users", "ep_step_on_call_users", "notification_policy_cycles", "outgoing_messages", "escalation_policy_state", "alert_logs"} {
-		require.JSONEq(t, string(before[table]), string(after[table]), table)
+		t1AssertSnapshotTable(t, before[table], after[table], table)
 	}
 }
 
@@ -252,19 +288,19 @@ func TestStaffingNoRecipientAndChannel(t *testing.T) {
 			}
 			id := recipientAlert(t, h, db, "svc-a")
 			ep, err := escalationmanager.NewDB(staffingContext(t), db, h.App().AlertLogStore)
-			require.NoError(t, err)
-			require.NoError(t, ep.UpdateAll(staffingContext(t)))
+			t1RequireOK(t, err)
+			t1RequireOK(t, ep.UpdateAll(staffingContext(t)))
 			staffingNoIntent(t, h, db, id)
 			var meta struct{ NoOneOnCall bool }
 			var data []byte
-			require.NoError(t, db.QueryRow(`SELECT meta FROM alert_logs WHERE alert_id=$1 AND event='escalated'`, id).Scan(&data))
-			require.NoError(t, json.Unmarshal(data, &meta))
+			t1Query(t, db, []any{&data}, `SELECT meta FROM alert_logs WHERE alert_id=$1 AND event='escalated'`, id)
+			t1RequireOK(t, json.Unmarshal(data, &meta))
 			require.Equal(t, !channel, meta.NoOneOnCall)
 			require.Equal(t, 1, staffingCount(t, db, `SELECT count(*) FROM escalation_policy_state WHERE alert_id=$1 AND last_escalation IS NOT NULL AND next_escalation=last_escalation+interval '60 minutes'`, id))
-			require.NoError(t, h.App().Engine.Resume(t.Context()))
+			t1RequireOK(t, h.App().Engine.Resume(t.Context()))
 			h.Trigger()
 			if channel {
-				require.NoError(t, h.D08T1Consume(h.Email("control"), "Outbound isolation control", ""))
+				t1RequireOK(t, h.D08T1Consume(h.Email("control"), "Outbound isolation control", ""))
 			}
 			t1Snapshot(t, db, "no-recipient-final")
 			t1Sink(t, h, "sink-final")
@@ -277,29 +313,29 @@ func TestStaffingHistoricalCycleAndPending(t *testing.T) {
 	pauseStepOrganizationEngine(t, h)
 	ctx := staffingContext(t)
 	ep, err := escalationmanager.NewDB(ctx, db, h.App().AlertLogStore)
-	require.NoError(t, err)
+	t1RequireOK(t, err)
 	np, err := npcyclemanager.NewDB(ctx, db, h.App().AlertLogStore)
-	require.NoError(t, err)
+	t1RequireOK(t, err)
 	id := recipientAlert(t, h, db, "svc-a")
-	require.NoError(t, ep.UpdateAll(ctx))
-	require.NoError(t, np.UpdateAll(ctx))
+	t1RequireOK(t, ep.UpdateAll(ctx))
+	t1RequireOK(t, np.UpdateAll(ctx))
 	var pending, cycle string
-	require.NoError(t, db.QueryRow(`SELECT id,cycle_id FROM outgoing_messages WHERE alert_id=$1 AND user_id=$2`, id, h.UUID("target")).Scan(&pending, &cycle))
+	t1Query(t, db, []any{&pending, &cycle}, `SELECT id,cycle_id FROM outgoing_messages WHERE alert_id=$1 AND user_id=$2`, id, h.UUID("target"))
 	recipientAssign(t, h, db, true)
 	// Commit assignment before the next normal due batch. Preserve the old
 	// outbox FK and verify that suppression does not cascade-delete it.
 	recipientExec(t, db, `UPDATE notification_policy_cycles SET last_tick=now()-interval '2 minutes' WHERE alert_id=$1`, id)
 	t1Snapshot(t, db, "before-old-cycle-reconciliation")
-	require.NoError(t, np.UpdateAll(ctx))
+	t1RequireOK(t, np.UpdateAll(ctx))
 	require.Equal(t, 1, staffingCount(t, db, `SELECT count(*) FROM outgoing_messages WHERE id=$1 AND cycle_id=$2`, pending, cycle))
 	require.Equal(t, 1, staffingCount(t, db, `SELECT count(*) FROM notification_policy_cycles WHERE id=$1`, cycle))
 	require.Equal(t, 1, staffingCount(t, db, `SELECT count(*) FROM alert_logs WHERE alert_id=$1 AND event='no_notification_sent' AND meta->>'Reason'='notification_cycle_recipient_org_denied' AND meta->>'UserID'=$2`, id, h.UUID("target")))
 	require.Equal(t, 1, staffingCount(t, db, `SELECT count(*) FROM outgoing_messages WHERE alert_id=$1 AND user_id=$2`, id, h.UUID("target")))
 	t1Snapshot(t, db, "after-old-cycle-suppression")
-	require.NoError(t, h.App().Engine.Resume(t.Context()))
+	t1RequireOK(t, h.App().Engine.Resume(t.Context()))
 	h.Trigger()
 	t1Rejected(t, h, db, id, "cm-target", 1)
-	require.NoError(t, h.D08T1Consume(h.Email("control"), "Outbound isolation control", ""))
+	t1RequireOK(t, h.D08T1Consume(h.Email("control"), "Outbound isolation control", ""))
 	recipientNoUnread(t, h)
 	t1Snapshot(t, db, "old-pending-final-guard")
 	t1Sink(t, h, "sink-final")
@@ -314,25 +350,25 @@ func TestStaffingDelayedAndAckClose(t *testing.T) {
 			recipientExec(t, db, `UPDATE escalation_policy_steps SET multi_ack=$1 WHERE id=$2`, multi, h.UUID("step-a"))
 			recipientExec(t, db, `UPDATE user_notification_rules SET delay_minutes=2`)
 			ep, err := escalationmanager.NewDB(ctx, db, h.App().AlertLogStore)
-			require.NoError(t, err)
+			t1RequireOK(t, err)
 			np, err := npcyclemanager.NewDB(ctx, db, h.App().AlertLogStore)
-			require.NoError(t, err)
+			t1RequireOK(t, err)
 			id := recipientAlert(t, h, db, "svc-a")
-			require.NoError(t, ep.UpdateAll(ctx))
-			require.NoError(t, np.UpdateAll(ctx))
+			t1RequireOK(t, ep.UpdateAll(ctx))
+			t1RequireOK(t, np.UpdateAll(ctx))
 			require.Zero(t, staffingCount(t, db, `SELECT count(*) FROM outgoing_messages WHERE alert_id=$1`, id))
 			recipientExec(t, db, `UPDATE notification_policy_cycles SET started_at=now()-interval '3 minutes',last_tick=now()-interval '2 minutes' WHERE alert_id=$1`, id)
-			require.NoError(t, np.UpdateAll(ctx))
+			t1RequireOK(t, np.UpdateAll(ctx))
 			require.Equal(t, 2, staffingCount(t, db, `SELECT count(*) FROM outgoing_messages WHERE alert_id=$1`, id))
-			require.NoError(t, h.App().Engine.Resume(t.Context()))
+			t1RequireOK(t, h.App().Engine.Resume(t.Context()))
 			h.Trigger()
-			require.NoError(t, h.D08T1Consume(h.Email("target"), "Outbound isolation control", ""))
-			require.NoError(t, h.D08T1Consume(h.Email("control"), "Outbound isolation control", ""))
+			t1RequireOK(t, h.D08T1Consume(h.Email("target"), "Outbound isolation control", ""))
+			t1RequireOK(t, h.D08T1Consume(h.Email("control"), "Outbound isolation control", ""))
 			pauseStepOrganizationEngine(t, h)
 			recipientExec(t, db, `UPDATE alerts SET status='active' WHERE id=$1`, id)
 			recipientExec(t, db, `INSERT INTO alert_logs(alert_id,event,sub_user_id,message) VALUES($1,'acknowledged',$2,'Synthetic acknowledgement')`, id, h.UUID("target"))
 			recipientExec(t, db, `UPDATE notification_policy_cycles SET last_tick=now()-interval '2 minutes' WHERE alert_id=$1`, id)
-			require.NoError(t, np.UpdateAll(ctx))
+			t1RequireOK(t, np.UpdateAll(ctx))
 			want := 0
 			if multi {
 				want = 1
@@ -341,7 +377,7 @@ func TestStaffingDelayedAndAckClose(t *testing.T) {
 			require.Zero(t, staffingCount(t, db, `SELECT count(*) FROM notification_policy_cycles WHERE alert_id=$1 AND user_id=$2`, id, h.UUID("target")))
 			recipientExec(t, db, `UPDATE alerts SET status='closed' WHERE id=$1`, id)
 			recipientExec(t, db, `UPDATE notification_policy_cycles SET last_tick=now()-interval '2 minutes' WHERE alert_id=$1`, id)
-			require.NoError(t, np.UpdateAll(ctx))
+			t1RequireOK(t, np.UpdateAll(ctx))
 			require.Zero(t, staffingCount(t, db, `SELECT count(*) FROM notification_policy_cycles WHERE alert_id=$1`, id))
 			t1Snapshot(t, db, "delayed-ack-close-final")
 			t1Sink(t, h, "sink-final")
@@ -360,11 +396,11 @@ func TestStaffingPersistedParentOrganizations(t *testing.T) {
 	recipientExec(t, db, `INSERT INTO escalation_policy_steps(id,escalation_policy_id,delay) VALUES($1,$2,60)`, h.UUID("step-b"), h.UUID("ep-b"))
 	recipientExec(t, db, `INSERT INTO escalation_policy_actions(escalation_policy_step_id,schedule_id) VALUES($1,$2)`, h.UUID("step-b"), h.UUID("sched-a"))
 	sm, err := schedulemanager.NewDB(ctx, db)
-	require.NoError(t, err)
+	t1RequireOK(t, err)
 	ep, err := escalationmanager.NewDB(ctx, db, h.App().AlertLogStore)
-	require.NoError(t, err)
-	require.NoError(t, sm.UpdateAll(ctx))
-	require.NoError(t, ep.UpdateAll(ctx))
+	t1RequireOK(t, err)
+	t1RequireOK(t, sm.UpdateAll(ctx))
+	t1RequireOK(t, ep.UpdateAll(ctx))
 	require.Equal(t, 1, staffingCount(t, db, `SELECT count(*) FROM schedule_on_call_users WHERE schedule_id=$1 AND user_id=$2 AND end_time IS NULL`, h.UUID("sched-a"), h.UUID("target")))
 	require.Zero(t, staffingCount(t, db, `SELECT count(*) FROM schedule_on_call_users WHERE schedule_id=$1 AND end_time IS NULL`, h.UUID("sched-b")))
 	require.Zero(t, staffingCount(t, db, `SELECT count(*) FROM ep_step_on_call_users WHERE ep_step_id=$1 AND end_time IS NULL`, h.UUID("step-b")))
@@ -372,7 +408,7 @@ func TestStaffingPersistedParentOrganizations(t *testing.T) {
 	// if both roots and the on-call User independently exist.
 	recipientExec(t, db, `UPDATE services SET organization_id=$1 WHERE id=$2`, h.UUID("org-b"), h.UUID("svc-a"))
 	id := recipientAlert(t, h, db, "svc-a")
-	require.NoError(t, ep.UpdateAll(ctx))
+	t1RequireOK(t, ep.UpdateAll(ctx))
 	require.Zero(t, staffingCount(t, db, `SELECT count(*) FROM notification_policy_cycles WHERE alert_id=$1`, id))
 	t1Snapshot(t, db, "persisted-parents-final")
 }
@@ -393,7 +429,7 @@ func TestStaffingScheduleNotificationChannel(t *testing.T) {
 	defer sink.Close()
 	h, db := t1New(t, true, false)
 	pauseStepOrganizationEngine(t, h)
-	require.NoError(t, h.App().ConfigStore.UpdateConfig(staffingContext(t), func(c config.Config) (config.Config, error) {
+	t1RequireOK(t, h.App().ConfigStore.UpdateConfig(staffingContext(t), func(c config.Config) (config.Config, error) {
 		c.Webhook.Enable = true
 		return c, nil
 	}))
@@ -403,17 +439,17 @@ func TestStaffingScheduleNotificationChannel(t *testing.T) {
 	recipientExec(t, db, `INSERT INTO schedule_data(schedule_id,data) VALUES($1,$2) ON CONFLICT(schedule_id) DO UPDATE SET data=$2`, h.UUID("sched-a"), data)
 	recipientExec(t, db, `INSERT INTO schedule_on_call_users(schedule_id,user_id) VALUES($1,$2) ON CONFLICT DO NOTHING`, h.UUID("sched-a"), h.UUID("target"))
 	sm, err := schedulemanager.NewDB(staffingContext(t), db)
-	require.NoError(t, err)
-	require.NoError(t, sm.UpdateAll(staffingContext(t)))
+	t1RequireOK(t, err)
+	t1RequireOK(t, sm.UpdateAll(staffingContext(t)))
 	require.Equal(t, 1, staffingCount(t, db, `SELECT count(*) FROM outgoing_messages WHERE schedule_id=$1 AND channel_id=$2 AND message_type='schedule_on_call_notification'`, h.UUID("sched-a"), ch))
-	require.NoError(t, h.App().Engine.Resume(t.Context()))
+	t1RequireOK(t, h.App().Engine.Resume(t.Context()))
 	h.Trigger()
 	select {
 	case payload := <-deliveries:
-		require.Equal(t, "ScheduleOnCallUsers", payload.Type)
+		require.True(t, payload.Type == "ScheduleOnCallUsers", "unexpected D08 channel notification type")
 		require.Len(t, payload.Users, 1)
-		require.Equal(t, h.UUID("control"), payload.Users[0].ID)
-		t1Write(t, "channel-payload", payload)
+		require.True(t, h.UUID("control") == payload.Users[0].ID, "unexpected D08 channel recipient")
+		t1Write(t, "channel-payload", t1Evidence{Verified: true, Count: len(payload.Users)})
 	case <-time.After(5 * time.Second):
 		t.Fatal("synthetic schedule channel did not receive notification")
 	}

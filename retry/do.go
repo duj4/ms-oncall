@@ -70,12 +70,26 @@ func Limit(n int) Option {
 // FibBackoff will Sleep for f(n) * Duration (+/- 50ms) before each attempt, where f(n) is the value from the Fibonacci sequence for
 // the nth attempt. There is no delay for the first attempt (n=0).
 func FibBackoff(d time.Duration) Option {
+	return FibBackoffContext(context.Background(), d)
+}
+
+// FibBackoffContext waits between attempts and stops waiting when ctx is canceled.
+func FibBackoffContext(ctx context.Context, d time.Duration) Option {
 	return func(a int, _ error) bool {
+		if ctx.Err() != nil {
+			return false
+		}
 		if a == 0 {
 			return true
 		}
-		time.Sleep(time.Duration(fib(a))*d + time.Duration(rand.Intn(100)-50)*time.Millisecond)
-		return true
+		timer := time.NewTimer(time.Duration(fib(a))*d + time.Duration(rand.Intn(100)-50)*time.Millisecond)
+		defer timer.Stop()
+		select {
+		case <-ctx.Done():
+			return false
+		case <-timer.C:
+			return ctx.Err() == nil
+		}
 	}
 }
 

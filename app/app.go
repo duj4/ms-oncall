@@ -2,7 +2,6 @@ package app
 
 import (
 	"context"
-	"crypto/tls"
 	"database/sql"
 	"fmt"
 	"log/slog"
@@ -77,7 +76,7 @@ type App struct {
 
 	httpClient *http.Client
 
-	doneCh chan struct{}
+	closeStatus func()
 
 	sysAPIL   net.Listener
 	sysAPISrv *grpc.Server
@@ -154,7 +153,10 @@ type App struct {
 }
 
 // NewApp constructs a new App and binds the listening socket.
-func NewApp(c Config, pool *pgxpool.Pool) (*App, error) {
+func NewApp(ctx context.Context, c Config, pool *pgxpool.Pool) (*App, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	// Reject SysAPI before opening the database or binding HTTP/status sockets.
 	// Startup has not served those sockets yet, so HTTP Shutdown cannot clean
 	// them up if a later SysAPI configuration check fails.
@@ -162,9 +164,10 @@ func NewApp(c Config, pool *pgxpool.Pool) (*App, error) {
 		return nil, err
 	}
 
-	if c.Logger == nil {
-		return nil, errors.New("Logger is required")
+	if c.Logger == nil || c.LegacyLogger == nil {
+		return nil, errors.New("application loggers are required")
 	}
+	ready := false
 
 	var err error
 	httpClient, err := newHTTPClient()
@@ -173,7 +176,12 @@ func NewApp(c Config, pool *pgxpool.Pool) (*App, error) {
 	}
 
 	db := stdlib.OpenDBFromPool(pool)
-	permission.SudoContext(context.Background(), func(ctx context.Context) {
+	defer func() {
+		if !ready {
+			_ = db.Close()
+		}
+	}()
+	permission.SudoContext(ctx, func(ctx context.Context) {
 		c.Logger.DebugContext(ctx, "checking switchover_state table")
 		// Should not be possible for the app to ever see `use_next_db` unless misconfigured.
 		//
@@ -197,17 +205,59 @@ func NewApp(c Config, pool *pgxpool.Pool) (*App, error) {
 		return nil, err
 	}
 
-	l, err := net.Listen("tcp", c.ListenAddr)
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	lc := net.ListenConfig{}
+	l, err := lc.Listen(ctx, "tcp", c.ListenAddr)
 	if err != nil {
 		return nil, errors.Wrapf(err, "bind address %s", c.ListenAddr)
 	}
 
+	defer func() {
+		if !ready {
+			_ = l.Close()
+		}
+	}()
+
 	if c.TLSListenAddr != "" {
-		l2, err := tls.Listen("tcp", c.TLSListenAddr, c.TLSConfig)
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		l2, err := listenTLS(ctx, c.TLSListenAddr, c.TLSConfig)
 		if err != nil {
 			return nil, errors.Wrapf(err, "listen %s", c.TLSListenAddr)
 		}
 		l = newMultiListener(l, l2)
+	}
+
+	app := &App{
+		l:          l,
+		db:         db,
+		pgx:        pool,
+		cfg:        c,
+		Logger:     c.Logger,
+		httpClient: httpClient,
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	app.closeStatus, err = listenStatus(ctx, c.StatusAddr)
+	if err != nil {
+		return nil, errors.Wrap(err, "start status listener")
+	}
+	defer func() {
+		if !ready && app.closeStatus != nil {
+			app.closeStatus()
+		}
+	}()
+
+	app.mgr = lifecycle.NewManager(app._Run, app._Shutdown, lifecycle.WithPreparedResources())
+	if err := app.mgr.SetStartupFuncWithRunContext(app.startup); err != nil {
+		return nil, err
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
 	}
 
 	c.LegacyLogger.AddErrorMapper(func(ctx context.Context, err error) context.Context {
@@ -218,30 +268,7 @@ func NewApp(c Config, pool *pgxpool.Pool) (*App, error) {
 		return ctx
 	})
 
-	app := &App{
-		l:          l,
-		db:         db,
-		pgx:        pool,
-		cfg:        c,
-		doneCh:     make(chan struct{}),
-		Logger:     c.Logger,
-		httpClient: httpClient,
-	}
-
-	if c.StatusAddr != "" {
-		err = listenStatus(c.StatusAddr, app.doneCh)
-		if err != nil {
-			return nil, errors.Wrap(err, "start status listener")
-		}
-	}
-
-	c.Logger.Debug("starting app")
-	app.mgr = lifecycle.NewManager(app._Run, app._Shutdown)
-	err = app.mgr.SetStartupFunc(app.startup)
-	if err != nil {
-		return nil, err
-	}
-
+	ready = true
 	return app, nil
 }
 
