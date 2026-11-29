@@ -25,6 +25,7 @@ import (
 	"github.com/target/goalert/notice"
 	"github.com/target/goalert/organization"
 	"github.com/target/goalert/permission"
+	"github.com/target/goalert/productaudit"
 	"github.com/target/goalert/schedule"
 	"github.com/target/goalert/schedule/rotation"
 	"github.com/target/goalert/search"
@@ -174,7 +175,7 @@ func (m *Mutation) CreateEscalationPolicyStep(ctx context.Context, input graphql
 		)
 	}
 
-	err = withContextTx(ctx, m.DB, func(ctx context.Context, tx *sql.Tx) error {
+	err = withProductAuditTx(ctx, m.DB, productaudit.StepCreate, func(ctx context.Context, tx *sql.Tx, target *productaudit.Target) error {
 		s := &escalation.Step{
 			DelayMinutes: input.DelayMinutes,
 			MultiAck:     input.MultiAck != nil && *input.MultiAck,
@@ -213,6 +214,12 @@ func (m *Mutation) CreateEscalationPolicyStep(ctx context.Context, input graphql
 			return err
 		}
 
+		target.ID = step.ID
+		target.ParentID = uuid.MustParse(step.PolicyID)
+		if err := tx.QueryRowContext(ctx, `SELECT organization_id FROM escalation_policies WHERE id=$1`, target.ParentID).Scan(&target.OrganizationID); err != nil {
+			return err
+		}
+
 		if input.NewRotation != nil {
 			rot, err := m.CreateRotation(ctx, *input.NewRotation)
 			if err != nil {
@@ -220,7 +227,7 @@ func (m *Mutation) CreateEscalationPolicyStep(ctx context.Context, input graphql
 			}
 
 			// Should add to escalation_policy_actions
-			err = m.PolicyStore.AddStepActionTx(ctx, tx, step.ID, rotation.DestFromID(rot.ID))
+			err = m.addAuditedStepAction(ctx, tx, step.ID, target.OrganizationID, rotation.DestFromID(rot.ID))
 			if err != nil {
 				return validation.AddPrefix("newRotation.", err)
 			}
@@ -233,7 +240,7 @@ func (m *Mutation) CreateEscalationPolicyStep(ctx context.Context, input graphql
 			}
 
 			// Should add to escalation_policy_actions
-			err = m.PolicyStore.AddStepActionTx(ctx, tx, step.ID, schedule.DestFromID(sched.ID))
+			err = m.addAuditedStepAction(ctx, tx, step.ID, target.OrganizationID, schedule.DestFromID(sched.ID))
 			if err != nil {
 				return validation.AddPrefix("newSchedule.", err)
 			}
@@ -247,7 +254,7 @@ func (m *Mutation) CreateEscalationPolicyStep(ctx context.Context, input graphql
 			if err := m.validateEscalationPolicyActionTargetTx(ctx, tx, action, organizationID); err != nil {
 				return validation.AddPrefix("Actions["+strconv.Itoa(i)+"].", err)
 			}
-			err = m.PolicyStore.AddStepActionTx(ctx, tx, step.ID, action)
+			err = m.addAuditedStepAction(ctx, tx, step.ID, target.OrganizationID, action)
 			if err != nil {
 				return validation.AddPrefix("Actions["+strconv.Itoa(i)+"].", err)
 			}
@@ -610,7 +617,7 @@ func (m *Mutation) UpdateEscalationPolicyStep(ctx context.Context, input graphql
 					continue
 				}
 
-				err = m.PolicyStore.AddStepActionTx(ctx, tx, step.ID, action)
+				err = m.addAuditedStepAction(ctx, tx, step.ID, event.TargetOrganizationID, action)
 				if err != nil {
 					return err
 				}

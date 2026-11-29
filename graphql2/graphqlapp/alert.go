@@ -20,6 +20,7 @@ import (
 	"github.com/target/goalert/notification"
 	"github.com/target/goalert/notification/nfymsg"
 	"github.com/target/goalert/permission"
+	"github.com/target/goalert/productaudit"
 	"github.com/target/goalert/search"
 	"github.com/target/goalert/service"
 	"github.com/target/goalert/util/log"
@@ -411,6 +412,7 @@ func (m *Mutation) CloseMatchingAlert(ctx context.Context, input graphql2.CloseM
 		a.Dedup = alert.NewUserDedup(*input.Dedup)
 	}
 
+	ctx = alertlog.WithProductOperation(ctx, alertlog.ProductCloseMatching)
 	a, _, err := m.AlertStore.CreateOrUpdateScoped(ctx, a, organizationID)
 	return a != nil, err
 }
@@ -456,7 +458,9 @@ func (m *Mutation) CreateAlert(ctx context.Context, input graphql2.CreateAlertIn
 	}
 
 	var newAlert *alert.Alert
-	err := withContextTx(ctx, m.DB, func(ctx context.Context, tx *sql.Tx) error {
+	err := withProductAuditTx(ctx, m.DB, productaudit.Operation(alertlog.ProductCreate), func(ctx context.Context, tx *sql.Tx, target *productaudit.Target) error {
+		// Alert history owns the success witness.
+		target.NoChange = true
 		var err error
 		newAlert, err = m.AlertStore.CreateTxScoped(ctx, tx, a, organizationID)
 		if err != nil {

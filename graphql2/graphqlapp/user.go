@@ -20,6 +20,7 @@ import (
 	"github.com/target/goalert/escalation"
 	"github.com/target/goalert/graphql2"
 	"github.com/target/goalert/permission"
+	"github.com/target/goalert/productaudit"
 	"github.com/target/goalert/search"
 	"github.com/target/goalert/user"
 	"github.com/target/goalert/user/contactmethod"
@@ -200,11 +201,14 @@ func (a *Mutation) CreateBasicAuth(ctx context.Context, input graphql2.CreateBas
 		return false, err
 	}
 
-	err = withContextTx(ctx, a.DB, func(ctx context.Context, tx *sql.Tx) error {
+	err = withProductAuditTx(ctx, a.DB, productaudit.BasicAuthCreate, func(ctx context.Context, tx *sql.Tx, target *productaudit.Target) error {
 		if err := authorizeDefaultUserTarget(ctx, tx, input.UserID); err != nil {
 			return err
 		}
-		return a.AuthBasicStore.CreateTx(ctx, tx, input.UserID, input.Username, pw)
+		if err := a.AuthBasicStore.CreateTx(ctx, tx, input.UserID, input.Username, pw); err != nil {
+			return err
+		}
+		return fillBasicAuthAuditTarget(ctx, tx, input.UserID, target)
 	})
 	if err != nil {
 		return false, err
@@ -230,11 +234,14 @@ func (a *Mutation) UpdateBasicAuth(ctx context.Context, input graphql2.UpdateBas
 		return false, err
 	}
 
-	err = withContextTx(ctx, a.DB, func(ctx context.Context, tx *sql.Tx) error {
+	err = withProductAuditTx(ctx, a.DB, productaudit.BasicAuthUpdate, func(ctx context.Context, tx *sql.Tx, target *productaudit.Target) error {
 		if err := authorizeDefaultUserTarget(ctx, tx, input.UserID); err != nil {
 			return err
 		}
-		return a.AuthBasicStore.UpdateTx(ctx, tx, input.UserID, validatedPW, pw)
+		if err := a.AuthBasicStore.UpdateTx(ctx, tx, input.UserID, validatedPW, pw); err != nil {
+			return err
+		}
+		return fillBasicAuthAuditTarget(ctx, tx, input.UserID, target)
 	})
 	if err != nil {
 		return false, err
@@ -276,7 +283,7 @@ func (a *Mutation) CreateUser(ctx context.Context, input graphql2.CreateUserInpu
 		usr.Role = permission.Role(*input.Role)
 	}
 
-	err = withContextTx(ctx, a.DB, func(ctx context.Context, tx *sql.Tx) error {
+	err = withProductAuditTx(ctx, a.DB, productaudit.UserCreate, func(ctx context.Context, tx *sql.Tx, target *productaudit.Target) error {
 		var err error
 		newUser, err = a.UserStore.InsertTx(ctx, tx, usr)
 		if err != nil {
@@ -292,14 +299,16 @@ func (a *Mutation) CreateUser(ctx context.Context, input graphql2.CreateUserInpu
 		if err != nil {
 			return err
 		}
-		return nil
+		*target, err = auditedUserTarget(ctx, tx, newUser.ID)
+		target.Fields = auditFieldMask(input.Name != nil, input.Email != nil, input.Role != nil)
+		return err
 	})
 
 	return newUser, err
 }
 
 func (a *Mutation) UpdateUser(ctx context.Context, input graphql2.UpdateUserInput) (bool, error) {
-	err := withContextTx(ctx, a.DB, func(ctx context.Context, tx *sql.Tx) error {
+	err := withProductAuditTx(ctx, a.DB, productaudit.UserUpdate, func(ctx context.Context, tx *sql.Tx, target *productaudit.Target) error {
 		if err := authorizeDefaultUserTarget(ctx, tx, input.ID); err != nil {
 			return err
 		}
@@ -322,7 +331,12 @@ func (a *Mutation) UpdateUser(ctx context.Context, input graphql2.UpdateUserInpu
 			usr.Email = *input.Email
 		}
 
-		return a.UserStore.UpdateTx(ctx, tx, usr)
+		if err := a.UserStore.UpdateTx(ctx, tx, usr); err != nil {
+			return err
+		}
+		*target, err = auditedUserTarget(ctx, tx, usr.ID)
+		target.Fields = auditFieldMask(input.Name != nil, input.Email != nil, input.Role != nil)
+		return err
 	})
 	return err == nil, err
 }

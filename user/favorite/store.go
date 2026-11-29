@@ -23,9 +23,14 @@ func NewStore(ctx context.Context) (*Store, error) { return &Store{}, nil }
 // Set will store the target as a favorite of the given user. Must be authorized as System or the same user.
 // It is safe to call multiple times.
 func (s *Store) Set(ctx context.Context, tx gadb.DBTX, userID string, tgt assignment.Target) error {
+	_, err := s.SetReceipt(ctx, tx, userID, tgt)
+	return err
+}
+
+func (s *Store) SetReceipt(ctx context.Context, tx gadb.DBTX, userID string, tgt assignment.Target) (int64, error) {
 	err := permission.LimitCheckAny(ctx, permission.System, permission.MatchUser(userID))
 	if err != nil {
-		return err
+		return 0, err
 	}
 	err = validate.Many(
 		validate.UUID("TargetID", tgt.TargetID()),
@@ -34,7 +39,7 @@ func (s *Store) Set(ctx context.Context, tx gadb.DBTX, userID string, tgt assign
 			assignment.TargetTypeSchedule, assignment.TargetTypeRotation, assignment.TargetTypeEscalationPolicy, assignment.TargetTypeUser),
 	)
 	if err != nil {
-		return err
+		return 0, err
 	}
 
 	args := gadb.UserFavSetParams{UserID: uuid.MustParse(userID)}
@@ -51,20 +56,28 @@ func (s *Store) Set(ctx context.Context, tx gadb.DBTX, userID string, tgt assign
 		args.TgtUserID = uuid.NullUUID{Valid: true, UUID: uuid.MustParse(tgt.TargetID())}
 	}
 
-	err = gadb.New(tx).UserFavSet(ctx, args)
+	id, err := gadb.New(tx).UserFavSet(ctx, args)
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, nil
+	}
 	if err != nil {
-		return fmt.Errorf("set favorite: %w", err)
+		return 0, fmt.Errorf("set favorite: %w", err)
 	}
 
-	return nil
+	return id, nil
 }
 
 // Unset will remove the target as a favorite of the given user. Must be authorized as System or the same user.
 // It is safe to call multiple times.
 func (s *Store) Unset(ctx context.Context, tx gadb.DBTX, userID string, tgt assignment.Target) error {
+	_, err := s.UnsetReceipt(ctx, tx, userID, tgt)
+	return err
+}
+
+func (s *Store) UnsetReceipt(ctx context.Context, tx gadb.DBTX, userID string, tgt assignment.Target) (int64, error) {
 	err := permission.LimitCheckAny(ctx, permission.System, permission.MatchUser(userID))
 	if err != nil {
-		return err
+		return 0, err
 	}
 
 	err = validate.Many(
@@ -74,7 +87,7 @@ func (s *Store) Unset(ctx context.Context, tx gadb.DBTX, userID string, tgt assi
 			assignment.TargetTypeSchedule, assignment.TargetTypeRotation, assignment.TargetTypeEscalationPolicy, assignment.TargetTypeUser),
 	)
 	if err != nil {
-		return err
+		return 0, err
 	}
 
 	args := gadb.UserFavUnsetParams{UserID: uuid.MustParse(userID)}
@@ -91,16 +104,16 @@ func (s *Store) Unset(ctx context.Context, tx gadb.DBTX, userID string, tgt assi
 		args.TgtUserID = uuid.NullUUID{Valid: true, UUID: uuid.MustParse(tgt.TargetID())}
 	}
 
-	err = gadb.New(tx).UserFavUnset(ctx, args)
+	id, err := gadb.New(tx).UserFavUnset(ctx, args)
 	if errors.Is(err, sql.ErrNoRows) {
 		// ignoring since it is safe to unset favorite (with retries)
 		err = nil
 	}
 	if err != nil {
-		return fmt.Errorf("unset favorite: %w", err)
+		return 0, fmt.Errorf("unset favorite: %w", err)
 	}
 
-	return nil
+	return id, nil
 }
 
 func (s *Store) FindAll(ctx context.Context, tx gadb.DBTX, userID string, filter []assignment.TargetType) ([]assignment.Target, error) {

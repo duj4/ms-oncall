@@ -508,7 +508,8 @@ func epProfileRelatedWrites(t *testing.T, ctx context.Context, db *sql.DB, f epP
 		{"step_delay_store", func(c context.Context, tx *sql.Tx) error { return store.UpdateStepDelayTx(c, tx, f.step, 2) }},
 		sqlWrite("step_move", `UPDATE escalation_policy_steps SET escalation_policy_id=$2,step_number=1 WHERE id=$1`, f.step, otherPolicy),
 		{"action_insert_gadb", func(c context.Context, tx *sql.Tx) error {
-			return gadb.New(tx).EPStepActionsAddAction(c, gadb.EPStepActionsAddActionParams{EscalationPolicyStepID: f.step, UserID: uuid.NullUUID{UUID: f.actor, Valid: true}})
+			_, err := gadb.New(tx).EPStepActionsAddAction(c, gadb.EPStepActionsAddActionParams{EscalationPolicyStepID: f.step, UserID: uuid.NullUUID{UUID: f.actor, Valid: true}})
+			return err
 		}},
 		sqlWrite("action_delete", `DELETE FROM escalation_policy_actions WHERE id=$1`, f.action),
 		sqlWrite("action_retarget", `UPDATE escalation_policy_actions SET user_id=$2 WHERE id=$1`, f.action, f.actor),

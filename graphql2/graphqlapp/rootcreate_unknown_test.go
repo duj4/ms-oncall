@@ -56,7 +56,7 @@ func TestRootCreateDelayedCommitUnknownAndEventualRelease(t *testing.T) {
 		db.Close()
 	}()
 	id, target := uuid.New(), uuid.New()
-	event := rootcreateaudit.Event{EventID: uuid.New(), AttemptID: uuid.New(), RequestID: uuid.New(), ActorID: uuid.New(), HomeOrganizationID: uuid.New(), OrganizationRole: "ORG_MEMBER", RootType: "service", TargetOrganizationID: target, Outcome: "validation_failed", Reason: "invalid_fields", OccurredAt: time.Now()}
+	event := rootcreateaudit.Event{EventID: uuid.New(), AttemptID: uuid.New(), RequestID: uuid.New(), ActorID: uuid.New(), HomeOrganizationID: uuid.New(), AuthorityRole: "platform_admin", OrganizationRole: "ORG_MEMBER", RootType: "service", TargetOrganizationID: target, Outcome: "validation_failed", Reason: "invalid_fields", OccurredAt: time.Now()}
 	plan := &rootCreatePlan{ctx: t.Context(), db: db, target: target, audited: true, event: event}
 	started := time.Now()
 	err := plan.withTx(t.Context(), func(ctx context.Context, tx *sql.Tx) error {

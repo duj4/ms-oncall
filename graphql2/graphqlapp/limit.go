@@ -6,6 +6,8 @@ import (
 
 	"github.com/target/goalert/graphql2"
 	"github.com/target/goalert/limit"
+	"github.com/target/goalert/productaudit"
+	"github.com/target/goalert/validation"
 )
 
 func (q *Query) SystemLimits(ctx context.Context) ([]graphql2.SystemLimit, error) {
@@ -16,11 +18,11 @@ func (q *Query) SystemLimits(ctx context.Context) ([]graphql2.SystemLimit, error
 	return graphql2.MapLimitValues(limits), nil
 }
 func (m *Mutation) SetSystemLimits(ctx context.Context, input []graphql2.SystemLimitInput) (bool, error) {
-	err := withContextTx(ctx, m.DB, func(ctx context.Context, tx *sql.Tx) error {
+	err := withProductAuditTx(ctx, m.DB, productaudit.SystemLimitsUpdate, func(ctx context.Context, tx *sql.Tx, target *productaudit.Target) error {
 		l := limit.Limits{}
 		l, err := graphql2.ApplyLimitValues(l, input)
 		if err != nil {
-			return err
+			return validation.NewFieldError("input", "invalid system limit")
 		}
 
 		for id, max := range l {
@@ -29,7 +31,13 @@ func (m *Mutation) SetSystemLimits(ctx context.Context, input []graphql2.SystemL
 				return err
 			}
 		}
-		return err
+		for i, field := range graphql2.MapLimitValues(nil) {
+			if _, ok := l[field.ID]; ok {
+				target.Fields |= 1 << i
+			}
+		}
+		target.NoChange = len(l) == 0
+		return nil
 	})
 	return err == nil, err
 }

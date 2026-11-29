@@ -9,7 +9,7 @@ import (
 )
 
 func TestCreateEventIdentityAndOutcomeContract(t *testing.T) {
-	e := Event{EventID: uuid.New(), AttemptID: uuid.New(), RequestID: uuid.New(), ActorID: uuid.New(), HomeOrganizationID: uuid.MustParse(organization.DefaultOrganizationID), OrganizationRole: "NONE", RootType: "service", RootID: uuid.New(), TargetOrganizationID: uuid.New(), Outcome: "committed", Reason: "created", OccurredAt: time.Now()}
+	e := Event{EventID: uuid.New(), AttemptID: uuid.New(), RequestID: uuid.New(), ActorID: uuid.New(), HomeOrganizationID: uuid.MustParse(organization.DefaultOrganizationID), AuthorityRole: "platform_admin", OrganizationRole: "NONE", RootType: "service", RootID: uuid.New(), TargetOrganizationID: uuid.New(), Outcome: "committed", Reason: "created", OccurredAt: time.Now()}
 	if !e.valid() {
 		t.Fatal("legal Default PA event rejected")
 	}

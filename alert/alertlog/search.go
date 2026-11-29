@@ -46,7 +46,7 @@ var searchTemplate = template.Must(template.New("search").Parse(`
 		log.sub_type,
 		log.sub_user_id,
 		u.name,
-		log.sub_integration_key_id,
+		COALESCE(log.sub_integration_key_audit_id, i.audit_resource_id),
 		i.name,
 		log.sub_hb_monitor_id,
 		hb.name,
@@ -56,7 +56,7 @@ var searchTemplate = template.Must(template.New("search").Parse(`
 		log.meta
 	FROM alert_logs log
 	LEFT JOIN users u ON u.id = log.sub_user_id
-	LEFT JOIN integration_keys i ON i.id = log.sub_integration_key_id
+	LEFT JOIN integration_keys i ON (i.id = log.sub_integration_key_id OR i.audit_resource_id = log.sub_integration_key_audit_id)
 	LEFT JOIN heartbeat_monitors hb ON hb.id = log.sub_hb_monitor_id 
 	LEFT JOIN notification_channels nc ON nc.id = log.sub_channel_id
 	{{- if .FilterServiceID}}

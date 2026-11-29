@@ -296,7 +296,7 @@ func projections(kind ds.ResourceKind) []projection {
 		}
 	case ds.ResourceIntegrationKey:
 		add(edge(ds.RelationshipIntegrationSource, kind, ds.ResourceService, `public.integration_keys k LEFT JOIN public.services s ON s.id=k.service_id`, "k.audit_resource_id", "k.audit_resource_id", "s.id", "s.organization_id"))
-		add(edge(ds.RelationshipIntegrationLog, kind, ds.ResourceAlertLog, `public.integration_keys k JOIN public.alert_logs l ON l.sub_integration_key_id=k.id LEFT JOIN public.services s ON s.id=k.service_id`, "k.audit_resource_id", "k.audit_resource_id", "l.id", "s.organization_id"))
+		add(edge(ds.RelationshipIntegrationLog, kind, ds.ResourceAlertLog, `public.integration_keys k JOIN public.alert_logs l ON (l.sub_integration_key_id=k.id OR l.sub_integration_key_audit_id=k.audit_resource_id) LEFT JOIN public.services s ON s.id=k.service_id`, "k.audit_resource_id", "k.audit_resource_id", "l.id", "s.organization_id"))
 	case ds.ResourceContactMethod, ds.ResourceNotificationRule:
 		out = append(out, contactProjections(kind)...)
 	}

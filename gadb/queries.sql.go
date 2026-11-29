@@ -299,24 +299,24 @@ func (q *Queries) AlertLog_HasRecentDuplicate(ctx context.Context, alertID int64
 
 const alertLog_InsertEP = `-- name: AlertLog_InsertEP :exec
 WITH locked_subject_key AS MATERIALIZED (
-    SELECT 1 FROM integration_keys WHERE id = $5 FOR KEY SHARE
+    SELECT k.audit_resource_id FROM integration_keys k WHERE k.id = $10::uuid FOR KEY SHARE
 )
-INSERT INTO alert_logs(alert_id, event, sub_type, sub_user_id, sub_integration_key_id, sub_hb_monitor_id, sub_channel_id, sub_classifier, meta, message)
+INSERT INTO alert_logs(alert_id, event, sub_type, sub_user_id, sub_integration_key_audit_id, sub_hb_monitor_id, sub_channel_id, sub_classifier, meta, message)
 SELECT
     a.id,
-    $2,
-    $3,
-    $4,
-    $5,
-    $6,
-    $7,
-    $8,
-    $9,
-    $10
+    $1::enum_alert_log_event,
+    $2::enum_alert_log_subject_type,
+    $3::uuid,
+    (SELECT audit_resource_id FROM locked_subject_key),
+    $4::uuid,
+    $5::uuid,
+    $6::text,
+    $7::json,
+    $8::text
 FROM
     alerts a
     JOIN services svc ON svc.id = a.service_id
-        AND svc.escalation_policy_id = $1
+        AND svc.escalation_policy_id = $9::uuid
 WHERE
     a.status != 'closed'
     AND (SELECT count(*) FROM locked_subject_key) >= 0
@@ -325,70 +325,75 @@ FOR KEY SHARE OF a
 `
 
 type AlertLog_InsertEPParams struct {
-	EscalationPolicyID  uuid.UUID
 	Event               EnumAlertLogEvent
 	SubType             NullEnumAlertLogSubjectType
 	SubUserID           uuid.NullUUID
-	SubIntegrationKeyID uuid.NullUUID
 	SubHbMonitorID      uuid.NullUUID
 	SubChannelID        uuid.NullUUID
 	SubClassifier       string
 	Meta                pqtype.NullRawMessage
 	Message             string
+	EscalationPolicyID  uuid.UUID
+	SubIntegrationKeyID uuid.NullUUID
 }
 
 // Inserts a new alert log for all alerts in the escalation policy that are not closed.
 func (q *Queries) AlertLog_InsertEP(ctx context.Context, arg AlertLog_InsertEPParams) error {
 	_, err := q.db.ExecContext(ctx, alertLog_InsertEP,
-		arg.EscalationPolicyID,
 		arg.Event,
 		arg.SubType,
 		arg.SubUserID,
-		arg.SubIntegrationKeyID,
 		arg.SubHbMonitorID,
 		arg.SubChannelID,
 		arg.SubClassifier,
 		arg.Meta,
 		arg.Message,
+		arg.EscalationPolicyID,
+		arg.SubIntegrationKeyID,
 	)
 	return err
 }
 
 const alertLog_InsertMany = `-- name: AlertLog_InsertMany :exec
 WITH locked_subject_key AS MATERIALIZED (
-    SELECT 1 FROM integration_keys WHERE id = $5 FOR KEY SHARE
+    SELECT k.audit_resource_id FROM integration_keys k WHERE k.id = $11::uuid FOR KEY SHARE
 ), locked_alerts AS MATERIALIZED (
-    SELECT id FROM alerts WHERE id = ANY($1::bigint[]) ORDER BY id FOR KEY SHARE
+    SELECT id FROM alerts WHERE id = ANY($10::bigint[]) ORDER BY id FOR KEY SHARE
 )
-INSERT INTO alert_logs(alert_id, event, sub_type, sub_user_id, sub_integration_key_id, sub_hb_monitor_id, sub_channel_id, sub_classifier, meta, message)
+INSERT INTO alert_logs(alert_id, event, sub_type, sub_user_id, sub_integration_key_audit_id, sub_hb_monitor_id, sub_channel_id, sub_classifier, meta, message, product_audit, audit_target_organization_id)
 SELECT
-    unnest,
-    $2,
-    $3,
-    $4,
-    $5,
-    $6,
-    $7,
-    $8,
-    $9,
-    $10
+    requested.alert_id,
+    $1::enum_alert_log_event,
+    $2::enum_alert_log_subject_type,
+    $3::uuid,
+    (SELECT audit_resource_id FROM locked_subject_key),
+    $4::uuid,
+    $5::uuid,
+    $6::text,
+    $7::json,
+    $8::text,
+    $9::jsonb,
+    CASE WHEN $9::jsonb IS NOT NULL THEN svc.organization_id END
 FROM
-    unnest($1::bigint[])
+    unnest($10::bigint[]) AS requested(alert_id)
+    LEFT JOIN alerts a ON a.id = requested.alert_id
+    LEFT JOIN services svc ON svc.id = a.service_id
 WHERE (SELECT count(*) FROM locked_subject_key) >= 0
   AND (SELECT count(*) FROM locked_alerts) >= 0
 `
 
 type AlertLog_InsertManyParams struct {
-	Column1             []int64
 	Event               EnumAlertLogEvent
 	SubType             NullEnumAlertLogSubjectType
 	SubUserID           uuid.NullUUID
-	SubIntegrationKeyID uuid.NullUUID
 	SubHbMonitorID      uuid.NullUUID
 	SubChannelID        uuid.NullUUID
 	SubClassifier       string
 	Meta                pqtype.NullRawMessage
 	Message             string
+	ProductAudit        pqtype.NullRawMessage
+	AlertIds            []int64
+	SubIntegrationKeyID uuid.NullUUID
 }
 
 // Inserts many alert logs. Non-FK Alert and subject-Key edges cooperate with
@@ -396,43 +401,46 @@ type AlertLog_InsertManyParams struct {
 // Missing historical IDs retain the original logging behavior.
 func (q *Queries) AlertLog_InsertMany(ctx context.Context, arg AlertLog_InsertManyParams) error {
 	_, err := q.db.ExecContext(ctx, alertLog_InsertMany,
-		pq.Array(arg.Column1),
 		arg.Event,
 		arg.SubType,
 		arg.SubUserID,
-		arg.SubIntegrationKeyID,
 		arg.SubHbMonitorID,
 		arg.SubChannelID,
 		arg.SubClassifier,
 		arg.Meta,
 		arg.Message,
+		arg.ProductAudit,
+		pq.Array(arg.AlertIds),
+		arg.SubIntegrationKeyID,
 	)
 	return err
 }
 
 const alertLog_InsertSvc = `-- name: AlertLog_InsertSvc :exec
 WITH locked_subject_key AS MATERIALIZED (
-    SELECT 1 FROM integration_keys WHERE id = $5 FOR KEY SHARE
+    SELECT k.audit_resource_id FROM integration_keys k WHERE k.id = $11::uuid FOR KEY SHARE
 )
-INSERT INTO alert_logs(alert_id, event, sub_type, sub_user_id, sub_integration_key_id, sub_hb_monitor_id, sub_channel_id, sub_classifier, meta, message)
+INSERT INTO alert_logs(alert_id, event, sub_type, sub_user_id, sub_integration_key_audit_id, sub_hb_monitor_id, sub_channel_id, sub_classifier, meta, message, product_audit, audit_target_organization_id)
 SELECT
     a.id,
-    $2,
-    $3,
-    $4,
-    $5,
-    $6,
-    $7,
-    $8,
-    $9,
-    $10
+    $1::enum_alert_log_event,
+    $2::enum_alert_log_subject_type,
+    $3::uuid,
+    (SELECT audit_resource_id FROM locked_subject_key),
+    $4::uuid,
+    $5::uuid,
+    $6::text,
+    $7::json,
+    $8::text,
+    $9::jsonb,
+    CASE WHEN $9::jsonb IS NOT NULL THEN svc.organization_id END
 FROM
-    alerts a
+    alerts a JOIN services svc ON svc.id = a.service_id
 WHERE
-    a.service_id = $1
-    AND (($2 = 'closed'::enum_alert_log_event
+    a.service_id = $10::uuid
+    AND (($1::enum_alert_log_event = 'closed'::enum_alert_log_event
             AND a.status != 'closed')
-        OR ($2::enum_alert_log_event IN ('acknowledged', 'notification_sent')
+        OR ($1::enum_alert_log_event IN ('acknowledged', 'notification_sent')
             AND a.status = 'triggered'))
     AND (SELECT count(*) FROM locked_subject_key) >= 0
 ORDER BY a.id
@@ -440,31 +448,33 @@ FOR KEY SHARE OF a
 `
 
 type AlertLog_InsertSvcParams struct {
-	ServiceID           uuid.NullUUID
 	Event               EnumAlertLogEvent
 	SubType             NullEnumAlertLogSubjectType
 	SubUserID           uuid.NullUUID
-	SubIntegrationKeyID uuid.NullUUID
 	SubHbMonitorID      uuid.NullUUID
 	SubChannelID        uuid.NullUUID
 	SubClassifier       string
 	Meta                pqtype.NullRawMessage
 	Message             string
+	ProductAudit        pqtype.NullRawMessage
+	ServiceID           uuid.NullUUID
+	SubIntegrationKeyID uuid.NullUUID
 }
 
 // Inserts a new alert log for all alerts in the service that are not closed.
 func (q *Queries) AlertLog_InsertSvc(ctx context.Context, arg AlertLog_InsertSvcParams) error {
 	_, err := q.db.ExecContext(ctx, alertLog_InsertSvc,
-		arg.ServiceID,
 		arg.Event,
 		arg.SubType,
 		arg.SubUserID,
-		arg.SubIntegrationKeyID,
 		arg.SubHbMonitorID,
 		arg.SubChannelID,
 		arg.SubClassifier,
 		arg.Meta,
 		arg.Message,
+		arg.ProductAudit,
+		arg.ServiceID,
+		arg.SubIntegrationKeyID,
 	)
 	return err
 }
@@ -2271,9 +2281,9 @@ func (q *Queries) DisableChangeLogTriggers(ctx context.Context) error {
 	return err
 }
 
-const ePStepActionsAddAction = `-- name: EPStepActionsAddAction :exec
+const ePStepActionsAddAction = `-- name: EPStepActionsAddAction :one
 INSERT INTO escalation_policy_actions(escalation_policy_step_id, user_id, schedule_id, rotation_id, channel_id)
-    VALUES ($1, $2, $3, $4, $5)
+    VALUES ($1, $2, $3, $4, $5) RETURNING id
 `
 
 type EPStepActionsAddActionParams struct {
@@ -2284,15 +2294,17 @@ type EPStepActionsAddActionParams struct {
 	ChannelID              uuid.NullUUID
 }
 
-func (q *Queries) EPStepActionsAddAction(ctx context.Context, arg EPStepActionsAddActionParams) error {
-	_, err := q.db.ExecContext(ctx, ePStepActionsAddAction,
+func (q *Queries) EPStepActionsAddAction(ctx context.Context, arg EPStepActionsAddActionParams) (uuid.UUID, error) {
+	row := q.db.QueryRowContext(ctx, ePStepActionsAddAction,
 		arg.EscalationPolicyStepID,
 		arg.UserID,
 		arg.ScheduleID,
 		arg.RotationID,
 		arg.ChannelID,
 	)
-	return err
+	var id uuid.UUID
+	err := row.Scan(&id)
+	return id, err
 }
 
 const ePStepActionsByStepId = `-- name: EPStepActionsByStepId :many
@@ -6813,11 +6825,11 @@ func (q *Queries) UserFavFindAll(ctx context.Context, arg UserFavFindAllParams) 
 	return items, nil
 }
 
-const userFavSet = `-- name: UserFavSet :exec
+const userFavSet = `-- name: UserFavSet :one
 INSERT INTO user_favorites(user_id, tgt_service_id, tgt_schedule_id, tgt_rotation_id, tgt_escalation_policy_id, tgt_user_id)
     VALUES ($1, $2, $3, $4, $5, $6)
 ON CONFLICT
-    DO NOTHING
+    DO NOTHING RETURNING id
 `
 
 type UserFavSetParams struct {
@@ -6829,8 +6841,8 @@ type UserFavSetParams struct {
 	TgtUserID             uuid.NullUUID
 }
 
-func (q *Queries) UserFavSet(ctx context.Context, arg UserFavSetParams) error {
-	_, err := q.db.ExecContext(ctx, userFavSet,
+func (q *Queries) UserFavSet(ctx context.Context, arg UserFavSetParams) (int64, error) {
+	row := q.db.QueryRowContext(ctx, userFavSet,
 		arg.UserID,
 		arg.TgtServiceID,
 		arg.TgtScheduleID,
@@ -6838,17 +6850,19 @@ func (q *Queries) UserFavSet(ctx context.Context, arg UserFavSetParams) error {
 		arg.TgtEscalationPolicyID,
 		arg.TgtUserID,
 	)
-	return err
+	var id int64
+	err := row.Scan(&id)
+	return id, err
 }
 
-const userFavUnset = `-- name: UserFavUnset :exec
+const userFavUnset = `-- name: UserFavUnset :one
 DELETE FROM user_favorites
 WHERE user_id = $1
     AND (tgt_service_id = $2
         OR tgt_schedule_id = $3
         OR tgt_rotation_id = $4
         OR tgt_escalation_policy_id = $5
-        OR tgt_user_id = $6)
+        OR tgt_user_id = $6) RETURNING id
 `
 
 type UserFavUnsetParams struct {
@@ -6860,8 +6874,8 @@ type UserFavUnsetParams struct {
 	TgtUserID             uuid.NullUUID
 }
 
-func (q *Queries) UserFavUnset(ctx context.Context, arg UserFavUnsetParams) error {
-	_, err := q.db.ExecContext(ctx, userFavUnset,
+func (q *Queries) UserFavUnset(ctx context.Context, arg UserFavUnsetParams) (int64, error) {
+	row := q.db.QueryRowContext(ctx, userFavUnset,
 		arg.UserID,
 		arg.TgtServiceID,
 		arg.TgtScheduleID,
@@ -6869,5 +6883,7 @@ func (q *Queries) UserFavUnset(ctx context.Context, arg UserFavUnsetParams) erro
 		arg.TgtEscalationPolicyID,
 		arg.TgtUserID,
 	)
-	return err
+	var id int64
+	err := row.Scan(&id)
+	return id, err
 }

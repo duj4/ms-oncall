@@ -108,7 +108,9 @@ func (e Entry) Subject() *Subject {
 		s.ID = e.subject.userID.UUID.String()
 		s.Name = e.subject.userName.String
 	case SubjectTypeIntegrationKey:
-		s.ID = e.subject.integrationKeyID.UUID.String()
+		if e.subject.integrationKeyID.Valid {
+			s.ID = e.subject.integrationKeyID.UUID.String()
+		}
 		s.Name = e.subject.integrationKeyName.String
 	case SubjectTypeHeartbeatMonitor:
 		s.ID = e.subject.heartbeatMonitorID.UUID.String()

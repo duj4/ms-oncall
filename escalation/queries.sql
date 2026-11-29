@@ -10,9 +10,9 @@ FROM
 WHERE
     a.escalation_policy_step_id = $1;
 
--- name: EPStepActionsAddAction :exec
+-- name: EPStepActionsAddAction :one
 INSERT INTO escalation_policy_actions(escalation_policy_step_id, user_id, schedule_id, rotation_id, channel_id)
-    VALUES ($1, $2, $3, $4, $5);
+    VALUES ($1, $2, $3, $4, $5) RETURNING id;
 
 -- name: EPStepActionsDeleteAction :exec
 DELETE FROM escalation_policy_actions

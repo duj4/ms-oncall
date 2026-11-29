@@ -170,7 +170,7 @@ func outgoingMessageToSendResult(msg gadb.OutgoingMessage, cm, ch gadb.NullDestV
 	return &res, nil
 }
 
-func (s *Store) cmUserID(ctx context.Context, id string) (string, error) {
+func (s *Store) cmUserID(ctx context.Context, tx *sql.Tx, id string) (string, error) {
 	err := permission.LimitCheckAny(ctx, permission.User, permission.Admin)
 	if err != nil {
 		return "", err
@@ -182,7 +182,11 @@ func (s *Store) cmUserID(ctx context.Context, id string) (string, error) {
 	}
 
 	var userID string
-	err = s.getCMUserID.QueryRowContext(ctx, id).Scan(&userID)
+	stmt := s.getCMUserID
+	if tx != nil {
+		stmt = tx.StmtContext(ctx, stmt)
+	}
+	err = stmt.QueryRowContext(ctx, id).Scan(&userID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", validation.NewFieldError("ContactMethodID", "does not exist")
 	}
@@ -215,7 +219,13 @@ func (s *Store) Code(ctx context.Context, id string) (int, error) {
 }
 
 func (s *Store) SendContactMethodTest(ctx context.Context, id string) error {
-	cmUserID, err := s.cmUserID(ctx, id)
+	return s.contactMethodTransaction(ctx, func(tx *sql.Tx) error {
+		return s.SendContactMethodTestTx(ctx, tx, id)
+	})
+}
+
+func (s *Store) SendContactMethodTestTx(ctx context.Context, tx *sql.Tx, id string) error {
+	cmUserID, err := s.cmUserID(ctx, tx, id)
 	if err != nil {
 		return err
 	}
@@ -226,12 +236,6 @@ func (s *Store) SendContactMethodTest(ctx context.Context, id string) error {
 	if err != nil {
 		return err
 	}
-
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	defer sqlutil.Rollback(ctx, "notification: send test message", tx)
 
 	// Lock outgoing_messages first, before we modify user_contact methods
 	// to prevent deadlock.
@@ -267,20 +271,20 @@ func (s *Store) SendContactMethodTest(ctx context.Context, id string) error {
 		return err
 	}
 
-	return tx.Commit()
+	return nil
 }
 
 func (s *Store) SendContactMethodVerification(ctx context.Context, cmID string) error {
-	_, err := s.cmUserID(ctx, cmID)
-	if err != nil {
-		return err
-	}
+	return s.contactMethodTransaction(ctx, func(tx *sql.Tx) error {
+		return s.SendContactMethodVerificationTx(ctx, tx, cmID)
+	})
+}
 
-	tx, err := s.db.BeginTx(ctx, nil)
+func (s *Store) SendContactMethodVerificationTx(ctx context.Context, tx *sql.Tx, cmID string) error {
+	_, err := s.cmUserID(ctx, tx, cmID)
 	if err != nil {
 		return err
 	}
-	defer sqlutil.Rollback(ctx, "notification: send verification message", tx)
 
 	r, err := tx.StmtContext(ctx, s.updateLastSendTime).ExecContext(ctx, cmID, fmt.Sprintf("%f seconds", minTimeBetweenTests.Seconds()))
 	if err != nil {
@@ -301,16 +305,36 @@ func (s *Store) SendContactMethodVerification(ctx context.Context, cmID string) 
 		return errors.Wrap(err, "set verification code")
 	}
 
+	return nil
+}
+
+func (s *Store) contactMethodTransaction(ctx context.Context, run func(*sql.Tx) error) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer sqlutil.Rollback(ctx, "notification: contact method operation", tx)
+	if err := run(tx); err != nil {
+		return err
+	}
 	return tx.Commit()
 }
 
 func (s *Store) VerifyContactMethod(ctx context.Context, cmID string, code int) error {
-	_, err := s.cmUserID(ctx, cmID)
+	return s.VerifyContactMethodTx(ctx, nil, cmID, code)
+}
+
+func (s *Store) VerifyContactMethodTx(ctx context.Context, tx *sql.Tx, cmID string, code int) error {
+	_, err := s.cmUserID(ctx, tx, cmID)
 	if err != nil {
 		return err
 	}
 
-	res, err := s.verifyAndEnableContactMethod.ExecContext(ctx, cmID, code)
+	stmt := s.verifyAndEnableContactMethod
+	if tx != nil {
+		stmt = tx.StmtContext(ctx, stmt)
+	}
+	res, err := stmt.ExecContext(ctx, cmID, code)
 	if errors.Is(err, sql.ErrNoRows) {
 		return validation.NewFieldError("code", "invalid code")
 	}
@@ -331,7 +355,9 @@ func (s *Store) VerifyContactMethod(ctx context.Context, cmID string, code int) 
 		"contactMethodID": cmID,
 	})
 
-	log.Logf(logCtx, "Contact method ENABLED/VERIFIED.")
+	if tx == nil {
+		log.Logf(logCtx, "Contact method ENABLED/VERIFIED.")
+	}
 
 	return nil
 }

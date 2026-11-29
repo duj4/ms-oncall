@@ -15,6 +15,7 @@ import (
 	"github.com/target/goalert/gadb"
 	"github.com/target/goalert/graphql2"
 	"github.com/target/goalert/permission"
+	"github.com/target/goalert/productaudit"
 	"github.com/target/goalert/util/errutil"
 	"github.com/target/goalert/util/log"
 	"github.com/target/goalert/validation"
@@ -150,10 +151,25 @@ func finishEPUpdateAudit(ctx context.Context, db *sql.DB, conn *sql.Conn, tx *sq
 func withEPUpdateAuditTx(ctx context.Context, db *sql.DB, event *epaudit.Event, update func(context.Context, *sql.Tx) error) (err error) {
 	run := func(ctx context.Context, tx *sql.Tx) error {
 		event.Outcome, event.Reason = "validation_failed", "invalid_fields"
+		correlation := productaudit.Correlation{RequestID: event.RequestID, AttemptID: event.AttemptID}
+		ctx = productaudit.WithCorrelation(ctx, correlation)
 		if err := update(ctx, tx); err != nil {
 			return err
 		}
 		if len(event.Effects) == 0 {
+			if permission.System(ctx) {
+				return nil // The non-deletion Product Audit contract covers the approved Human paths.
+			}
+			op := productaudit.PolicyUpdate
+			if event.Operation == epaudit.StepUpdate {
+				op = productaudit.StepUpdate
+			}
+			if err := productaudit.Committed(ctx, tx, op, correlation, productaudit.Target{
+				ID: event.RootID, ParentID: event.ParentPolicyID, OrganizationID: event.TargetOrganizationID,
+			}); err != nil {
+				event.Outcome, event.Reason = "tx_failed", "audit_write_failed"
+				return err
+			}
 			return nil
 		}
 		event.RecordKind, event.Outcome, event.Reason = "success_witness", "committed", "children_deleted"

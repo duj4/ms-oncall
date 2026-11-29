@@ -12,6 +12,7 @@ import (
 	"github.com/target/goalert/label"
 	"github.com/target/goalert/organization"
 	"github.com/target/goalert/permission"
+	"github.com/target/goalert/productaudit"
 	"github.com/target/goalert/rootcreateaudit"
 	"github.com/target/goalert/util/log"
 	"github.com/target/goalert/validation"
@@ -54,13 +55,12 @@ func newRootCreatePlan(ctx context.Context, db *sql.DB, typ string) *rootCreateP
 	p := &rootCreatePlan{ctx: ctx, db: db}
 	p.ec, p.identityErr = executioncontext.CheckHumanAuthority(ctx)
 	_, p.nested = inheritedCreationTarget(ctx)
-	if p.identityErr == nil && p.ec.Privileges().PlatformAdmin() && !p.nested {
+	if p.identityErr == nil && (p.ec.Privileges().PlatformAdmin() || p.ec.Privileges().OrganizationRole() == organization.OrganizationRoleAdmin) {
 		p.audited = true
 		home, _ := p.ec.HomeOrganizationID()
-		p.event = rootcreateaudit.Event{EventID: uuid.New(), AttemptID: uuid.New(), RequestID: uuid.New(), ActorID: uuid.MustParse(p.ec.ActualActorID()), HomeOrganizationID: home, OrganizationRole: string(p.ec.Privileges().OrganizationRole()), RootType: typ, Outcome: "validation_failed", Reason: "invalid_fields", OccurredAt: time.Now()}
-		if id, err := uuid.Parse(log.RequestID(ctx)); err == nil && id != uuid.Nil {
-			p.event.RequestID = id
-		}
+		c := productaudit.CorrelationFor(ctx)
+		actor := productaudit.HumanActor(ctx)
+		p.event = rootcreateaudit.Event{EventID: uuid.New(), AttemptID: c.AttemptID, RequestID: c.RequestID, AuthorityRole: actor.Role, ActorID: uuid.MustParse(p.ec.ActualActorID()), HomeOrganizationID: home, OrganizationRole: string(p.ec.Privileges().OrganizationRole()), RootType: typ, Outcome: "validation_failed", Reason: "invalid_fields", OccurredAt: time.Now()}
 	}
 	return p
 }
@@ -107,7 +107,7 @@ func (p *rootCreatePlan) scope(explicit *string, favorite *bool) (*uuid.UUID, er
 }
 
 // withTx owns exactly one creation tree. Nested callbacks inherit the same
-// verified scope and transaction; only the top-level owner commits and audits.
+// verified scope, transaction, and correlation. The outer owner commits.
 func (p *rootCreatePlan) withTx(ctx context.Context, fn func(context.Context, *sql.Tx) error, id func() string) error {
 	if p.target == uuid.Nil {
 		return permission.NewAccessDenied("verified Create target is required")
@@ -121,6 +121,9 @@ func (p *rootCreatePlan) withTx(ctx context.Context, fn func(context.Context, *s
 			return err
 		}
 		ctx = withCreationTarget(context.WithValue(ctx, txKey, tx), tx, target)
+		if p.audited {
+			ctx = productaudit.WithCorrelation(ctx, productaudit.Correlation{RequestID: p.event.RequestID, AttemptID: p.event.AttemptID})
+		}
 		if err := fn(ctx, tx); err != nil {
 			return err
 		}

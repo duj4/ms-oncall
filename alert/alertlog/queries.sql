@@ -1,24 +1,24 @@
 -- name: AlertLog_InsertEP :exec
 -- Inserts a new alert log for all alerts in the escalation policy that are not closed.
 WITH locked_subject_key AS MATERIALIZED (
-    SELECT 1 FROM integration_keys WHERE id = $5 FOR KEY SHARE
+    SELECT k.audit_resource_id FROM integration_keys k WHERE k.id = sqlc.narg(sub_integration_key_id)::uuid FOR KEY SHARE
 )
-INSERT INTO alert_logs(alert_id, event, sub_type, sub_user_id, sub_integration_key_id, sub_hb_monitor_id, sub_channel_id, sub_classifier, meta, message)
+INSERT INTO alert_logs(alert_id, event, sub_type, sub_user_id, sub_integration_key_audit_id, sub_hb_monitor_id, sub_channel_id, sub_classifier, meta, message)
 SELECT
     a.id,
-    $2,
-    $3,
-    $4,
-    $5,
-    $6,
-    $7,
-    $8,
-    $9,
-    $10
+    sqlc.arg(event)::enum_alert_log_event,
+    sqlc.narg(sub_type)::enum_alert_log_subject_type,
+    sqlc.narg(sub_user_id)::uuid,
+    (SELECT audit_resource_id FROM locked_subject_key),
+    sqlc.narg(sub_hb_monitor_id)::uuid,
+    sqlc.narg(sub_channel_id)::uuid,
+    sqlc.arg(sub_classifier)::text,
+    sqlc.narg(meta)::json,
+    sqlc.arg(message)::text
 FROM
     alerts a
     JOIN services svc ON svc.id = a.service_id
-        AND svc.escalation_policy_id = $1
+        AND svc.escalation_policy_id = sqlc.arg(escalation_policy_id)::uuid
 WHERE
     a.status != 'closed'
     AND (SELECT count(*) FROM locked_subject_key) >= 0
@@ -41,27 +41,29 @@ SELECT
 -- name: AlertLog_InsertSvc :exec
 -- Inserts a new alert log for all alerts in the service that are not closed.
 WITH locked_subject_key AS MATERIALIZED (
-    SELECT 1 FROM integration_keys WHERE id = $5 FOR KEY SHARE
+    SELECT k.audit_resource_id FROM integration_keys k WHERE k.id = sqlc.narg(sub_integration_key_id)::uuid FOR KEY SHARE
 )
-INSERT INTO alert_logs(alert_id, event, sub_type, sub_user_id, sub_integration_key_id, sub_hb_monitor_id, sub_channel_id, sub_classifier, meta, message)
+INSERT INTO alert_logs(alert_id, event, sub_type, sub_user_id, sub_integration_key_audit_id, sub_hb_monitor_id, sub_channel_id, sub_classifier, meta, message, product_audit, audit_target_organization_id)
 SELECT
     a.id,
-    $2,
-    $3,
-    $4,
-    $5,
-    $6,
-    $7,
-    $8,
-    $9,
-    $10
+    sqlc.arg(event)::enum_alert_log_event,
+    sqlc.narg(sub_type)::enum_alert_log_subject_type,
+    sqlc.narg(sub_user_id)::uuid,
+    (SELECT audit_resource_id FROM locked_subject_key),
+    sqlc.narg(sub_hb_monitor_id)::uuid,
+    sqlc.narg(sub_channel_id)::uuid,
+    sqlc.arg(sub_classifier)::text,
+    sqlc.narg(meta)::json,
+    sqlc.arg(message)::text,
+    sqlc.narg(product_audit)::jsonb,
+    CASE WHEN sqlc.narg(product_audit)::jsonb IS NOT NULL THEN svc.organization_id END
 FROM
-    alerts a
+    alerts a JOIN services svc ON svc.id = a.service_id
 WHERE
-    a.service_id = $1
-    AND (($2 = 'closed'::enum_alert_log_event
+    a.service_id = sqlc.narg(service_id)::uuid
+    AND ((sqlc.arg(event)::enum_alert_log_event = 'closed'::enum_alert_log_event
             AND a.status != 'closed')
-        OR ($2::enum_alert_log_event IN ('acknowledged', 'notification_sent')
+        OR (sqlc.arg(event)::enum_alert_log_event IN ('acknowledged', 'notification_sent')
             AND a.status = 'triggered'))
     AND (SELECT count(*) FROM locked_subject_key) >= 0
 ORDER BY a.id
@@ -72,24 +74,28 @@ FOR KEY SHARE OF a;
 -- native deletion in the same SQL statement, including the nil-Tx path.
 -- Missing historical IDs retain the original logging behavior.
 WITH locked_subject_key AS MATERIALIZED (
-    SELECT 1 FROM integration_keys WHERE id = $5 FOR KEY SHARE
+    SELECT k.audit_resource_id FROM integration_keys k WHERE k.id = sqlc.narg(sub_integration_key_id)::uuid FOR KEY SHARE
 ), locked_alerts AS MATERIALIZED (
-    SELECT id FROM alerts WHERE id = ANY($1::bigint[]) ORDER BY id FOR KEY SHARE
+    SELECT id FROM alerts WHERE id = ANY(sqlc.arg(alert_ids)::bigint[]) ORDER BY id FOR KEY SHARE
 )
-INSERT INTO alert_logs(alert_id, event, sub_type, sub_user_id, sub_integration_key_id, sub_hb_monitor_id, sub_channel_id, sub_classifier, meta, message)
+INSERT INTO alert_logs(alert_id, event, sub_type, sub_user_id, sub_integration_key_audit_id, sub_hb_monitor_id, sub_channel_id, sub_classifier, meta, message, product_audit, audit_target_organization_id)
 SELECT
-    unnest,
-    $2,
-    $3,
-    $4,
-    $5,
-    $6,
-    $7,
-    $8,
-    $9,
-    $10
+    requested.alert_id,
+    sqlc.arg(event)::enum_alert_log_event,
+    sqlc.narg(sub_type)::enum_alert_log_subject_type,
+    sqlc.narg(sub_user_id)::uuid,
+    (SELECT audit_resource_id FROM locked_subject_key),
+    sqlc.narg(sub_hb_monitor_id)::uuid,
+    sqlc.narg(sub_channel_id)::uuid,
+    sqlc.arg(sub_classifier)::text,
+    sqlc.narg(meta)::json,
+    sqlc.arg(message)::text,
+    sqlc.narg(product_audit)::jsonb,
+    CASE WHEN sqlc.narg(product_audit)::jsonb IS NOT NULL THEN svc.organization_id END
 FROM
-    unnest($1::bigint[])
+    unnest(sqlc.arg(alert_ids)::bigint[]) AS requested(alert_id)
+    LEFT JOIN alerts a ON a.id = requested.alert_id
+    LEFT JOIN services svc ON svc.id = a.service_id
 WHERE (SELECT count(*) FROM locked_subject_key) >= 0
   AND (SELECT count(*) FROM locked_alerts) >= 0;
 

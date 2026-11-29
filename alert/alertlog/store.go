@@ -50,7 +50,7 @@ func NewStore(ctx context.Context, db *sql.DB, reg *nfydest.Registry) (*Store, e
 				log.sub_type,
 				log.sub_user_id,
 				usr.name,
-				log.sub_integration_key_id,
+				COALESCE(log.sub_integration_key_audit_id, ikey.audit_resource_id),
 				ikey.name,
 				log.sub_hb_monitor_id,
 				hb.name,
@@ -60,7 +60,7 @@ func NewStore(ctx context.Context, db *sql.DB, reg *nfydest.Registry) (*Store, e
 				log.meta
 			from alert_logs log
 			left join users usr on usr.id = log.sub_user_id
-			left join integration_keys ikey on ikey.id = log.sub_integration_key_id
+			left join integration_keys ikey on (ikey.id = log.sub_integration_key_id OR ikey.audit_resource_id = log.sub_integration_key_audit_id)
 			left join heartbeat_monitors hb on hb.id = log.sub_hb_monitor_id
 			left join notification_channels nc on nc.id = log.sub_channel_id
 			where log.id = $1
@@ -75,7 +75,7 @@ func NewStore(ctx context.Context, db *sql.DB, reg *nfydest.Registry) (*Store, e
 				log.sub_type,
 				log.sub_user_id,
 				usr.name,
-				log.sub_integration_key_id,
+				COALESCE(log.sub_integration_key_audit_id, ikey.audit_resource_id),
 				ikey.name,
 				log.sub_hb_monitor_id,
 				hb.name,
@@ -85,7 +85,7 @@ func NewStore(ctx context.Context, db *sql.DB, reg *nfydest.Registry) (*Store, e
 				log.meta
 			from alert_logs log
 			left join users usr on usr.id = log.sub_user_id
-			left join integration_keys ikey on ikey.id = log.sub_integration_key_id
+			left join integration_keys ikey on (ikey.id = log.sub_integration_key_id OR ikey.audit_resource_id = log.sub_integration_key_audit_id)
 			left join heartbeat_monitors hb on hb.id = log.sub_hb_monitor_id
 			left join notification_channels nc on nc.id = log.sub_channel_id
 			where log.alert_id = $1
@@ -101,7 +101,7 @@ func NewStore(ctx context.Context, db *sql.DB, reg *nfydest.Registry) (*Store, e
 				log.sub_type,
 				log.sub_user_id,
 				usr.name,
-				log.sub_integration_key_id,
+				COALESCE(log.sub_integration_key_audit_id, ikey.audit_resource_id),
 				ikey.name,
 				log.sub_hb_monitor_id,
 				hb.name,
@@ -111,7 +111,7 @@ func NewStore(ctx context.Context, db *sql.DB, reg *nfydest.Registry) (*Store, e
 				log.meta
 			from alert_logs log
 			left join users usr on usr.id = log.sub_user_id
-			left join integration_keys ikey on ikey.id = log.sub_integration_key_id
+			left join integration_keys ikey on (ikey.id = log.sub_integration_key_id OR ikey.audit_resource_id = log.sub_integration_key_audit_id)
 			left join heartbeat_monitors hb on hb.id = log.sub_hb_monitor_id
 			left join notification_channels nc on nc.id = log.sub_channel_id
 			where log.alert_id = $1 and log.event = $2
@@ -199,7 +199,12 @@ func (s *Store) LogServiceTx(ctx context.Context, tx *sql.Tx, serviceID string, 
 		return err
 	}
 
+	audit, err := makeProductAudit(ctx, tx, e)
+	if err != nil {
+		return err
+	}
 	params := gadb.AlertLog_InsertSvcParams{
+		ProductAudit:        audit,
 		ServiceID:           uuid.NullUUID{Valid: true, UUID: uuid.MustParse(serviceID)},
 		Event:               gadb.EnumAlertLogEvent(e._type),
 		SubType:             gadb.NullEnumAlertLogSubjectType{Valid: e.subject._type != SubjectTypeNone, EnumAlertLogSubjectType: gadb.EnumAlertLogSubjectType(e.subject._type)},
@@ -231,8 +236,13 @@ func (s *Store) LogManyTx(ctx context.Context, tx *sql.Tx, alertIDs []int, _type
 		ids = append(ids, int64(id))
 	}
 
+	audit, err := makeProductAudit(ctx, tx, e)
+	if err != nil {
+		return err
+	}
 	params := gadb.AlertLog_InsertManyParams{
-		Column1:             ids,
+		ProductAudit:        audit,
+		AlertIds:            ids,
 		Event:               gadb.EnumAlertLogEvent(e._type),
 		SubType:             gadb.NullEnumAlertLogSubjectType{Valid: e.subject._type != SubjectTypeNone, EnumAlertLogSubjectType: gadb.EnumAlertLogSubjectType(e.subject._type)},
 		SubUserID:           e.subject.userID,

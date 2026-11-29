@@ -211,7 +211,7 @@ func (a *App) Handler() http.Handler {
 	type hasTraceKey int
 	h.Use(apolloTracer{Tracer: apollotracing.Tracer{}, shouldTrace: func(ctx context.Context) bool {
 		enabled, ok := ctx.Value(hasTraceKey(1)).(bool)
-		return ok && enabled && graphql.HasOperationContext(ctx) && !authSubjectDeleteOperation(ctx) && !sessionDiagnosticOperation(ctx)
+		return ok && enabled && graphql.HasOperationContext(ctx) && !authSubjectDeleteOperation(ctx) && !sessionDiagnosticOperation(ctx) && !productAuditDiagnosticsSelected(ctx)
 	}})
 
 	h.SetRecoverFunc(func(ctx context.Context, recovered any) error {
@@ -220,6 +220,9 @@ func (a *App) Handler() http.Handler {
 		}
 		if sessionDiagnosticSelected(ctx) {
 			selectSessionDiagnostics(ctx)
+			return errors.New("GraphQL operation failed")
+		}
+		if productAuditDiagnosticsSelected(ctx) {
 			return errors.New("GraphQL operation failed")
 		}
 		return graphql.DefaultRecover(ctx, recovered)
@@ -260,7 +263,11 @@ func (a *App) Handler() http.Handler {
 				Observe(time.Since(start).Seconds())
 		}
 		if err == nil && fieldCtx.Object == "Mutation" {
-			ctx = scheduleTargetUpdateDiagnosticContext(epUpdateDiagnosticContext(sessionDiagnosticContext(authSubjectDeleteDiagnosticContext(rotationUpdateDiagnosticContext(scheduleUpdateDiagnosticContext(serviceUpdateDiagnosticContext(ctx)))))))
+			if productAuditDiagnosticsSelected(ctx) {
+				ctx = productAuditDiagnosticContext(ctx)
+			} else {
+				ctx = scheduleTargetUpdateDiagnosticContext(epUpdateDiagnosticContext(sessionDiagnosticContext(authSubjectDeleteDiagnosticContext(rotationUpdateDiagnosticContext(scheduleUpdateDiagnosticContext(serviceUpdateDiagnosticContext(ctx)))))))
+			}
 			ctx = log.WithFields(ctx, log.Fields{
 				"MutationName": fieldCtx.Field.Name,
 			})
@@ -360,7 +367,12 @@ func (a *App) Handler() http.Handler {
 		if isUnsafe && !isGQLValidation(gqlErr) {
 			// context.Canceled is caused by normal things like closing a browser tab.
 			if !errors.Is(err, context.Canceled) {
-				log.Log(scheduleTargetUpdateDiagnosticContext(epUpdateDiagnosticContext(sessionDiagnosticContext(authSubjectDeleteDiagnosticContext(rotationUpdateDiagnosticContext(scheduleUpdateDiagnosticContext(serviceUpdateDiagnosticContext(ctx))))))), scheduleTargetUpdateDiagnosticError(ctx, epUpdateDiagnosticError(ctx, sessionDiagnosticError(ctx, authSubjectDeleteDiagnosticError(ctx, err)))))
+				diagnosticCtx := productAuditDiagnosticContext(ctx)
+				if diagnosticCtx == ctx {
+					diagnosticCtx = scheduleTargetUpdateDiagnosticContext(epUpdateDiagnosticContext(sessionDiagnosticContext(authSubjectDeleteDiagnosticContext(rotationUpdateDiagnosticContext(scheduleUpdateDiagnosticContext(serviceUpdateDiagnosticContext(ctx)))))))
+				}
+				diagnosticErr := scheduleTargetUpdateDiagnosticError(ctx, epUpdateDiagnosticError(ctx, sessionDiagnosticError(ctx, authSubjectDeleteDiagnosticError(ctx, err))))
+				log.Log(diagnosticCtx, productAuditDiagnosticError(ctx, diagnosticErr))
 			}
 			gqlErr.Message = safeErr.Error()
 		}

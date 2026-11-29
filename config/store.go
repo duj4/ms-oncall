@@ -283,7 +283,7 @@ func (s *Store) UpdateConfig(ctx context.Context, fn func(Config) (Config, error
 	}
 	defer sqlutil.Rollback(ctx, "config: update", tx)
 
-	id, err := s.updateConfigTx(ctx, tx, fn)
+	id, err := s.UpdateConfigTx(ctx, tx, fn)
 	if err != nil {
 		return err
 	}
@@ -302,7 +302,11 @@ func (s *Store) SetConfig(ctx context.Context, cfg Config) error {
 	return s.UpdateConfig(ctx, func(Config) (Config, error) { return cfg, nil })
 }
 
-func (s *Store) updateConfigTx(ctx context.Context, tx *sql.Tx, fn func(Config) (Config, error)) (int, error) {
+// UpdateConfigTx stages a configuration revision for a caller-owned transaction.
+func (s *Store) UpdateConfigTx(ctx context.Context, tx *sql.Tx, fn func(Config) (Config, error)) (int, error) {
+	if err := permission.LimitCheckAny(ctx, permission.System, permission.Admin); err != nil {
+		return 0, err
+	}
 	_, err := tx.StmtContext(ctx, s.lock).ExecContext(ctx)
 	if err != nil {
 		return 0, err
