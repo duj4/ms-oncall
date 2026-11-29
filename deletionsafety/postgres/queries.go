@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	ds "github.com/target/goalert/deletionsafety"
+	"github.com/target/goalert/organization"
 	"github.com/target/goalert/util/sqlutil"
 )
 
@@ -18,11 +19,13 @@ const userOrganizations = `WITH user_org AS (
   AND o.classification=a.effective_organization_classification
  LEFT JOIN public.normal_organizations n ON n.organization_id=o.id
  WHERE u.role IN ('user','admin') AND (
-  (o.classification='NORMAL' AND n.organization_id=a.effective_normal_organization_id
+  (o.classification='NORMAL' AND o.id<>'` + organization.DefaultOrganizationID + `'
+   AND n.organization_id=a.effective_normal_organization_id AND n.organization_classification=o.classification
    AND a.mapping_outcome='EXACTLY_ONE' AND a.matched_count=1
    AND a.organization_role IN ('ORG_ADMIN','ORG_MEMBER')) OR
-  (o.classification='DEFAULT' AND o.id='296e2656-7221-53fe-bd0a-832d24ccfd03'
-   AND a.effective_normal_organization_id IS NULL AND a.organization_role='NONE'
+  (o.classification='DEFAULT' AND o.id='` + organization.DefaultOrganizationID + `'
+   AND o.canonical_name='` + organization.DefaultOrganizationCanonicalName + `'
+   AND n.organization_id IS NULL AND a.effective_normal_organization_id IS NULL AND a.organization_role='NONE'
    AND ((a.mapping_outcome='ZERO' AND a.matched_count=0) OR
         (a.mapping_outcome='MULTIPLE' AND a.matched_count>1)))
  )) `
@@ -367,6 +370,7 @@ func contactProjections(kind ds.ResourceKind) []projection {
 	const nrFrom = `public.user_notification_rules nr LEFT JOIN public.user_contact_methods cm ON cm.id=nr.contact_method_id LEFT JOIN user_org u ON u.user_id=nr.user_id AND cm.user_id=nr.user_id`
 	const cmFrom = `public.user_contact_methods cm LEFT JOIN user_org u ON u.user_id=cm.user_id`
 	const openCycle = `EXISTS(SELECT 1 FROM public.notification_policy_cycles cy JOIN public.alerts a ON a.id=cy.alert_id WHERE cy.user_id=cm.user_id AND a.status<>'closed')`
+	const survivingRoute = ` AND NOT COALESCE(oc.id=ANY($5::uuid[]),false) AND NOT COALESCE(other.id=ANY($6::uuid[]),false)`
 	if kind == ds.ResourceContactMethod {
 		p := owned(edge(ds.RelationshipContactNotificationRule, kind, ds.ResourceNotificationRule, nrFrom, "nr.contact_method_id", "nr.contact_method_id", "nr.id", "u.organization_id"), ds.ResourceUser, ds.ResourceUser, "nr.user_id", "nr.user_id")
 		p.sameOwner = "nr.user_id=cm.user_id"
@@ -376,7 +380,7 @@ func contactProjections(kind ds.ResourceKind) []projection {
 		p = edge(ds.RelationshipImmediateRoute, kind, ds.ResourceUser, cmFrom, "cm.id", "cm.id", "cm.user_id", "u.organization_id")
 		p.risk = `1 + CASE WHEN NOT cm.disabled AND NOT cm.pending
 		 AND EXISTS(SELECT 1 FROM public.user_notification_rules nr WHERE nr.contact_method_id=cm.id AND nr.user_id=cm.user_id AND nr.delay_minutes=0)
-		 AND NOT EXISTS(SELECT 1 FROM public.user_notification_rules other JOIN public.user_contact_methods oc ON oc.id=other.contact_method_id AND oc.user_id=other.user_id WHERE other.user_id=cm.user_id AND other.delay_minutes=0 AND NOT oc.disabled AND NOT oc.pending AND oc.id<>cm.id)
+		 AND NOT EXISTS(SELECT 1 FROM public.user_notification_rules other JOIN public.user_contact_methods oc ON oc.id=other.contact_method_id AND oc.user_id=other.user_id WHERE other.user_id=cm.user_id AND other.delay_minutes=0 AND NOT oc.disabled AND NOT oc.pending AND oc.id<>cm.id` + survivingRoute + `)
 		 THEN 1 ELSE 0 END + CASE WHEN ` + openCycle + ` THEN 2 ELSE 0 END`
 		add(p)
 		add(edge(ds.RelationshipContactAuthSubject, kind, ds.ResourceAuthSubject, `public.auth_subjects a LEFT JOIN public.user_contact_methods cm ON cm.id=a.cm_id LEFT JOIN user_org u ON u.user_id=a.user_id AND a.user_id=cm.user_id`, "a.cm_id", "a.cm_id", "a.id", "u.organization_id"))
@@ -385,7 +389,7 @@ func contactProjections(kind ds.ResourceKind) []projection {
 	} else {
 		p := edge(ds.RelationshipNotificationConfiguration, kind, ds.ResourceUser, nrFrom, "nr.id", "nr.id", "nr.user_id", "u.organization_id")
 		p.risk = `1 + CASE WHEN nr.delay_minutes=0 AND NOT cm.disabled AND NOT cm.pending
-		 AND NOT EXISTS(SELECT 1 FROM public.user_notification_rules other JOIN public.user_contact_methods oc ON oc.id=other.contact_method_id AND oc.user_id=other.user_id WHERE other.user_id=nr.user_id AND other.delay_minutes=0 AND NOT oc.disabled AND NOT oc.pending AND other.id<>nr.id)
+		 AND NOT EXISTS(SELECT 1 FROM public.user_notification_rules other JOIN public.user_contact_methods oc ON oc.id=other.contact_method_id AND oc.user_id=other.user_id WHERE other.user_id=nr.user_id AND other.delay_minutes=0 AND NOT oc.disabled AND NOT oc.pending AND other.id<>nr.id` + survivingRoute + `)
 		 THEN 1 ELSE 0 END + CASE WHEN ` + openCycle + ` THEN 2 ELSE 0 END`
 		add(p)
 		p = owned(edge(ds.RelationshipRetainedContact, kind, ds.ResourceContactMethod, nrFrom, "nr.id", "nr.id", "cm.id", "u.organization_id"), ds.ResourceUser, ds.ResourceUser, "cm.user_id", "cm.user_id")

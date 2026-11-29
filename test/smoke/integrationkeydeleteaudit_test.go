@@ -59,16 +59,19 @@ func TestIntegrationKeyDeleteAuditHTTPIdentity(t *testing.T) {
 				roots = append(roots, h.UUID("service-c"))
 			}
 			keys := []uuid.UUID{}
+			previewIDs := []string{}
 			safeIDs := map[string]string{}
 			for _, root := range roots {
 				key, safe := sd3Key(t, h, root)
 				keys = append(keys, key)
 				safeIDs[safe.String()] = root
+				previewIDs = append(previewIDs, safe.String())
 				_, err := db.Exec(`UPDATE integration_keys SET name=$2 WHERE id=$1`, key, "SYNTHETIC_TOKEN_SECRET SYNTHETIC_HASH_SECRET SYNTHETIC_PREFIX_SECRET https://synthetic.invalid/credential")
 				require.NoError(t, err)
 				sd3Alert(t, h, root, "closed")
 			}
-			response := stepOrganizationQuery(t, h, sd4Query(append(keys, keys[0])))
+			query := nativeConfirmedQuery(t, h, h.UUID("user-a"), "INTEGRATION_KEY", previewIDs, sd4Query(append(keys, keys[0])))
+			response := stepOrganizationQuery(t, h, query)
 			require.Empty(t, response.Errors)
 			require.Equal(t, len(roots), sd4Count(t, h))
 			require.Zero(t, sd1Count(t, h, "committed"))
@@ -100,9 +103,11 @@ func TestIntegrationKeyDeleteAuditHTTPIdentity(t *testing.T) {
 			require.Equal(t, 3, services)
 			require.NoError(t, db.QueryRow(`SELECT count(*) FROM alerts`).Scan(&alerts))
 			require.Equal(t, len(roots), alerts)
-			// A later HTTP request is a missing Human target, never a replayed success.
-			response = stepOrganizationQuery(t, h, sd4Query(keys))
+			// Replaying the original confirmed request must produce a stale
+			// selection after deletion, with no second Audit success.
+			response = stepOrganizationQuery(t, h, query)
 			require.NotEmpty(t, response.Errors)
+			require.Equal(t, "DELETION_DEPENDENCY_CHANGED", response.Errors[0].Extensions["code"])
 			require.Equal(t, len(roots), sd4Count(t, h))
 			require.NotContains(t, sd4Rows(t, h), keys[0].String())
 		})

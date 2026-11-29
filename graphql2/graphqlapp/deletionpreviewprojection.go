@@ -10,7 +10,6 @@ import (
 	"github.com/google/uuid"
 	"github.com/lib/pq"
 	ds "github.com/target/goalert/deletionsafety"
-	collector "github.com/target/goalert/deletionsafety/postgres"
 	"github.com/target/goalert/graphql2"
 )
 
@@ -27,7 +26,7 @@ var previewNameQueries = map[ds.ResourceKind]string{
 	ds.ResourceIntegrationKey:   `SELECT audit_resource_id::text,name FROM integration_keys WHERE audit_resource_id=ANY($1::uuid[])`,
 }
 
-func projectDeletionPreview(ctx context.Context, tx *sql.Tx, a previewAuthority, plan ds.DeletionPlan, page []ds.DeletionImpact, binding deletionPreviewCursor, facts map[ds.Resource]collector.Target, signer DeletionCursorSigner) (*graphql2.DeletionPreview, error) {
+func projectDeletionPreview(ctx context.Context, tx *sql.Tx, a previewAuthority, plan ds.DeletionPlan, page []ds.DeletionImpact, binding deletionPreviewCursor, scope map[ds.Resource]uuid.UUID, signer DeletionCursorSigner) (*graphql2.DeletionPreview, error) {
 	resources := map[ds.Resource]*graphql2.DeletionResource{}
 	add := func(r ds.Resource, optional bool) error {
 		if optional && r == (ds.Resource{}) {
@@ -102,11 +101,14 @@ func projectDeletionPreview(ctx context.Context, tx *sql.Tx, a previewAuthority,
 		}
 	}
 	organizations := map[uuid.UUID]*graphql2.DeletionOrganizationSummary{}
-	for r, t := range facts {
-		if resources[r] == nil {
+	for resource, projected := range resources {
+		org, ok := scope[resource]
+		if !ok && a.system {
+			continue
+		}
+		if !ok || org == uuid.Nil {
 			return nil, previewUnavailable()
 		}
-		org := t.OrganizationID()
 		summary := organizations[org]
 		if summary == nil {
 			var name string
@@ -116,14 +118,7 @@ func projectDeletionPreview(ctx context.Context, tx *sql.Tx, a previewAuthority,
 			summary = &graphql2.DeletionOrganizationSummary{ID: org.String(), Name: name}
 			organizations[org] = summary
 		}
-		resources[r].Organization = summary
-	}
-	if !a.system {
-		// Collector proved every reference belongs to the same Normal Home.
-		summary := organizations[a.home]
-		for _, r := range resources {
-			r.Organization = summary
-		}
+		projected.Organization = summary
 	}
 	response := &graphql2.DeletionPreview{
 		Operation: graphql2.DeletionOperationDeleteResources, ImpactVersion: plan.ImpactVersion(), PolicyVersion: ds.PolicyVersion,

@@ -131,10 +131,11 @@ func (q *Query) DeletionPreview(ctx context.Context, input graphql2.DeletionPlan
 	var assessedAt time.Time
 	remaining := ds.DefaultBudget().MaxDependencies
 	rootFacts := make(map[ds.Resource]collector.Target)
+	organizations := make(map[ds.Resource]uuid.UUID)
 	for _, root := range targets {
 		limits := collector.DefaultLimits()
 		limits.MaxRows = max(1, remaining)
-		result, collectErr := collector.Collect(ctx, tx, root, collector.Preview, limits, func(ctx context.Context, tx *sql.Tx, facts collector.Target) error {
+		result, collectErr := collector.CollectSelected(ctx, tx, root, collector.Preview, limits, targets, func(ctx context.Context, tx *sql.Tx, facts collector.Target) error {
 			if err := authority.authorizeTarget(ctx, tx, facts); err != nil {
 				return err
 			}
@@ -153,8 +154,25 @@ func (q *Query) DeletionPreview(ctx context.Context, input graphql2.DeletionPlan
 		}
 		collection.Checked = append(collection.Checked, result.Collection.Checked...)
 		collection.Dependencies = append(collection.Dependencies, result.Collection.Dependencies...)
+		org := rootFacts[root].OrganizationID()
+		if previous, exists := organizations[root]; exists && previous != org {
+			return nil, previewUnavailable()
+		}
+		organizations[root] = org
 		for _, d := range result.Collection.Dependencies {
 			remaining -= 1 + len(d.Before.References) + len(d.After.References)
+			if authority.system {
+				continue
+			}
+			for _, resource := range []ds.Resource{d.Target, d.Referencing, d.Parent, d.Owner} {
+				if resource == (ds.Resource{}) {
+					continue
+				}
+				if previous, exists := organizations[resource]; exists && previous != org {
+					return nil, previewUnavailable()
+				}
+				organizations[resource] = org
+			}
 		}
 		if remaining < 0 {
 			return nil, previewLimit()
@@ -204,7 +222,7 @@ func (q *Query) DeletionPreview(ctx context.Context, input graphql2.DeletionPlan
 		start = at + 1
 	}
 	end := min(start+pageSize, len(impacts))
-	response, err := projectDeletionPreview(ctx, tx, authority, plan, impacts[start:end], binding, rootFacts, q.PreviewSigner)
+	response, err := projectDeletionPreview(ctx, tx, authority, plan, impacts[start:end], binding, organizations, q.PreviewSigner)
 	if err != nil {
 		return nil, safePreviewError(err)
 	}

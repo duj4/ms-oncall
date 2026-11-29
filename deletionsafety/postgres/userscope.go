@@ -10,11 +10,40 @@ import (
 	ds "github.com/target/goalert/deletionsafety"
 )
 
-// BatchScopeFingerprint preserves the existing authority fingerprint for other
-// profiles. User roots additionally bind their persisted organization/role
-// facts, so even System confirmation becomes stale after an assignment change.
-// Homogeneous batches combine those facts as a set without changing BuildPlan's
-// canonical version algorithm or any relationship policy.
+// allowsForeignTargets limits per-target PA scope to existing-root deletion
+// and the approved homogeneous CM/NR and legacy IntegrationKey profiles.
+func allowsForeignTargets(targets []ds.Resource) bool {
+	if len(targets) == 1 {
+		return foreignRootKind(targets[0].Kind)
+	}
+	return len(targets) > 1 && perTargetScope(targets[0].Kind) &&
+		targets[0].Kind != ds.ResourceUser && homogeneous(targets)
+}
+
+func foreignRootKind(kind ds.ResourceKind) bool {
+	switch kind {
+	case ds.ResourceService, ds.ResourceEscalationPolicy, ds.ResourceSchedule, ds.ResourceRotation:
+		return true
+	default:
+		return perTargetScope(kind)
+	}
+}
+
+func perTargetScope(kind ds.ResourceKind) bool {
+	switch kind {
+	case ds.ResourceUser, ds.ResourceContactMethod, ds.ResourceNotificationRule, ds.ResourceIntegrationKey:
+		return true
+	default:
+		return false
+	}
+}
+
+func homogeneous(targets []ds.Resource) bool {
+	return !slices.ContainsFunc(targets, func(r ds.Resource) bool { return r.Kind != targets[0].Kind })
+}
+
+// BatchScopeFingerprint combines target-bound facts for supported homogeneous
+// profiles. Other batches continue to require identical scope across targets.
 func BatchScopeFingerprint(targets []ds.Resource, fingerprints []string) (string, error) {
 	if len(targets) == 0 || len(targets) != len(fingerprints) {
 		return "", unavailable()
@@ -25,7 +54,7 @@ func BatchScopeFingerprint(targets []ds.Resource, fingerprints []string) (string
 			return "", unavailable()
 		}
 	}
-	if slices.ContainsFunc(targets, func(r ds.Resource) bool { return r.Kind != ds.ResourceUser }) {
+	if !perTargetScope(targets[0].Kind) || !homogeneous(targets) {
 		for _, fp := range fingerprints {
 			if fp != fingerprints[0] {
 				return "", unavailable()
