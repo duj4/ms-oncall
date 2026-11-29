@@ -40,11 +40,10 @@ func TestUserDeleteAuditHTTPFoundation(t *testing.T) {
 			db := h.App().DB()
 			u := sd7User(t, h)
 			extra := []string{}
-			if mode == "normal" {
-				sd8Exec(t, h, `INSERT INTO user_organization_assignments(user_id,effective_organization_id,effective_organization_classification,effective_normal_organization_id,organization_role,mapping_outcome,matched_count,source_config_version,authoritative_evaluated_at) SELECT $1,effective_organization_id,effective_organization_classification,effective_normal_organization_id,organization_role,mapping_outcome,matched_count,source_config_version,authoritative_evaluated_at FROM user_organization_assignments WHERE user_id=$2`, u, h.UUID("user-a"))
-			}
 			if mode == "self" {
 				u = h.UUID("user-a")
+			} else if mode != "pure_unknown" {
+				sd8Assign(t, h, u, harness.SmokeOrganizationID)
 			}
 			if mode == "member_denied" {
 				ikSetAuthority(t, h, "ORG_MEMBER", false)
@@ -70,14 +69,36 @@ func TestUserDeleteAuditHTTPFoundation(t *testing.T) {
 					extra = append(extra, fmt.Sprintf(`{type:contactMethod,id:%q}`, cm))
 				}
 			}
-			r := sd1HTTP(t, h, sd8Query(u, extra...), "")
+			query := sd8Query(u, extra...)
+			mixed := mode == "cm" || mode == "nr" || mode == "cmnr"
 			denied := strings.HasSuffix(mode, "denied") || strings.HasPrefix(mode, "late_")
-			if denied {
+			if denied || mixed || mode == "pure_unknown" || mode == "self" {
+				r := sd1HTTP(t, h, query, "")
 				require.NotEmpty(t, r.Errors)
+				if mixed || mode == "pure_unknown" {
+					require.Equal(t, "DELETION_UNAVAILABLE", r.Errors[0].Extensions["code"])
+				}
+				if mode == "self" {
+					require.Equal(t, "DELETION_BLOCKED", r.Errors[0].Extensions["code"])
+				}
 				require.EqualValues(t, 1, sd8Scalar(t, h, `SELECT count(*) FROM users WHERE id=$1`, u))
+				require.Equal(t, 1, serviceManagementCount(t, h, "user_contact_methods", cm))
+				require.Equal(t, 1, serviceManagementCount(t, h, "user_notification_rules", nr))
 				require.Zero(t, sd8Scalar(t, h, `SELECT count(*) FROM user_delete_audit_events WHERE record_kind='success_witness'`))
-				return
+				require.Zero(t, cmnrAuditCount(t, h, "success_witness"))
+				if denied || mode == "pure_unknown" {
+					return
+				}
+				if mixed {
+					query = sd8Query(u)
+				}
+				if mode == "self" {
+					sd8Exec(t, h, `DELETE FROM rotation_participants WHERE id=$1`, h.UUID("oncall-participant"))
+				}
 			}
+			token := h.GraphQLToken(h.UUID("user-a"))
+			query = nativeConfirmedQuery(t, h, h.UUID("user-a"), "USER", []string{u}, query)
+			r := sd1HTTP(t, h, query, token)
 			require.Empty(t, r.Errors)
 			require.JSONEq(t, `{"deleteAll":true}`, string(r.Data))
 			require.Zero(t, sd8Scalar(t, h, `SELECT count(*) FROM users WHERE id=$1`, u))
@@ -86,18 +107,14 @@ func TestUserDeleteAuditHTTPFoundation(t *testing.T) {
 			require.NoError(t, db.QueryRow(`SELECT actor_id,home_organization_id FROM user_delete_audit_events WHERE record_kind='success_witness'`).Scan(&actor, &home))
 			require.Equal(t, h.UUID("user-a"), actor)
 			require.Equal(t, harness.SmokeOrganizationID, home)
-			want := int64(0)
-			if mode == "cm" || mode == "nr" {
-				want = 1
-			}
-			if mode == "cmnr" {
-				want = 2
-			}
-			require.Equal(t, want, sd8Scalar(t, h, `SELECT count(*) FROM user_cmnr_delete_audit_events WHERE schema_version=2`))
+			require.Zero(t, sd8Scalar(t, h, `SELECT count(*) FROM user_cmnr_delete_audit_events WHERE schema_version=2`))
+			require.Zero(t, serviceManagementCount(t, h, "user_contact_methods", cm))
+			require.Zero(t, serviceManagementCount(t, h, "user_notification_rules", nr))
+			require.EqualValues(t, 2, sd8Scalar(t, h, `SELECT count(*) FROM user_delete_audit_effects WHERE (resource_type='contact_method' AND resource_key=$1) OR (resource_type='notification_rule' AND resource_key=$2)`, cm, nr))
 			require.Zero(t, sd8Scalar(t, h, `SELECT count(*) FROM user_delete_audit_effects f JOIN user_cmnr_delete_audit_events c ON f.resource_type=c.root_type AND f.resource_key=c.root_id::text WHERE c.schema_version=2`))
 			require.Equal(t, sd8Scalar(t, h, `SELECT effect_count FROM user_delete_audit_events WHERE record_kind='success_witness'`), sd8Scalar(t, h, `SELECT count(*) FROM user_delete_audit_effects`))
 			if mode == "self" {
-				status, _ := sd8HTTP(t, h, sd8Query(uuid.NewString()), h.GraphQLToken(u))
+				status, _ := sd8HTTP(t, h, sd8Query(uuid.NewString()), token)
 				require.Equal(t, 401, status)
 			}
 		})

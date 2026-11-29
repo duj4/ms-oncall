@@ -19,7 +19,6 @@ import (
 	"github.com/target/goalert/graphql2"
 	"github.com/target/goalert/graphql2/graphqlapp"
 	"github.com/target/goalert/organization"
-	"github.com/target/goalert/permission"
 	"github.com/target/goalert/test/smoke/harness"
 	audit "github.com/target/goalert/user/cmnrdeleteaudit"
 	"github.com/target/goalert/user/contactmethod"
@@ -62,13 +61,35 @@ func TestCMNRDeleteAuditSignedHTTPB2AndHistory(t *testing.T) {
 				require.NoError(t, db.QueryRow(`INSERT INTO auth_subjects(provider_id,subject_id,user_id,cm_id) VALUES('SYNTHETIC_PROVIDER_SECRET','SYNTHETIC_SUBJECT_SECRET',$1,$2) RETURNING id`, cmnrUser("bob"), f.cm[0]).Scan(&subjectID))
 				_, err = db.Exec(`UPDATE users SET alert_status_log_contact_method_id=$2 WHERE id=$1`, cmnrUser("alice"), f.cm[0])
 				require.NoError(t, err)
-				r := h.GraphQLQueryUserT(t, cmnrUser("alice"), cmnrAuditQuery(f.cm[0], f.nr[0]))
+				actorID := cmnrUser("alice")
+				beforeRows := cmnrSnapshot(t, db)
+				r := h.GraphQLQueryUserT(t, actorID, cmnrAuditQuery(f.cm[0], f.nr[0]))
+				require.NotEmpty(t, r.Errors)
+				require.Equal(t, "DELETION_UNAVAILABLE", r.Errors[0].Extensions.Code)
+				require.Equal(t, beforeRows, cmnrSnapshot(t, db))
+				require.Zero(t, cmnrAuditCount(t, h, "success_witness"))
+
+				cmQuery := nativeDelete("contactMethod", f.cm[0])
+				r = h.GraphQLQueryUserT(t, actorID, cmQuery)
+				require.NotEmpty(t, r.Errors)
+				require.Equal(t, "DELETION_UNAVAILABLE", r.Errors[0].Extensions.Code)
+				require.Equal(t, beforeRows, cmnrSnapshot(t, db))
+				require.EqualValues(t, 1, sd8Scalar(t, h, `SELECT count(*) FROM auth_subjects WHERE id=$1 AND user_id=$2 AND cm_id=$3`, subjectID, cmnrUser("bob"), f.cm[0]))
+				require.Zero(t, cmnrAuditCount(t, h, "success_witness"))
+
+				// Use a same-owner subject and issue two supported operations.
+				sd8Exec(t, h, `UPDATE auth_subjects SET user_id=$2 WHERE id=$1`, subjectID, actorID)
+				nrQuery := nativeConfirmedQuery(t, h, actorID, "NOTIFICATION_RULE", []string{f.nr[0]}, nativeDelete("notificationRule", f.nr[0]))
+				r = h.GraphQLQueryUserT(t, actorID, nrQuery)
+				require.Empty(t, r.Errors)
+				cmQuery = nativeConfirmedQuery(t, h, actorID, "CONTACT_METHOD", []string{f.cm[0]}, cmQuery)
+				r = h.GraphQLQueryUserT(t, actorID, cmQuery)
 				require.Empty(t, r.Errors)
 				require.JSONEq(t, `{"deleteAll":true}`, string(r.Data))
 				require.Equal(t, 2, cmnrAuditCount(t, h, "success_witness"))
 				var actor, home, target, owner string
 				var effectsRaw, relatedRaw string
-				require.NoError(t, db.QueryRow(`SELECT actor_id,home_organization_id,target_organization_id,root_owner_user_id,effects::text,related_explicit_events::text FROM user_cmnr_delete_audit_events WHERE root_type='contact_method'`).Scan(&actor, &home, &target, &owner, &effectsRaw, &relatedRaw))
+				require.NoError(t, db.QueryRow(`SELECT actor_id,home_organization_id,target_organization_id,root_owner_user_id,effects::text,related_explicit_events::text FROM user_cmnr_delete_audit_events WHERE root_type='contact_method' AND record_kind='success_witness'`).Scan(&actor, &home, &target, &owner, &effectsRaw, &relatedRaw))
 				require.Equal(t, cmnrUser("alice"), actor)
 				require.Equal(t, actor, owner)
 				require.Equal(t, harness.SmokeOrganizationID, home)
@@ -82,8 +103,8 @@ func TestCMNRDeleteAuditSignedHTTPB2AndHistory(t *testing.T) {
 					switch e.ResourceType {
 					case "auth_subject":
 						require.Equal(t, subjectID, *e.ResourceNumericID)
-						require.Equal(t, cmnrUser("bob"), e.OwnerUserID.String())
-						require.Equal(t, cmnrUser("org-b"), e.TargetOrganizationID.String())
+						require.Equal(t, actorID, e.OwnerUserID.String())
+						require.Equal(t, home, e.TargetOrganizationID.String())
 					case "notification_rule":
 						require.NotEqual(t, f.nr[0], e.ResourceUUID.String())
 					}
@@ -91,10 +112,10 @@ func TestCMNRDeleteAuditSignedHTTPB2AndHistory(t *testing.T) {
 				require.Equal(t, map[string]int{"notification_rule": 2, "auth_subject": 1, "user_status_contact_setting": 1}, counts)
 				var related []audit.RelatedExplicitEvent
 				require.NoError(t, json.Unmarshal([]byte(relatedRaw), &related))
-				require.Len(t, related, 1)
-				var relatedRoot string
-				require.NoError(t, db.QueryRow(`SELECT root_id FROM user_cmnr_delete_audit_events WHERE event_id=$1`, related[0].EventID).Scan(&relatedRoot))
-				require.Equal(t, f.nr[0], relatedRoot)
+				require.Empty(t, related, "the earlier NR operation belongs to a different transaction")
+				require.EqualValues(t, 1, sd8Scalar(t, h, `SELECT count(*) FROM user_cmnr_delete_audit_events WHERE root_id=$1 AND root_owner_user_id=$2 AND actor_id=$2 AND record_kind='success_witness'`, f.nr[0], actorID))
+				require.Zero(t, serviceManagementCount(t, h, "user_contact_methods", f.cm[0]))
+				require.Zero(t, serviceManagementCount(t, h, "user_notification_rules", f.nr[0]))
 				before := cmnrAuditRows(t, h)
 				require.NotContains(t, before, "SYNTHETIC_")
 				require.NotContains(t, before, "@example.invalid")
@@ -127,17 +148,37 @@ func TestCMNRDeleteAuditPlatformAttributionAndMixedTransaction(t *testing.T) {
 			_, err = db.Exec(`INSERT INTO services(id,name,escalation_policy_id,organization_id) VALUES($1,'SD2 service',$2,$3)`, svc, ep, harness.SmokeOrganizationID)
 			require.NoError(t, err)
 			q := fmt.Sprintf(`mutation{deleteAll(input:[{type:contactMethod,id:%q},{type:notificationRule,id:%q},{type:contactMethod,id:%q},{type:service,id:%q}])}`, f.cm[3], f.nr[1], f.cm[0], svc)
-			r := h.GraphQLQueryUserT(t, harness.DefaultGraphQLAdminUserID, q)
+			actorID := harness.DefaultGraphQLAdminUserID
+			before := cmnrSnapshot(t, db)
+			r := h.GraphQLQueryUserT(t, actorID, q)
+			require.NotEmpty(t, r.Errors)
+			require.Equal(t, "DELETION_UNAVAILABLE", r.Errors[0].Extensions.Code)
+			require.Equal(t, before, cmnrSnapshot(t, db))
+			require.Zero(t, cmnrAuditCount(t, h, "success_witness"))
+			require.Zero(t, sd1Count(t, h, "committed"))
+			require.Equal(t, 1, serviceManagementCount(t, h, "services", svc))
+
+			for _, operation := range []struct {
+				mutation, preview string
+				ids               []string
+			}{
+				{"contactMethod", "CONTACT_METHOD", []string{f.cm[3], f.cm[0]}},
+				{"notificationRule", "NOTIFICATION_RULE", []string{f.nr[1]}},
+				{"service", "SERVICE", []string{svc}},
+			} {
+				q := nativeConfirmedQuery(t, h, actorID, operation.preview, operation.ids, nativeDelete(operation.mutation, operation.ids...))
+				r = h.GraphQLQueryUserT(t, actorID, q)
+				require.Empty(t, r.Errors)
+			}
 			require.Empty(t, r.Errors)
 			require.Equal(t, 3, cmnrAuditCount(t, h, "success_witness"))
 			var actors, attempts, requests, executions int
-			require.NoError(t, db.QueryRow(`SELECT count(DISTINCT actor_id),count(DISTINCT attempt_id),count(DISTINCT request_id),count(DISTINCT execution_id) FROM user_cmnr_delete_audit_events`).Scan(&actors, &attempts, &requests, &executions))
+			require.NoError(t, db.QueryRow(`SELECT count(DISTINCT actor_id),count(DISTINCT attempt_id),count(DISTINCT request_id),count(DISTINCT execution_id) FROM user_cmnr_delete_audit_events WHERE root_type='contact_method' AND record_kind='success_witness'`).Scan(&actors, &attempts, &requests, &executions))
 			require.Equal(t, []int{1, 1, 1, 1}, []int{actors, attempts, requests, executions})
-			var same bool
-			require.NoError(t, db.QueryRow(`SELECT bool_and(s.attempt_id=c.attempt_id AND s.request_id=c.request_id) FROM service_delete_audit_events s CROSS JOIN user_cmnr_delete_audit_events c`).Scan(&same))
-			require.True(t, same)
+			require.Equal(t, 1, sd1Count(t, h, "committed"))
+			require.Zero(t, serviceManagementCount(t, h, "services", svc))
 			var actor, actorHome, owner, target, role string
-			require.NoError(t, db.QueryRow(`SELECT actor_id,home_organization_id,root_owner_user_id,target_organization_id,organization_role FROM user_cmnr_delete_audit_events WHERE root_id=$1`, f.cm[3]).Scan(&actor, &actorHome, &owner, &target, &role))
+			require.NoError(t, db.QueryRow(`SELECT actor_id,home_organization_id,root_owner_user_id,target_organization_id,organization_role FROM user_cmnr_delete_audit_events WHERE root_id=$1 AND record_kind='success_witness'`, f.cm[3]).Scan(&actor, &actorHome, &owner, &target, &role))
 			require.Equal(t, harness.DefaultGraphQLAdminUserID, actor)
 			require.Equal(t, cmnrUser("bob"), owner)
 			require.Equal(t, cmnrUser("org-b"), target)
@@ -287,22 +328,54 @@ func TestCMNRDeleteAuditMixedFailureAtomicity(t *testing.T) {
 			require.NoError(t, err)
 			_, err = db.Exec(`INSERT INTO services(id,name,escalation_policy_id,organization_id) VALUES($1,'SD2 mixed service',$2,$3)`, svc, ep, harness.SmokeOrganizationID)
 			require.NoError(t, err)
-			_, err = db.Exec(`CREATE FUNCTION sd2_mixed_fault() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF NEW.outcome='committed' THEN RAISE EXCEPTION 'SYNTHETIC_MIXED_SECRET'; END IF; RETURN NEW; END $$; CREATE TRIGGER sd2_mixed_fault BEFORE INSERT ON ` + table + ` FOR EACH ROW EXECUTE FUNCTION sd2_mixed_fault()`)
+			when := "NEW.outcome='committed'"
+			if table == "user_cmnr_delete_audit_events" {
+				when = "NEW.record_kind='success_witness'"
+			}
+			_, err = db.Exec(`CREATE SEQUENCE sd2_audit_visits;
+CREATE FUNCTION sd2_mixed_fault() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN
+IF nextval('sd2_audit_visits')=2 THEN RAISE EXCEPTION 'SYNTHETIC_MIXED_SECRET'; END IF;
+RETURN NEW; END $$; CREATE TRIGGER sd2_mixed_fault BEFORE INSERT ON ` + table + ` FOR EACH ROW WHEN(` + when + `) EXECUTE FUNCTION sd2_mixed_fault()`)
 			require.NoError(t, err)
 			q := fmt.Sprintf(`mutation{deleteAll(input:[{type:service,id:%q},{type:contactMethod,id:%q},{type:notificationRule,id:%q}])}`, svc, f.cm[0], f.nr[0])
 			r := h.GraphQLQueryUserT(t, harness.DefaultGraphQLAdminUserID, q)
 			require.NotEmpty(t, r.Errors)
+			require.Equal(t, "DELETION_UNAVAILABLE", r.Errors[0].Extensions.Code)
 			require.Equal(t, before, cmnrSnapshot(t, db))
 			require.Zero(t, cmnrAuditCount(t, h, "success_witness"))
-			var services, successes, observations int
-			require.NoError(t, db.QueryRow(`SELECT (SELECT count(*) FROM services WHERE id=$1),(SELECT count(*) FROM service_delete_audit_events WHERE outcome='committed'),(SELECT count(*) FROM service_delete_audit_events WHERE reason_code='audit_write_failed')`, svc).Scan(&services, &successes, &observations))
-			require.Equal(t, 1, services)
-			require.Zero(t, successes)
-			require.Equal(t, 1, observations)
-			require.Equal(t, 2, cmnrAuditCount(t, h, "attempt_observation"))
-			var same bool
-			require.NoError(t, db.QueryRow(`SELECT bool_and(s.attempt_id=c.attempt_id AND s.request_id=c.request_id AND s.outcome=c.outcome AND c.reason_code='audit_write_failed') FROM service_delete_audit_events s CROSS JOIN user_cmnr_delete_audit_events c`).Scan(&same))
-			require.True(t, same)
+			require.Zero(t, sd1Count(t, h, "committed"))
+			require.Zero(t, sd8Scalar(t, h, `SELECT is_called::int FROM sd2_audit_visits`))
+			require.Equal(t, 1, serviceManagementCount(t, h, "services", svc))
+
+			kind, preview, ids := "contactMethod", "CONTACT_METHOD", []string{f.cm[0], f.cm[3]}
+			if table == "service_delete_audit_events" {
+				second := uuid.NewString()
+				sd8Exec(t, h, `INSERT INTO services(id,name,escalation_policy_id,organization_id) VALUES($1,'SD2 second service',$2,$3)`, second, ep, harness.SmokeOrganizationID)
+				kind, preview, ids = "service", "SERVICE", []string{svc, second}
+			}
+			actor := harness.DefaultGraphQLAdminUserID
+			q = nativeConfirmedQuery(t, h, actor, preview, ids, nativeDelete(kind, ids...))
+			var observed func()
+			if kind == "service" {
+				observed = h.ExpectBackendError("service.delete transaction failed")
+			}
+			r = h.GraphQLQueryUserT(t, actor, q)
+			if observed != nil {
+				observed()
+			}
+			require.NotEmpty(t, r.Errors)
+			require.EqualValues(t, 2, sd8Scalar(t, h, `SELECT last_value FROM sd2_audit_visits`))
+			require.Equal(t, before, cmnrSnapshot(t, db))
+			require.Zero(t, cmnrAuditCount(t, h, "success_witness"))
+			require.Zero(t, sd1Count(t, h, "committed"))
+			if kind == "service" {
+				for _, id := range ids {
+					require.Equal(t, 1, serviceManagementCount(t, h, "services", id))
+				}
+			}
+			require.EqualValues(t, 2, sd8Scalar(t, h, `SELECT count(*) FROM `+table+` WHERE reason_code='audit_write_failed'`))
+			require.EqualValues(t, 1, sd8Scalar(t, h, `SELECT count(DISTINCT ROW(attempt_id,request_id)) FROM `+table+` WHERE reason_code='audit_write_failed'`))
+			require.NotContains(t, cmnrAuditRows(t, h)+sd1Rows(t, h), "SYNTHETIC_MIXED_SECRET")
 		})
 	}
 }
@@ -315,31 +388,24 @@ func TestCMNRDeleteAuditStoreOwnershipAndNoop(t *testing.T) {
 	require.NoError(t, err)
 	tx, err := db.BeginTx(t.Context(), nil)
 	require.NoError(t, err)
-	result, err := stores.cm.DeleteForAuditTx(cmnrHuman(t, h, "alice"), tx, f.cm[0], f.cm[0], uuid.NewString())
-	require.NoError(t, err)
-	require.Len(t, result.Targets, 1)
-	require.True(t, result.Targets[0].Deleted)
+	_, err = stores.cm.DeleteForAuditTx(cmnrHuman(t, h, "alice"), tx, f.cm[0], f.cm[0], uuid.NewString())
+	smokeDeletionCode(t, err, ds.DeletionUnavailable)
 	require.NoError(t, tx.Rollback())
 	require.Zero(t, cmnrAuditCount(t, h, "success_witness"))
+	require.Equal(t, 1, serviceManagementCount(t, h, "user_contact_methods", f.cm[0]))
 	for _, ids := range [][]string{nil, {uuid.NewString()}, {f.cm[0], f.cm[0]}} {
-		var input []string
-		for _, id := range ids {
-			input = append(input, fmt.Sprintf(`{type:contactMethod,id:%q}`, id))
+		query := nativeDelete("contactMethod", ids...)
+		if len(ids) == 2 {
+			query = nativeConfirmedQuery(t, h, cmnrUser("alice"), "CONTACT_METHOD", ids[:1], query)
 		}
-		r := h.GraphQLQueryUserT(t, cmnrUser("alice"), `mutation{deleteAll(input:[`+strings.Join(input, ",")+`])}`)
+		r := h.GraphQLQueryUserT(t, cmnrUser("alice"), query)
 		require.Empty(t, r.Errors)
 	}
 	require.Equal(t, 1, cmnrAuditCount(t, h, "success_witness"))
 	q := strings.Repeat(fmt.Sprintf(`{type:contactMethod,id:%q},`, f.cm[1]), 51)
 	r := h.GraphQLQueryUserT(t, cmnrUser("alice"), `mutation{deleteAll(input:[`+q+`])}`)
 	require.NotEmpty(t, r.Errors)
-	// Source-less legacy callers keep their original unaudited Store path.
-	err = stores.cm.Delete(permission.UserContext(t.Context(), cmnrUser("alice"), permission.RoleUser), db, f.cm[1])
-	require.NoError(t, err)
-	require.Equal(t, 1, cmnrAuditCount(t, h, "success_witness"))
-	var count int
-	require.NoError(t, db.QueryRow(`SELECT count(*) FROM user_contact_methods WHERE id=$1`, f.cm[1]).Scan(&count))
-	require.Zero(t, count)
+	require.Equal(t, 1, serviceManagementCount(t, h, "user_contact_methods", f.cm[1]))
 }
 
 // These constructors use the production Stores, with no backend/interface mock.

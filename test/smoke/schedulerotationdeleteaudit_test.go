@@ -89,10 +89,27 @@ func TestSRDeleteAuditDetailedEffectsHTTP(t *testing.T) {
 			_, err := db.Exec(`INSERT INTO escalation_policy_actions(id,escalation_policy_step_id,user_id) VALUES($1,$2,$3)`, untouched, step, h.UUID("user-a"))
 			require.NoError(t, err)
 			user := h.UUID("user-a")
-			expected := map[string]string{sraudit.Rule: rule, sraudit.Action: action}
+			expected := map[string]string{sraudit.Rule: rule}
 			var favorite int64
 			require.NoError(t, db.QueryRow(`INSERT INTO user_favorites(user_id,tgt_`+typ+`_id) VALUES($1,$2) RETURNING id`, user, root).Scan(&favorite))
+			query := sd6Query(typ, []string{root, root})
+			preview, response := nativePreview(t, h, user, strings.ToUpper(typ), []string{root}, 100, "")
+			require.Empty(t, response.Errors)
+			require.True(t, preview.Complete)
+			require.False(t, preview.CanProceed)
+			rejected := stepOrganizationQuery(t, h, nativeWithConfirmation(query, preview.ImpactVersion))
+			require.NotEmpty(t, rejected.Errors)
+			require.Equal(t, "DELETION_BLOCKED", rejected.Errors[0].Extensions["code"])
+			require.Zero(t, sd6Count(t, h))
+			require.Equal(t, 1, serviceManagementCount(t, h, typ+"s", root))
+			require.Equal(t, 1, serviceManagementCount(t, h, "schedule_rules", rule))
+			require.Equal(t, 1, serviceManagementCount(t, h, "escalation_policy_actions", action))
+
+			// Only the following fixture setup removes the incoming blockers.
+			// The native mutation still has to delete all supported owned effects.
+			sd8Exec(t, h, `DELETE FROM escalation_policy_actions WHERE id=$1`, action)
 			if typ == sraudit.Rotation {
+				sd8Exec(t, h, `DELETE FROM schedule_rules WHERE id=$1`, rule)
 				for i := 0; i < 2; i++ {
 					id := uuid.NewString()
 					_, err = db.Exec(`INSERT INTO rotation_participants(id,rotation_id,user_id) VALUES($1,$2,$3)`, id, r, user)
@@ -103,18 +120,33 @@ func TestSRDeleteAuditDetailedEffectsHTTP(t *testing.T) {
 				_, err = db.Exec(`INSERT INTO user_overrides(id,tgt_schedule_id,add_user_id,start_time,end_time) VALUES($1,$2,$3,'2020-01-01','2020-01-02')`, override, s, user)
 				require.NoError(t, err)
 				expected[sraudit.Override] = override
-				_, err = db.Exec(`INSERT INTO schedule_on_call_users(schedule_id,user_id,start_time,end_time) VALUES($1,$2,'2020-01-01','2020-01-02'),($1,$2,'2020-01-02',NULL)`, s, user)
-				require.NoError(t, err)
 				channel := uuid.NewString()
 				_, err = db.Exec(`INSERT INTO notification_channels(id,name,type,value) VALUES($1,'SYNTHETIC_PRIVATE','WEBHOOK','https://synthetic.invalid/SYNTHETIC_DEST')`, channel)
 				require.NoError(t, err)
-				data := fmt.Sprintf(`{"V1":{"TemporarySchedules":[{"Start":"2020-01-01T00:00:00Z","End":"2020-01-02T00:00:00Z","Shifts":[{"UserID":%q,"Start":"2020-01-01T00:00:00Z","End":"2020-01-02T00:00:00Z"},{"UserID":%q,"Start":"2020-01-01T00:00:00Z","End":"2020-01-02T00:00:00Z"}]}],"OnCallNotificationRules":[{"ID":%q,"ChannelID":%q,"Time":"12:30","WeekdayFilter":"1010101","NextNotification":"SYNTHETIC_PRIVATE"}],"future":"SYNTHETIC_PRIVATE"},"future":"SYNTHETIC_PRIVATE"}`, user, user, s+":1", channel)
+				data := fmt.Sprintf(`{"V1":{"TemporarySchedules":[{"Start":"2020-01-01T00:00:00Z","End":"2020-01-02T00:00:00Z","Shifts":[{"UserID":%q,"Start":"2020-01-01T00:00:00Z","End":"2020-01-02T00:00:00Z"},{"UserID":%q,"Start":"2020-01-01T00:00:00Z","End":"2020-01-02T00:00:00Z"}]}],"OnCallNotificationRules":[{"ID":%q,"ChannelID":%q,"Time":"12:30","WeekdayFilter":"1010101","NextNotification":"2020-01-01T12:30:00Z"}]}}`, user, user, s+":1", channel)
 				_, err = db.Exec(`INSERT INTO schedule_data(schedule_id,data) VALUES($1,$2::jsonb)`, s, data)
 				require.NoError(t, err)
+				channelRefusal := stepOrganizationQuery(t, h, query)
+				require.NotEmpty(t, channelRefusal.Errors)
+				require.Equal(t, "DELETION_UNAVAILABLE", channelRefusal.Errors[0].Extensions["code"])
+				require.Zero(t, sd6Count(t, h))
+				require.Equal(t, 1, serviceManagementCount(t, h, "schedule_rules", rule))
+				require.EqualValues(t, 1, sd8Scalar(t, h, `SELECT count(*) FROM schedule_data WHERE schedule_id=$1`, s))
+				sd8Exec(t, h, `UPDATE schedule_data SET data=jsonb_set(data,'{V1,OnCallNotificationRules}','[]') WHERE schedule_id=$1`, s)
+				sd8Exec(t, h, `INSERT INTO schedule_on_call_users(schedule_id,user_id,start_time,end_time) VALUES($1,$2,'2020-01-01','2020-01-02'),($1,$2,'2020-01-02',NULL)`, s, user)
+				history := stepOrganizationQuery(t, h, query)
+				require.NotEmpty(t, history.Errors)
+				require.Equal(t, "DELETION_UNAVAILABLE", history.Errors[0].Extensions["code"])
+				require.Zero(t, sd6Count(t, h))
+				require.EqualValues(t, 2, sd8Scalar(t, h, `SELECT count(*) FROM schedule_on_call_users WHERE schedule_id=$1`, s))
+				require.Equal(t, 1, serviceManagementCount(t, h, "schedule_rules", rule))
+				sd8Exec(t, h, `DELETE FROM schedule_on_call_users WHERE schedule_id=$1`, s)
 			}
-			response := stepOrganizationQuery(t, h, sd6Query(typ, []string{root, root}))
-			require.Empty(t, response.Errors)
+			query = nativeConfirmedQuery(t, h, user, strings.ToUpper(typ), []string{root}, query)
+			confirmed := stepOrganizationQuery(t, h, query)
+			require.Empty(t, confirmed.Errors)
 			require.Equal(t, 1, sd6Count(t, h))
+			require.Zero(t, serviceManagementCount(t, h, typ+"s", root))
 			effects := sd6Effects(t, h, root)
 			counts := map[string]int{}
 			for _, f := range effects {
@@ -132,21 +164,19 @@ func TestSRDeleteAuditDetailedEffectsHTTP(t *testing.T) {
 					require.Equal(t, s, f.Rule.ScheduleID.String())
 					require.Equal(t, r, f.Rule.TargetID.String())
 				}
-				if f.Action != nil {
-					require.Equal(t, step, f.Action.StepID.String())
-					require.Equal(t, policy, f.Action.PolicyID.String())
-				}
 			}
-			require.Equal(t, 1, counts[sraudit.Rule])
-			require.Equal(t, 1, counts[sraudit.Action])
+			require.Zero(t, counts[sraudit.Action])
 			require.Equal(t, 1, counts[sraudit.Favorite])
 			if typ == sraudit.Schedule {
-				require.Len(t, effects, 10)
+				require.Len(t, effects, 6)
+				require.Equal(t, 1, counts[sraudit.Rule])
 				require.Equal(t, 2, counts[sraudit.FixedShift])
-				require.Equal(t, 2, counts[sraudit.History])
+				require.Zero(t, serviceManagementCount(t, h, "schedule_rules", rule))
+				require.Zero(t, sd8Scalar(t, h, `SELECT count(*) FROM schedule_data WHERE schedule_id=$1`, s))
 				require.Equal(t, 1, serviceManagementCount(t, h, "rotations", r))
 			} else {
-				require.Len(t, effects, 5)
+				require.Len(t, effects, 3)
+				require.Zero(t, counts[sraudit.Rule])
 				require.Equal(t, 2, counts[sraudit.Participant])
 				var state []byte
 				require.NoError(t, db.QueryRow(`SELECT before_state FROM schedule_rotation_delete_audit_events WHERE root_id=$1`, root).Scan(&state))

@@ -18,6 +18,7 @@ import (
 	"github.com/target/goalert/engine/escalationmanager"
 	"github.com/target/goalert/engine/npcyclemanager"
 	"github.com/target/goalert/engine/schedulemanager"
+	"github.com/target/goalert/internal/scheduledataref"
 	"github.com/target/goalert/organization"
 	"github.com/target/goalert/permission"
 	"github.com/target/goalert/test/smoke/harness"
@@ -435,11 +436,18 @@ func TestStaffingScheduleNotificationChannel(t *testing.T) {
 	}))
 	ch := uuid.NewString()
 	recipientExec(t, db, `INSERT INTO notification_channels(id,name,type,value) VALUES($1,'Synthetic schedule channel','WEBHOOK',$2)`, ch, sink.URL)
-	data := fmt.Sprintf(`{"V1":{"OnCallNotificationRules":[{"ChannelID":%q}]}}`, ch)
-	recipientExec(t, db, `INSERT INTO schedule_data(schedule_id,data) VALUES($1,$2) ON CONFLICT(schedule_id) DO UPDATE SET data=$2`, h.UUID("sched-a"), data)
-	recipientExec(t, db, `INSERT INTO schedule_on_call_users(schedule_id,user_id) VALUES($1,$2) ON CONFLICT DO NOTHING`, h.UUID("sched-a"), h.UUID("target"))
+	scheduleID := h.UUID("sched-a")
+	legacy := fmt.Sprintf(`{"V1":{"OnCallNotificationRules":[{"ChannelID":%q}]}}`, ch)
+	recipientExec(t, db, `INSERT INTO schedule_data(schedule_id,data) VALUES($1,$2) ON CONFLICT(schedule_id) DO UPDATE SET data=$2`, scheduleID, legacy)
+	recipientExec(t, db, `INSERT INTO schedule_on_call_users(schedule_id,user_id) VALUES($1,$2) ON CONFLICT DO NOTHING`, scheduleID, h.UUID("target"))
 	sm, err := schedulemanager.NewDB(staffingContext(t), db)
 	t1RequireOK(t, err)
+	err = sm.UpdateAll(staffingContext(t))
+	require.True(t, errors.Is(err, scheduledataref.ErrInvalid), "legacy ScheduleData must fail reference validation")
+	require.Zero(t, staffingCount(t, db, `SELECT count(*) FROM outgoing_messages WHERE schedule_id=$1 AND channel_id=$2`, scheduleID, ch))
+
+	data := fmt.Sprintf(`{"V1":{"TemporarySchedules":[],"OnCallNotificationRules":[{"ID":%q,"ChannelID":%q}]}}`, scheduleID+":0", ch)
+	recipientExec(t, db, `UPDATE schedule_data SET data=$2 WHERE schedule_id=$1`, scheduleID, data)
 	t1RequireOK(t, sm.UpdateAll(staffingContext(t)))
 	require.Equal(t, 1, staffingCount(t, db, `SELECT count(*) FROM outgoing_messages WHERE schedule_id=$1 AND channel_id=$2 AND message_type='schedule_on_call_notification'`, h.UUID("sched-a"), ch))
 	t1RequireOK(t, h.App().Engine.Resume(t.Context()))

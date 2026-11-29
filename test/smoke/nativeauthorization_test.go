@@ -51,6 +51,26 @@ func nativeConfirmedQuery(t *testing.T, h *harness.Harness, actor, kind string, 
 	require.Empty(t, response.Errors)
 	require.True(t, preview.Complete)
 	require.True(t, preview.CanProceed)
+	require.NotEmpty(t, preview.ImpactVersion)
+	seen := make(map[string]bool)
+	page := preview
+	for {
+		for _, edge := range page.Impacts.Edges {
+			require.False(t, seen[edge.Node.EdgeID], "duplicate impact in deletion preview")
+			seen[edge.Node.EdgeID] = true
+		}
+		if !page.Impacts.PageInfo.HasNextPage {
+			break
+		}
+		cursor := page.Impacts.PageInfo.EndCursor
+		require.NotNil(t, cursor)
+		require.NotEmpty(t, *cursor)
+		page, response = nativePreview(t, h, actor, kind, ids, 100, *cursor)
+		require.Empty(t, response.Errors)
+		require.True(t, page.Complete)
+		require.True(t, page.CanProceed)
+		require.Equal(t, preview.ImpactVersion, page.ImpactVersion)
+	}
 	return nativeWithConfirmation(mutation, preview.ImpactVersion)
 }
 

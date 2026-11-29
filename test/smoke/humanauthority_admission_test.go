@@ -139,9 +139,28 @@ func TestHumanAuthoritySignedHTTPAdmission(t *testing.T) {
 				before, auditBefore := a12BusinessSnapshot(t, f), a12AuditSnapshot(t, f)
 				for _, query := range operations[:11] {
 					query = strings.ReplaceAll(query, f.h.UUID("spare"), id)
-					authorityDenied(t, a12Call(t, f, "valid-Default-self-sensitive-denied", actor, query, nil))
+					r := a12Call(t, f, "valid-Default-self-sensitive-denied", actor, query, nil)
+					nativeDelete := strings.Contains(query, "{type:user,") || strings.Contains(query, "{type:contactMethod,")
+					if (actor == "pd0" || actor == "pdm") && nativeDelete {
+						require.Equal(t, http.StatusOK, r.Status)
+						require.Len(t, r.Errors, 1)
+						require.Equal(t, "deletion safety is unavailable", r.Errors[0]["message"])
+						require.Equal(t, map[string]any{"code": "DELETION_UNAVAILABLE"}, r.Errors[0]["extensions"])
+					} else {
+						authorityDenied(t, r)
+					}
 					require.Equal(t, before, a12BusinessSnapshot(t, f))
 					require.Equal(t, auditBefore, a12AuditSnapshot(t, f))
+				}
+				if actor == "pd0" || actor == "pdm" {
+					for _, kind := range []struct{ root, fixture string }{{"contactMethod", "authority-cm-"}, {"notificationRule", "authority-nr-"}} {
+						query := nativeDelete(kind.root, f.h.UUID(kind.fixture+actor))
+						r := a12Call(t, f, "valid-Default-self-sensitive-denied", actor, query, nil)
+						require.Len(t, r.Errors, 1)
+						require.Equal(t, map[string]any{"code": "DELETION_UNAVAILABLE"}, r.Errors[0]["extensions"])
+						require.Equal(t, before, a12BusinessSnapshot(t, f))
+						require.Equal(t, auditBefore, a12AuditSnapshot(t, f))
+					}
 				}
 			}
 			for _, scenario := range []string{"assignment-missing", "assignment-contradictory", "authority-read-error"} {
