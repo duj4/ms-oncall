@@ -30,8 +30,8 @@ type Store struct {
 
 	lock *sql.Stmt
 
-	findUOUpdate             *sql.Stmt
-	findScheduleOrganization *sql.Stmt
+	findUOUpdate       *sql.Stmt
+	findScopedSchedule *sql.Stmt
 }
 
 // NewStore initializes a new DB using an existing sql connection.
@@ -44,7 +44,7 @@ func NewStore(ctx context.Context, db *sql.DB) (*Store, error) {
 		lock: p.P(`LOCK user_overrides IN EXCLUSIVE MODE`),
 		// Authorization must not lock the Schedule: Schedule deletion takes its
 		// row lock before cascading to user_overrides.
-		findScheduleOrganization: p.P(`select organization_id from schedules where id = $1 and organization_id = $2`),
+		findScopedSchedule: p.P(`select id, organization_id from schedules where id = $1 and organization_id = $2`),
 
 		findUOUpdate: p.P(`
 		select
@@ -274,6 +274,12 @@ func (s *Store) CreateUserOverrideTx(ctx context.Context, tx *sql.Tx, o *UserOve
 // CreateUserOverrideTxScoped checks Schedule ownership in the same transaction,
 // after local validation and before insertion can expose conflict state.
 func (s *Store) CreateUserOverrideTxScoped(ctx context.Context, tx *sql.Tx, o *UserOverride, organizationID *uuid.UUID) (*UserOverride, error) {
+	return s.CreateUserOverrideForAuditTx(ctx, tx, o, organizationID, nil)
+}
+
+// CreateUserOverrideForAuditTx synchronously observes a Schedule verified by
+// the scoped lookup before validating participants or inserting the override.
+func (s *Store) CreateUserOverrideForAuditTx(ctx context.Context, tx *sql.Tx, o *UserOverride, organizationID *uuid.UUID, observe func(scheduleID, organizationID uuid.UUID)) (*UserOverride, error) {
 	err := permission.LimitCheckAny(ctx, permission.User, permission.Admin)
 	if err != nil {
 		return nil, err
@@ -312,13 +318,16 @@ func (s *Store) CreateUserOverrideTxScoped(ctx context.Context, tx *sql.Tx, o *U
 			}
 			// Both identity and parent lookups are non-locking. Insertion still
 			// enforces FKs and checks conflicts only after parent authorization.
-			var parentOrganizationID uuid.UUID
-			err := tx.StmtContext(ctx, s.findScheduleOrganization).QueryRowContext(ctx, schedTgt, scope).Scan(&parentOrganizationID)
+			var scheduleID, parentOrganizationID uuid.UUID
+			err := tx.StmtContext(ctx, s.findScopedSchedule).QueryRowContext(ctx, schedTgt, scope).Scan(&scheduleID, &parentOrganizationID)
 			if errors.Is(err, sql.ErrNoRows) {
 				return validation.NewFieldError("TargetID", "schedule does not exist")
 			}
 			if err != nil {
 				return err
+			}
+			if observe != nil {
+				observe(scheduleID, parentOrganizationID)
 			}
 			if err := s.validateUserReferences(ctx, tx, n, parentOrganizationID); err != nil {
 				return err

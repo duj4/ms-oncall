@@ -197,12 +197,15 @@ func (m *Mutation) CreateEscalationPolicyStep(ctx context.Context, input graphql
 			if err != nil {
 				return err
 			}
-			_, err := m.PolicyStore.FindOnePolicyTx(ctx, tx, s.PolicyID, organizationID)
+			parent, err := m.PolicyStore.FindOnePolicyTx(ctx, tx, s.PolicyID, organizationID)
 			if errors.Is(err, sql.ErrNoRows) {
 				return validation.NewFieldError("EscalationPolicyID", "does not exist")
 			}
 			if err != nil {
 				return err
+			}
+			target.failure = productaudit.Target{
+				ParentID: uuid.MustParse(parent.ID), OrganizationID: parent.OrganizationID,
 			}
 		}
 		if organizationID != nil {

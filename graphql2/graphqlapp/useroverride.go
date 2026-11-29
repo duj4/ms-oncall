@@ -95,7 +95,9 @@ func (m *Mutation) CreateUserOverride(ctx context.Context, input graphql2.Create
 	}
 	err = withProductAuditTx(ctx, m.DB, productaudit.UserOverrideCreate, func(ctx context.Context, tx *sql.Tx, target *productAuditTarget) error {
 		var err error
-		u, err = m.OverrideStore.CreateUserOverrideTxScoped(ctx, tx, u, organizationID)
+		u, err = m.OverrideStore.CreateUserOverrideForAuditTx(ctx, tx, u, organizationID, func(scheduleID, orgID uuid.UUID) {
+			target.failure = productaudit.Target{ParentID: scheduleID, OrganizationID: orgID}
+		})
 		if err != nil {
 			return err
 		}
