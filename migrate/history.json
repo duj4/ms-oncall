@@ -2252,6 +2252,35 @@
           "sha256": "515ab3df1446babfd63c0b7c2e3fcc51fe8c1d3681c19dc9b735c3671a9009f1"
         }
       ]
+    },
+    {
+      "id": "ms-oncall-d09-t2-product-audit-impl1",
+      "first_position": 310,
+      "provenance": "MS_ONCALL",
+      "source": {
+        "kind": "MS_ONCALL_CHECKPOINT_BASE",
+        "repository": "https://github.com/duj4/ms-oncall",
+        "checkpoint": "D09-T2-PRODUCT-AUDIT-IMPL1",
+        "base_commit": "d42d2c01041ac9121687afe17957556fae46a8f1",
+        "base_tree": "76d5de1401de646942bee7302452501d757c48c8",
+        "authorization_repository": "https://github.com/duj4/ms-oncall-project",
+        "authorization_commit": "18f533d96923c4820e2b9efd9f7ec1621d95d220",
+        "authorization_tree": "0bec63b484501167ed131b456821df99d69668b8"
+      },
+      "depends_on": {
+        "bundle_id": "ms-oncall-oncall-json-update-audit-d09-contract-impl1",
+        "migration_id": "20261118220819-oncall-json-update-audit-v1.sql",
+        "sha256": "515ab3df1446babfd63c0b7c2e3fcc51fe8c1d3681c19dc9b735c3671a9009f1",
+        "evidence": "DIRECT_OWNER_D09_T2_PRODUCT_AUDIT_IMPL1_APPEND_AFTER_EXACT_POSITION_309"
+      },
+      "adaptation_evidence": "D09_APPROVED_PRODUCT_AUDIT_TYPED_ATOMIC_MUTATION_WITNESSES",
+      "entries": [
+        {
+          "id": "20261129115415-product-audit-v1.sql",
+          "original_id": "20261129115415-product-audit-v1.sql",
+          "sha256": "b0b056ae987cb14b8fa02cc6b36ba255b0d13b34bd429a6a5dcc4b6a83b55945"
+        }
+      ]
     }
   ]
 }

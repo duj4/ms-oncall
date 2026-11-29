@@ -54,7 +54,7 @@ func StabilizeIntegrationKey(ctx context.Context, tx *sql.Tx, raw []Selector) (c
 	// All three production log INSERT statements take KEY SHARE on the subject
 	// Key. Lock existing history against cleanup, then corroborate its real Alert
 	// and Service scope. No message, metadata, name or credential is projected.
-	logs, err := r.read(`SELECT l.id::text,COALESCE(l.alert_id::text,'') FROM public.alert_logs l JOIN public.integration_keys k ON k.id=l.sub_integration_key_id WHERE k.audit_resource_id=ANY($1::uuid[]) ORDER BY l.id LIMIT 10001 FOR SHARE OF l NOWAIT`, pq.Array(column(roots, 0)))
+	logs, err := r.read(`SELECT l.id::text,COALESCE(l.alert_id::text,'') FROM public.alert_logs l JOIN public.integration_keys k ON (k.id=l.sub_integration_key_id OR k.audit_resource_id=l.sub_integration_key_audit_id) WHERE k.audit_resource_id=ANY($1::uuid[]) ORDER BY l.id LIMIT 10001 FOR SHARE OF l NOWAIT`, pq.Array(column(roots, 0)))
 	if err != nil {
 		return ctx, nil, err
 	}

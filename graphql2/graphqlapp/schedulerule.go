@@ -10,6 +10,7 @@ import (
 	"github.com/target/goalert/graphql2"
 	"github.com/target/goalert/organization"
 	"github.com/target/goalert/permission"
+	"github.com/target/goalert/productaudit"
 	sraudit "github.com/target/goalert/schedule/deleteaudit"
 	"github.com/target/goalert/schedule/rule"
 	"github.com/target/goalert/validation"
@@ -135,6 +136,10 @@ func (m *Mutation) configureScheduleTarget(ctx context.Context, input graphql2.S
 		if event == nil && len(rules) > len(input.Rules) {
 			return previewUnavailable()
 		}
+		correlation := productaudit.CorrelationFor(ctx)
+		if event != nil {
+			correlation = productaudit.Correlation{RequestID: event.RequestID, AttemptID: event.AttemptID}
+		}
 		for ruleIndex, inputRule := range input.Rules {
 			r := rule.NewAlwaysActive(schedID, input.Target)
 			if inputRule.Start != nil {
@@ -146,15 +151,27 @@ func (m *Mutation) configureScheduleTarget(ctx context.Context, input graphql2.S
 			if inputRule.WeekdayFilter != nil {
 				r.WeekdayFilter = *inputRule.WeekdayFilter
 			}
+			op := productaudit.ScheduleRuleCreate
 			if ruleIndex < len(rules) {
 				r.ID = rules[ruleIndex].ID
 				err = errors.Wrap(m.RuleStore.UpdateTx(ctx, tx, r), "update rule")
+				op = productaudit.ScheduleRuleUpdate
 			} else {
-				_, err = m.RuleStore.CreateRuleTx(ctx, tx, r)
+				r, err = m.RuleStore.CreateRuleTx(ctx, tx, r)
 				err = errors.Wrap(err, "create rule")
 			}
 			if err != nil {
 				return err
+			}
+			if !permission.System(ctx) {
+				if err := productaudit.Committed(ctx, tx, op, correlation, productaudit.Target{
+					ID: uuid.MustParse(r.ID), ParentID: uuid.MustParse(sched.ID), OrganizationID: sched.OrganizationID,
+				}); err != nil {
+					if event != nil {
+						event.Outcome, event.Reason = "tx_failed", "audit_write_failed"
+					}
+					return err
+				}
 			}
 		}
 
@@ -185,6 +202,15 @@ func (m *Mutation) configureScheduleTarget(ctx context.Context, input graphql2.S
 		}
 		if len(assessment.removed) > 0 {
 			return assessment.finish(ctx, tx, event.Effects)
+		}
+		if event != nil && len(input.Rules) > 0 && !permission.System(ctx) {
+			kind := "user"
+			if input.Target.Type == assignment.TargetTypeRotation {
+				kind = "rotation"
+			}
+			return productaudit.Committed(ctx, tx, productaudit.ScheduleTargetUpdate, correlation, productaudit.Target{
+				ID: uuid.MustParse(input.Target.ID), ParentID: uuid.MustParse(sched.ID), OrganizationID: sched.OrganizationID, RelatedType: kind,
+			})
 		}
 		return nil
 	})

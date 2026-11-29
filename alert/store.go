@@ -10,6 +10,7 @@ import (
 	"github.com/target/goalert/alert/alertlog"
 	"github.com/target/goalert/gadb"
 	"github.com/target/goalert/permission"
+	"github.com/target/goalert/productaudit"
 	"github.com/target/goalert/util"
 	"github.com/target/goalert/util/log"
 	"github.com/target/goalert/util/sqlutil"
@@ -247,17 +248,19 @@ func (s *Store) canTouchAlert(ctx context.Context, alertID int) error {
 // An error will be returned if the alert is already closed, if the service is
 // in maintenance mode, there are no steps on the escalation policy, or if the
 // alert has already been escalated since the given time.
-func (s *Store) EscalateAsOf(ctx context.Context, id int, t time.Time) error {
+func (s *Store) EscalateAsOf(ctx context.Context, id int, t time.Time) (resultErr error) {
 	err := permission.LimitCheckAny(ctx, permission.System, permission.User)
 	if err != nil {
 		return err
 	}
 
-	tx, err := s.db.BeginTx(ctx, nil)
+	op := alertlog.ProductOperationFromContext(ctx)
+	ctx, attempt := s.productAttempt(ctx, op)
+	defer func() { resultErr = attempt.Finish(resultErr) }()
+	tx, err := attempt.Begin()
 	if err != nil {
 		return fmt.Errorf("begin tx: %w", err)
 	}
-	defer sqlutil.Rollback(ctx, "escalate alert", tx)
 
 	lck, err := gadb.New(tx).Alert_LockOneAlertService(ctx, int64(id))
 	if errors.Is(err, sql.ErrNoRows) {
@@ -303,10 +306,10 @@ func (s *Store) EscalateAsOf(ctx context.Context, id int, t time.Time) error {
 
 	err = s.logDB.LogTx(ctx, tx, id, alertlog.TypeEscalationRequest, nil)
 	if err != nil {
-		return fmt.Errorf("log escalation request: %w", err)
+		return productaudit.ErrUnavailable
 	}
 
-	err = tx.Commit()
+	err = attempt.Commit()
 	if err != nil {
 		return fmt.Errorf("commit tx: %w", err)
 	}
@@ -344,7 +347,7 @@ func (s *Store) EscalateManyScoped(ctx context.Context, alertIDs []int, organiza
 		}
 		return nil, err
 	}
-	err = s.EscalateAsOf(ctx, alertIDs[0], time.Time{})
+	err = s.EscalateAsOf(alertlog.WithProductOperation(ctx, alertlog.ProductEscalate), alertIDs[0], time.Time{})
 	if err != nil {
 		return nil, err
 	}
@@ -368,7 +371,7 @@ func (s *Store) UpdateStatusByService(ctx context.Context, serviceID string, sta
 
 // UpdateStatusByServiceScoped applies server-supplied Service Organization authority.
 // Nil preserves the existing non-human compatibility path.
-func (s *Store) UpdateStatusByServiceScoped(ctx context.Context, serviceID string, status Status, organizationID *uuid.UUID) error {
+func (s *Store) UpdateStatusByServiceScoped(ctx context.Context, serviceID string, status Status, organizationID *uuid.UUID) (resultErr error) {
 	err := permission.LimitCheckAny(ctx, permission.System, permission.Admin, permission.User)
 	if err != nil {
 		return err
@@ -384,13 +387,23 @@ func (s *Store) UpdateStatusByServiceScoped(ctx context.Context, serviceID strin
 		return err
 	}
 
-	tx, err := s.db.BeginTx(ctx, nil)
+	op := alertlog.ProductAcknowledgeService
+	if status == StatusClosed {
+		op = alertlog.ProductCloseService
+	}
+	ctx, attempt := s.productAttempt(ctx, op)
+	defer func() { resultErr = attempt.Finish(resultErr) }()
+	tx, err := attempt.Begin()
 	if err != nil {
 		return err
 	}
-	defer sqlutil.Rollback(ctx, "alert: update status by service", tx)
 
 	if err := s.checkServiceOrganization(ctx, tx, serviceID, organizationID); err != nil {
+		return err
+	}
+
+	err = gadb.New(tx).Alert_LockService(ctx, uuid.MustParse(serviceID))
+	if err != nil {
 		return err
 	}
 
@@ -398,15 +411,8 @@ func (s *Store) UpdateStatusByServiceScoped(ctx context.Context, serviceID strin
 	if status == StatusClosed {
 		t = alertlog.TypeClosed
 	}
-
-	err = s.logDB.LogServiceTx(ctx, tx, serviceID, t, nil)
-	if err != nil {
-		return err
-	}
-
-	err = gadb.New(tx).Alert_LockService(ctx, uuid.MustParse(serviceID))
-	if err != nil {
-		return err
+	if err := s.logDB.LogServiceTx(ctx, tx, serviceID, t, nil); err != nil {
+		return productaudit.ErrUnavailable
 	}
 
 	_, err = tx.StmtContext(ctx, s.updateByStatusAndService).ExecContext(ctx, serviceID, status)
@@ -417,7 +423,7 @@ func (s *Store) UpdateStatusByServiceScoped(ctx context.Context, serviceID strin
 		return err
 	}
 
-	err = tx.Commit()
+	err = attempt.Commit()
 	if err != nil {
 		return err
 	}
@@ -431,7 +437,7 @@ func (s *Store) UpdateManyAlertStatus(ctx context.Context, status Status, alertI
 
 // UpdateManyAlertStatusScoped applies server-supplied Service Organization authority.
 // Nil preserves the existing non-human compatibility path.
-func (s *Store) UpdateManyAlertStatusScoped(ctx context.Context, status Status, alertIDs []int, logMeta interface{}, organizationID *uuid.UUID) ([]int, error) {
+func (s *Store) UpdateManyAlertStatusScoped(ctx context.Context, status Status, alertIDs []int, logMeta interface{}, organizationID *uuid.UUID) (result []int, resultErr error) {
 	err := permission.LimitCheckAny(ctx, permission.System, permission.User)
 	if err != nil {
 		return nil, err
@@ -459,11 +465,16 @@ func (s *Store) UpdateManyAlertStatusScoped(ctx context.Context, status Status, 
 		ids[i] = int64(id)
 	}
 
-	tx, err := s.db.BeginTx(ctx, nil)
+	op := alertlog.ProductAcknowledge
+	if status == StatusClosed {
+		op = alertlog.ProductClose
+	}
+	ctx, attempt := s.productAttempt(ctx, op)
+	defer func() { resultErr = attempt.Finish(resultErr) }()
+	tx, err := attempt.Begin()
 	if err != nil {
 		return nil, err
 	}
-	defer sqlutil.Rollback(ctx, "alert: update status", tx)
 
 	t := alertlog.TypeAcknowledged
 	if status == StatusClosed {
@@ -515,12 +526,11 @@ func (s *Store) UpdateManyAlertStatusScoped(ctx context.Context, status Status, 
 		successfulIDs = append(successfulIDs, additionalIDs...)
 	}
 
-	err = s.logDB.LogManyTx(ctx, tx, successfulIDs, t, logMeta)
-	if err != nil {
-		return nil, err
+	if err := s.logDB.LogManyTx(ctx, tx, successfulIDs, t, logMeta); err != nil {
+		return nil, productaudit.ErrUnavailable
 	}
 
-	err = tx.Commit()
+	err = attempt.Commit()
 	if err != nil {
 		return nil, err
 	}
@@ -566,7 +576,10 @@ func (s *Store) CreateTxScoped(ctx context.Context, tx *sql.Tx, a *Alert, organi
 		return nil, err
 	}
 
-	s.logDB.MustLogTx(ctx, tx, n.ID, alertlog.TypeCreated, meta)
+	ctx = alertlog.WithProductOperation(ctx, alertlog.ProductCreate)
+	if err := s.logDB.LogTx(ctx, tx, n.ID, alertlog.TypeCreated, meta); err != nil {
+		return nil, productaudit.ErrUnavailable
+	}
 
 	ctx = log.WithFields(ctx, log.Fields{"AlertID": n.ID, "ServiceID": n.ServiceID})
 	log.Logf(ctx, "Alert created.")
@@ -675,8 +688,25 @@ func (s *Store) CreateOrUpdateTxScoped(ctx context.Context, tx *sql.Tx, a *Alert
 	if err != nil {
 		return nil, false, err
 	}
+	if logType == alertlog.TypeDuplicateSupressed {
+		recent, err := gadb.New(tx).AlertLog_HasRecentDuplicate(ctx, int64(n.ID))
+		if err != nil {
+			return nil, false, productaudit.ErrUnavailable
+		}
+		if recent {
+			return n, inserted, nil
+		}
+	}
 	if logType != "" {
-		s.logDB.MustLogTx(ctx, tx, n.ID, logType, meta)
+		src := permission.Source(ctx)
+		if src != nil && src.Type == permission.SourceTypeIntegrationKey && permission.Service(ctx) {
+			if alertlog.ProductOperationFromContext(ctx) != alertlog.ProductIntegrationIngress {
+				ctx = alertlog.WithProductOperation(ctx, alertlog.ProductIntegrationIngress)
+			}
+		}
+		if err := s.logDB.LogTx(ctx, tx, n.ID, logType, meta); err != nil {
+			return nil, false, productaudit.ErrUnavailable
+		}
 	}
 
 	return n, inserted, nil
@@ -701,7 +731,7 @@ func (s *Store) CreateOrUpdateScoped(ctx context.Context, a *Alert, organization
 	return s.createOrUpdate(ctx, a, nil, organizationID)
 }
 
-func (s *Store) createOrUpdate(ctx context.Context, a *Alert, meta map[string]string, organizationID *uuid.UUID) (*Alert, bool, error) {
+func (s *Store) createOrUpdate(ctx context.Context, a *Alert, meta map[string]string, organizationID *uuid.UUID) (result *Alert, resultNew bool, resultErr error) {
 	err := permission.LimitCheckAny(ctx,
 		permission.System,
 		permission.Admin,
@@ -712,11 +742,16 @@ func (s *Store) createOrUpdate(ctx context.Context, a *Alert, meta map[string]st
 		return nil, false, err
 	}
 
-	tx, err := s.db.BeginTx(ctx, nil)
+	op := alertlog.ProductOperationFromContext(ctx)
+	if src := permission.Source(ctx); src != nil && src.Type == permission.SourceTypeIntegrationKey && permission.Service(ctx) {
+		op = alertlog.ProductIntegrationIngress
+	}
+	ctx, attempt := s.productAttempt(ctx, op)
+	defer func() { resultErr = attempt.Finish(resultErr) }()
+	tx, err := attempt.Begin()
 	if err != nil {
 		return nil, false, err
 	}
-	defer sqlutil.Rollback(ctx, "alert: upsert", tx)
 
 	n, isNew, err := s.CreateOrUpdateTxScoped(ctx, tx, a, organizationID)
 	if err != nil {
@@ -731,8 +766,7 @@ func (s *Store) createOrUpdate(ctx context.Context, a *Alert, meta map[string]st
 		}
 	}
 
-	err = tx.Commit()
-	if err != nil {
+	if err := attempt.Commit(); err != nil {
 		return nil, false, err
 	}
 
@@ -769,8 +803,7 @@ func (s *Store) UpdateStatusTx(ctx context.Context, tx *sql.Tx, id int, stat Sta
 		// The alert is already acknowledged, but the current step is multi-ack,
 		// so we still want a record of who acknowledged and when. The status is
 		// unchanged, so return before the update below.
-		s.logDB.MustLogTx(ctx, tx, id, alertlog.TypeAcknowledged, nil)
-		return nil
+		return s.logStatusUpdate(ctx, tx, id, alertlog.TypeAcknowledged, alertlog.ProductAcknowledge)
 	}
 
 	_, err = tx.Stmt(s.update).ExecContext(ctx, id, stat)
@@ -779,13 +812,23 @@ func (s *Store) UpdateStatusTx(ctx context.Context, tx *sql.Tx, id int, stat Sta
 	}
 
 	if stat == StatusClosed {
-		s.logDB.MustLogTx(ctx, tx, id, alertlog.TypeClosed, nil)
+		return s.logStatusUpdate(ctx, tx, id, alertlog.TypeClosed, alertlog.ProductClose)
 	} else if stat == StatusActive {
-		s.logDB.MustLogTx(ctx, tx, id, alertlog.TypeAcknowledged, nil)
+		return s.logStatusUpdate(ctx, tx, id, alertlog.TypeAcknowledged, alertlog.ProductAcknowledge)
 	} else if stat != StatusTriggered {
 		log.Log(ctx, errors.Errorf("unknown/unhandled alert status update: %s", stat))
 	}
 
+	return nil
+}
+
+func (s *Store) logStatusUpdate(ctx context.Context, tx *sql.Tx, id int, event alertlog.Type, op alertlog.ProductOperation) error {
+	if productaudit.HumanActor(ctx).Kind == "human" {
+		ctx = alertlog.WithProductOperation(ctx, op)
+	}
+	if err := s.logDB.LogTx(ctx, tx, id, event, nil); err != nil {
+		return productaudit.ErrUnavailable
+	}
 	return nil
 }
 
@@ -1014,4 +1057,14 @@ func (s Store) UpdateFeedbackScoped(ctx context.Context, feedback *Feedback, org
 	}
 
 	return nil
+}
+
+func (s *Store) productAttempt(ctx context.Context, op alertlog.ProductOperation) (context.Context, *productaudit.Attempt) {
+	correlation := productaudit.CorrelationFor(ctx)
+	ctx = productaudit.WithCorrelation(ctx, correlation)
+	ctx = alertlog.WithProductOperation(ctx, op)
+	attempt := productaudit.NewAttempt(ctx, s.db, productaudit.Event{
+		Operation: productaudit.Operation(op), Correlation: correlation, Actor: productaudit.HumanActor(ctx),
+	})
+	return alertlog.WithProductAttempt(ctx, attempt), attempt
 }

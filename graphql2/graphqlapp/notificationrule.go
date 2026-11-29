@@ -4,7 +4,10 @@ import (
 	context "context"
 	"database/sql"
 
+	"github.com/google/uuid"
+
 	"github.com/target/goalert/graphql2"
+	"github.com/target/goalert/productaudit"
 	"github.com/target/goalert/user/contactmethod"
 	"github.com/target/goalert/user/notificationrule"
 	"github.com/target/goalert/validation/validate"
@@ -33,9 +36,23 @@ func (m *Mutation) CreateUserNotificationRule(ctx context.Context, input graphql
 		nr.ContactMethodID = id
 	}
 
-	err := withContextTx(ctx, m.DB, func(ctx context.Context, tx *sql.Tx) error {
+	err := withProductAuditTx(ctx, m.DB, productaudit.NotificationRuleCreate, func(ctx context.Context, tx *sql.Tx, target *productAuditTarget) error {
 		var err error
-		nr, err = m.NRStore.CreateTx(ctx, tx, nr)
+		nr, err = m.NRStore.CreateForAuditTx(ctx, tx, nr, func(identity notificationrule.CreateTarget) {
+			target.existing(productaudit.Target{
+				ParentID: identity.ContactMethodID, OwnerID: identity.OwnerID, OrganizationID: identity.OrganizationID,
+			})
+		})
+		if err != nil {
+			return err
+		}
+		target.Target, err = auditedUserTarget(ctx, tx, nr.UserID)
+		if err != nil {
+			return err
+		}
+		target.existingOwner()
+		target.ID = uuid.MustParse(nr.ID)
+		target.ParentID = nr.ContactMethodID
 		return err
 	})
 	if err != nil {

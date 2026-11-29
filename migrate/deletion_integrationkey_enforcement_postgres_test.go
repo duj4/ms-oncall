@@ -193,7 +193,7 @@ func TestPostgresDeletionEnforcementIntegrationKeyCredentialAndHistory(t *testin
 	err = logs.LogTx(keyCtx, nil, int(aid), alertlog.TypeCreated, nil)
 	require.Error(t, err)
 	require.False(t, strings.Contains(err.Error(), f.credential.String()))
-	require.NoError(t, gadb.New(db).AlertLog_InsertMany(ctx, gadb.AlertLog_InsertManyParams{Column1: []int64{aid}, Event: gadb.EnumAlertLogEventCreated, SubIntegrationKeyID: uuid.NullUUID{UUID: f.credential, Valid: true}}))
+	require.NoError(t, gadb.New(db).AlertLog_InsertMany(ctx, gadb.AlertLog_InsertManyParams{AlertIds: []int64{aid}, Event: gadb.EnumAlertLogEventCreated, SubIntegrationKeyID: uuid.NullUUID{UUID: f.credential, Valid: true}}))
 	require.Equal(t, 2, enforcementCount(t, ctx, db, `SELECT count(*) FROM alert_logs WHERE alert_id=$1`, aid))
 	keyProfileRetained(t, ctx, db, f)
 }
@@ -243,11 +243,11 @@ func TestPostgresDeletionEnforcementIntegrationKeyFailClosed(t *testing.T) {
 			use := ctx
 			switch shape {
 			case "orphan_history":
-				require.NoError(t, gadb.New(db).AlertLog_InsertMany(ctx, gadb.AlertLog_InsertManyParams{Column1: []int64{99999999}, Event: gadb.EnumAlertLogEventCreated, SubIntegrationKeyID: uuid.NullUUID{UUID: f.credential, Valid: true}}))
+				require.NoError(t, gadb.New(db).AlertLog_InsertMany(ctx, gadb.AlertLog_InsertManyParams{AlertIds: []int64{99999999}, Event: gadb.EnumAlertLogEventCreated, SubIntegrationKeyID: uuid.NullUUID{UUID: f.credential, Valid: true}}))
 			case "cross_org_history":
 				g := newServiceProfileFixture(t, ctx, db)
 				aid := serviceProfileAlert(t, ctx, db, g.service, "closed")
-				require.NoError(t, gadb.New(db).AlertLog_InsertMany(ctx, gadb.AlertLog_InsertManyParams{Column1: []int64{aid}, Event: gadb.EnumAlertLogEventCreated, SubIntegrationKeyID: uuid.NullUUID{UUID: f.credential, Valid: true}}))
+				require.NoError(t, gadb.New(db).AlertLog_InsertMany(ctx, gadb.AlertLog_InsertManyParams{AlertIds: []int64{aid}, Event: gadb.EnumAlertLogEventCreated, SubIntegrationKeyID: uuid.NullUUID{UUID: f.credential, Valid: true}}))
 			case "member":
 				enforcementExec(t, ctx, db, `UPDATE user_organization_assignments SET organization_role='ORG_MEMBER' WHERE user_id=$1`, f.actor)
 				use = previewAdmit(t, base, db, f.actor)

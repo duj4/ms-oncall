@@ -13,6 +13,7 @@ import (
 	guard "github.com/target/goalert/internal/deletionguard"
 	"github.com/target/goalert/keyring"
 	"github.com/target/goalert/permission"
+	"github.com/target/goalert/productaudit"
 	"github.com/target/goalert/retry"
 	"github.com/target/goalert/schedule"
 	sraudit "github.com/target/goalert/schedule/deleteaudit"
@@ -94,17 +95,32 @@ func (a *Mutation) SendSignal(ctx context.Context, input graphql2.SendSignalInpu
 }
 
 func (a *Mutation) SetFavorite(ctx context.Context, input graphql2.SetFavoriteInput) (bool, error) {
-	var err error
+	operation := productaudit.FavoriteUnset
+	change := a.FavoriteStore.UnsetReceipt
 	if input.Favorite {
-		err = a.FavoriteStore.Set(ctx, a.DB, permission.UserID(ctx), input.Target)
-	} else {
-		err = a.FavoriteStore.Unset(ctx, a.DB, permission.UserID(ctx), input.Target)
+		operation = productaudit.FavoriteSet
+		change = a.FavoriteStore.SetReceipt
 	}
 
-	if err != nil {
-		return false, err
-	}
-	return true, nil
+	err := withProductAuditTx(ctx, a.DB, operation, func(ctx context.Context, tx *sql.Tx, target *productAuditTarget) error {
+		owner := permission.UserID(ctx)
+		id, err := change(ctx, tx, owner, input.Target)
+		if err != nil {
+			return err
+		}
+		if id == 0 {
+			target.NoChange = true
+			return nil
+		}
+		identity, err := favoriteAuditTarget(ctx, tx, input.Target, owner, id)
+		if err != nil {
+			return err
+		}
+		target.existing(identity)
+		target.failure.SequenceID = 0 // The attempted relationship change did not commit.
+		return nil
+	})
+	return err == nil, err
 }
 
 func (a *Mutation) LinkAccount(ctx context.Context, token string) (bool, error) {
@@ -201,7 +217,9 @@ func (a *Mutation) TestContactMethod(ctx context.Context, id string) (bool, erro
 	if cm == nil {
 		return false, validation.NewGenericError("contact method not found")
 	}
-	err = a.NotificationStore.SendContactMethodTest(ctx, id)
+	err = a.auditContactMethodOperation(ctx, cmID, productaudit.ContactMethodTest, func(ctx context.Context, tx *sql.Tx) error {
+		return a.NotificationStore.SendContactMethodTestTx(ctx, tx, cmID.String())
+	})
 	if err != nil {
 		return false, err
 	}
@@ -210,24 +228,34 @@ func (a *Mutation) TestContactMethod(ctx context.Context, id string) (bool, erro
 }
 
 func (a *Mutation) AddAuthSubject(ctx context.Context, input user.AuthSubject) (bool, error) {
-	isDefault, err := isDefaultHuman(ctx)
-	if err != nil {
+	if _, err := isDefaultHuman(ctx); err != nil {
 		return false, err
 	}
-	if isDefault {
-		err := withContextTx(ctx, a.DB, func(ctx context.Context, tx *sql.Tx) error {
-			if err := authorizeDefaultUserTarget(ctx, tx, input.UserID); err != nil {
+	err := withProductAuditTx(ctx, a.DB, productaudit.AuthSubjectAdd, func(ctx context.Context, tx *sql.Tx, target *productAuditTarget) error {
+		identity, err := authorizeDefaultUserTargetSnapshot(ctx, tx, input.UserID)
+		if err != nil {
+			return err
+		}
+		target.existing(identity)
+		id, err := a.UserStore.AddAuthSubjectReceiptTx(ctx, tx, &input)
+		if err != nil {
+			return err
+		}
+		if id == 0 {
+			target.NoChange = true
+			return nil
+		}
+		if identity.ID == uuid.Nil {
+			identity, err = auditedUserTarget(ctx, tx, input.UserID)
+			if err != nil {
 				return err
 			}
-			return a.UserStore.AddAuthSubjectTx(ctx, tx, &input)
-		})
-		return err == nil, err
-	}
-	err = a.UserStore.AddAuthSubjectTx(ctx, nil, &input)
-	if err != nil {
-		return false, err
-	}
-	return true, nil
+			target.existing(identity)
+		}
+		target.SequenceID = id
+		return nil
+	})
+	return err == nil, err
 }
 
 func (a *Mutation) DeleteAuthSubject(ctx context.Context, input user.AuthSubject) (bool, error) {

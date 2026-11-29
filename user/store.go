@@ -159,6 +159,7 @@ func NewStore(ctx context.Context, db *sql.DB) (*Store, error) {
 			)
 			VALUES ($1, $2, $3)
 			ON CONFLICT DO NOTHING
+			RETURNING id
 		`),
 
 		deleteUserAuthSubject: p.P(`
@@ -698,22 +699,33 @@ func (s *Store) FindAllAuthSubjectsForUser(ctx context.Context, userID string) (
 
 // AddAuthSubjectTx adds an auth subject for a user.
 func (s *Store) AddAuthSubjectTx(ctx context.Context, tx *sql.Tx, a *AuthSubject) error {
+	_, err := s.AddAuthSubjectReceiptTx(ctx, tx, a)
+	return err
+}
+
+// AddAuthSubjectReceiptTx returns the stored safe identity, or zero if the
+// existing idempotent INSERT performed no mutation.
+func (s *Store) AddAuthSubjectReceiptTx(ctx context.Context, tx *sql.Tx, a *AuthSubject) (int64, error) {
 	var userID string
 	if a != nil {
 		userID = a.UserID
 	}
 	err := permission.LimitCheckAny(ctx, permission.System, permission.Admin, permission.MatchUser(userID))
 	if err != nil {
-		return err
+		return 0, err
 	}
 
 	n, err := a.Normalize()
 	if err != nil {
-		return err
+		return 0, err
 	}
 
-	_, err = withTx(ctx, tx, s.insertUserAuthSubject).ExecContext(ctx, a.UserID, n.ProviderID, n.SubjectID)
-	return err
+	var id int64
+	err = withTx(ctx, tx, s.insertUserAuthSubject).QueryRowContext(ctx, a.UserID, n.ProviderID, n.SubjectID).Scan(&id)
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, nil
+	}
+	return id, err
 }
 
 // DeleteAuthSubjectTx removes an auth subject for a user.

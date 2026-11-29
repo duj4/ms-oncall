@@ -109,7 +109,7 @@ func TestRootCreateCommitUnknownAndRollbackAudit(t *testing.T) {
 			db := sql.OpenDB(createFaultConnector{state})
 			t.Cleanup(func() { require.NoError(t, db.Close()) })
 			id, target := uuid.New(), uuid.New()
-			e := rootcreateaudit.Event{EventID: uuid.New(), AttemptID: uuid.New(), RequestID: uuid.New(), ActorID: uuid.New(), HomeOrganizationID: uuid.New(), OrganizationRole: "ORG_MEMBER", RootType: "service", TargetOrganizationID: target, Outcome: "validation_failed", Reason: "invalid_fields", OccurredAt: time.Now()}
+			e := rootcreateaudit.Event{EventID: uuid.New(), AttemptID: uuid.New(), RequestID: uuid.New(), ActorID: uuid.New(), HomeOrganizationID: uuid.New(), AuthorityRole: "platform_admin", OrganizationRole: "ORG_MEMBER", RootType: "service", TargetOrganizationID: target, Outcome: "validation_failed", Reason: "invalid_fields", OccurredAt: time.Now()}
 			p := &rootCreatePlan{ctx: t.Context(), db: db, target: target, audited: true, event: e}
 			err := p.withTx(t.Context(), func(ctx context.Context, tx *sql.Tx) error {
 				_, err := tx.ExecContext(ctx, "A12 synthetic root create")

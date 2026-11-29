@@ -12,6 +12,7 @@ import (
 	"github.com/target/goalert/label"
 	"github.com/target/goalert/organization"
 	"github.com/target/goalert/permission"
+	"github.com/target/goalert/productaudit"
 	"github.com/target/goalert/rootcreateaudit"
 	"github.com/target/goalert/util/log"
 	"github.com/target/goalert/validation"
@@ -38,6 +39,13 @@ func inheritedCreationTarget(ctx context.Context) (uuid.UUID, bool) {
 	return v.organizationID, ok && tx != nil && v.tx == tx && v.organizationID != uuid.Nil && v.organizationID.String() != organization.DefaultOrganizationID
 }
 
+type rootCreateParentStepKey struct{}
+
+type rootCreateParentStep struct {
+	id uuid.UUID
+	tx *sql.Tx
+}
+
 type rootCreatePlan struct {
 	ctx                                                      context.Context
 	db                                                       *sql.DB
@@ -54,13 +62,12 @@ func newRootCreatePlan(ctx context.Context, db *sql.DB, typ string) *rootCreateP
 	p := &rootCreatePlan{ctx: ctx, db: db}
 	p.ec, p.identityErr = executioncontext.CheckHumanAuthority(ctx)
 	_, p.nested = inheritedCreationTarget(ctx)
-	if p.identityErr == nil && p.ec.Privileges().PlatformAdmin() && !p.nested {
+	if p.identityErr == nil && (p.ec.Privileges().PlatformAdmin() || p.ec.Privileges().OrganizationRole() == organization.OrganizationRoleAdmin) {
 		p.audited = true
 		home, _ := p.ec.HomeOrganizationID()
-		p.event = rootcreateaudit.Event{EventID: uuid.New(), AttemptID: uuid.New(), RequestID: uuid.New(), ActorID: uuid.MustParse(p.ec.ActualActorID()), HomeOrganizationID: home, OrganizationRole: string(p.ec.Privileges().OrganizationRole()), RootType: typ, Outcome: "validation_failed", Reason: "invalid_fields", OccurredAt: time.Now()}
-		if id, err := uuid.Parse(log.RequestID(ctx)); err == nil && id != uuid.Nil {
-			p.event.RequestID = id
-		}
+		c := productaudit.CorrelationFor(ctx)
+		actor := productaudit.HumanActor(ctx)
+		p.event = rootcreateaudit.Event{EventID: uuid.New(), AttemptID: c.AttemptID, RequestID: c.RequestID, AuthorityRole: actor.Role, ActorID: uuid.MustParse(p.ec.ActualActorID()), HomeOrganizationID: home, OrganizationRole: string(p.ec.Privileges().OrganizationRole()), RootType: typ, Outcome: "validation_failed", Reason: "invalid_fields", OccurredAt: time.Now()}
 	}
 	return p
 }
@@ -107,7 +114,7 @@ func (p *rootCreatePlan) scope(explicit *string, favorite *bool) (*uuid.UUID, er
 }
 
 // withTx owns exactly one creation tree. Nested callbacks inherit the same
-// verified scope and transaction; only the top-level owner commits and audits.
+// verified scope, transaction, and correlation. The outer owner commits.
 func (p *rootCreatePlan) withTx(ctx context.Context, fn func(context.Context, *sql.Tx) error, id func() string) error {
 	if p.target == uuid.Nil {
 		return permission.NewAccessDenied("verified Create target is required")
@@ -121,11 +128,22 @@ func (p *rootCreatePlan) withTx(ctx context.Context, fn func(context.Context, *s
 			return err
 		}
 		ctx = withCreationTarget(context.WithValue(ctx, txKey, tx), tx, target)
+		if p.audited {
+			ctx = productaudit.WithCorrelation(ctx, productaudit.Correlation{RequestID: p.event.RequestID, AttemptID: p.event.AttemptID})
+		}
+		var parentStepID uuid.UUID
+		if parent, ok := ctx.Value(rootCreateParentStepKey{}).(rootCreateParentStep); ok && p.nested && parent.tx == tx {
+			parentStepID = parent.id
+			// The step targets this Root directly. Its descendants have their
+			// own relationships and cannot inherit the Step edge.
+			ctx = context.WithValue(ctx, rootCreateParentStepKey{}, rootCreateParentStep{})
+		}
 		if err := fn(ctx, tx); err != nil {
 			return err
 		}
 		if p.audited {
 			p.event.RootID = uuid.MustParse(id())
+			p.event.ParentStepID = parentStepID
 			p.event.Outcome, p.event.Reason = "committed", "created"
 			if err := rootcreateaudit.Append(ctx, tx, p.event); err != nil {
 				return err

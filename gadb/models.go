@@ -961,18 +961,21 @@ type AlertFeedback struct {
 }
 
 type AlertLog struct {
-	AlertID             sql.NullInt64
-	Event               EnumAlertLogEvent
-	ID                  int64
-	Message             string
-	Meta                pqtype.NullRawMessage
-	SubChannelID        uuid.NullUUID
-	SubClassifier       string
-	SubHbMonitorID      uuid.NullUUID
-	SubIntegrationKeyID uuid.NullUUID
-	SubType             NullEnumAlertLogSubjectType
-	SubUserID           uuid.NullUUID
-	Timestamp           sql.NullTime
+	AlertID                   sql.NullInt64
+	AuditTargetOrganizationID uuid.NullUUID
+	Event                     EnumAlertLogEvent
+	ID                        int64
+	Message                   string
+	Meta                      pqtype.NullRawMessage
+	ProductAudit              pqtype.NullRawMessage
+	SubChannelID              uuid.NullUUID
+	SubClassifier             string
+	SubHbMonitorID            uuid.NullUUID
+	SubIntegrationKeyAuditID  uuid.NullUUID
+	SubIntegrationKeyID       uuid.NullUUID
+	SubType                   NullEnumAlertLogSubjectType
+	SubUserID                 uuid.NullUUID
+	Timestamp                 sql.NullTime
 }
 
 type AlertMetric struct {

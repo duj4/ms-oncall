@@ -11,6 +11,7 @@ import (
 	"github.com/target/goalert/graphql2"
 	"github.com/target/goalert/integrationkey"
 	"github.com/target/goalert/organization"
+	"github.com/target/goalert/productaudit"
 	"github.com/target/goalert/search"
 	"github.com/target/goalert/validation"
 	"github.com/target/goalert/validation/validate"
@@ -226,7 +227,7 @@ func (m *Mutation) CreateIntegrationKey(ctx context.Context, input graphql2.Crea
 	if input.ServiceID != nil {
 		serviceID = *input.ServiceID
 	}
-	err = withContextTx(ctx, m.DB, func(ctx context.Context, tx *sql.Tx) error {
+	err = withProductAuditTx(ctx, m.DB, productaudit.IntegrationKeyCreate, func(ctx context.Context, tx *sql.Tx, target *productAuditTarget) error {
 		key = &integrationkey.IntegrationKey{
 			ServiceID: serviceID,
 			Name:      input.Name,
@@ -244,8 +245,23 @@ func (m *Mutation) CreateIntegrationKey(ctx context.Context, input graphql2.Crea
 		if err != nil {
 			return err
 		}
+		if organizationID != nil {
+			target.failure.OrganizationID = *organizationID
+			if _, nested := inheritedCreationTarget(ctx); !nested {
+				target.failure.ParentID = uuid.MustParse(serviceID)
+			}
+		}
 		key, err = m.IntKeyStore.Create(ctx, tx, key, organizationID)
-		return err
+		if err != nil {
+			return err
+		}
+		err = tx.QueryRowContext(ctx, `SELECT k.audit_resource_id, s.id, s.organization_id
+			FROM integration_keys k JOIN services s ON s.id=k.service_id
+			WHERE k.id=$1 AND k.audit_resource_id<>k.id`, key.ID).Scan(&target.ID, &target.ParentID, &target.OrganizationID)
+		if err != nil {
+			return productaudit.ErrUnavailable
+		}
+		return nil
 	})
 	return key, err
 }

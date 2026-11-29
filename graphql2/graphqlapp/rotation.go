@@ -70,7 +70,7 @@ func (m *Mutation) CreateRotation(ctx context.Context, input graphql2.CreateRota
 		}
 
 		if input.Favorite != nil && *input.Favorite {
-			err = m.FavoriteStore.Set(ctx, tx, permission.UserID(ctx), assignment.RotationTarget(result.ID))
+			err = m.setCreateFavorite(ctx, tx, assignment.RotationTarget(result.ID))
 			if err != nil {
 				return err
 			}

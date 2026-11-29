@@ -18,17 +18,22 @@ import (
 )
 
 func (s *Store) AddStepActionTx(ctx context.Context, tx *sql.Tx, stepID uuid.UUID, dest gadb.DestV1) error {
+	_, err := s.AddStepActionReceiptTx(ctx, tx, stepID, dest)
+	return err
+}
+
+func (s *Store) AddStepActionReceiptTx(ctx context.Context, tx *sql.Tx, stepID uuid.UUID, dest gadb.DestV1) (uuid.UUID, error) {
 	err := permission.LimitCheckAny(ctx, permission.User)
 	if err != nil {
-		return err
+		return uuid.Nil, err
 	}
 
 	typeInfo, err := s.reg.TypeInfo(ctx, dest.Type)
 	if err != nil {
-		return err
+		return uuid.Nil, err
 	}
 	if !typeInfo.IsEPTarget() {
-		return validation.NewGenericError("not a valid escalation policy destination")
+		return uuid.Nil, validation.NewGenericError("not a valid escalation policy destination")
 	}
 
 	var userID, scheduleID, rotationID, channelID uuid.NullUUID
@@ -36,25 +41,25 @@ func (s *Store) AddStepActionTx(ctx context.Context, tx *sql.Tx, stepID uuid.UUI
 	case user.DestTypeUser:
 		id, err := validate.ParseUUID("ID", dest.Arg(user.FieldUserID))
 		if err != nil {
-			return err
+			return uuid.Nil, err
 		}
 		userID = uuid.NullUUID{UUID: id, Valid: true}
 	case schedule.DestTypeSchedule:
 		id, err := validate.ParseUUID("ID", dest.Arg(schedule.FieldScheduleID))
 		if err != nil {
-			return err
+			return uuid.Nil, err
 		}
 		scheduleID = uuid.NullUUID{UUID: id, Valid: true}
 	case rotation.DestTypeRotation:
 		id, err := validate.ParseUUID("ID", dest.Arg(rotation.FieldRotationID))
 		if err != nil {
-			return err
+			return uuid.Nil, err
 		}
 		rotationID = uuid.NullUUID{UUID: id, Valid: true}
 	default:
 		id, err := s.ncStore.MapDestToID(ctx, tx, dest)
 		if err != nil {
-			return err
+			return uuid.Nil, err
 		}
 		channelID = uuid.NullUUID{UUID: id, Valid: true}
 	}

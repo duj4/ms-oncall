@@ -15,17 +15,18 @@ func TestEmbeddedCanonicalHistory(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got, want := len(history.entries), 309; got != want {
+	if got, want := len(history.entries), 310; got != want {
 		t.Fatalf("canonical entry count = %d, want %d", got, want)
 	}
 	// The exact original manifest, all 1–290 SQL digests and provenance are
 	// pinned by the append-aware A1 prefix check; no old entry is relaxed.
 	TestServiceUpdateAuditCanonicalBundle(t)
-	// Preserve accepted bundles and pin the sole new 309 append.
+	// Preserve the accepted migration prefixes and pin the new 310 append.
 	TestEPUpdateDeleteAudit305CanonicalAppend(t)
 	TestUserDeleteSession307CanonicalAppend(t)
 	TestScheduleJSON308CanonicalAppend(t)
 	TestOnCall309CanonicalAppend(t)
+	TestProductAudit310CanonicalAppend(t)
 	if got, want := history.provenanceFoundationIndex, 274; got != want {
 		t.Fatalf("provenance Foundation index = %d, want %d", got, want)
 	}
@@ -784,4 +785,22 @@ func newUpstreamAdaptationFixture(t *testing.T) *historyFixture {
 	fixture.manifest.Bundles[1].AdaptationEvidence = "ADAPTS_EXACT_UPSTREAM_PREDECESSOR_FOR_TEST"
 	fixture.manifest.ProvenanceFoundationMigrationID = fixture.manifest.Bundles[1].Entries[0].ID
 	return fixture
+}
+
+func TestProductAudit310CanonicalAppend(t *testing.T) {
+	history, err := loadEmbeddedHistory()
+	if err != nil {
+		t.Fatal(err)
+	}
+	const marker = ",\n    {\n      \"id\": \"ms-oncall-d09-t2-product-audit-impl1\","
+	before, _, ok := strings.Cut(string(history.manifest), marker)
+	if !ok {
+		t.Fatal("missing Product Audit append")
+	}
+	if got := fmt.Sprintf("%x", sha256.Sum256([]byte(before+"\n  ]\n}\n"))); got != "2347dd6e8744c229deffa50ba132ceb884548d2516ec085d628b1c00834103ea" {
+		t.Fatalf("positions 1 through 309 changed: %s", got)
+	}
+	if tail := history.latest(); tail.Position != 310 || tail.ID != "20261129115415-product-audit-v1.sql" || tail.PredecessorID != history.entries[308].ID {
+		t.Fatal("invalid Product Audit migration identity")
+	}
 }

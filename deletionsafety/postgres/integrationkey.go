@@ -23,7 +23,7 @@ func (c *collector) validateIntegrationKeys(ids []string) error {
  OR EXISTS(SELECT FROM public.alert_logs l
  LEFT JOIN public.alerts a ON a.id=l.alert_id
  LEFT JOIN public.services h ON h.id=a.service_id
- WHERE l.sub_integration_key_id=k.id AND (a.id IS NULL OR h.id IS NULL OR h.organization_id IS DISTINCT FROM s.organization_id))))`, sqlutil.StringArray(ids)).Scan(&invalid)
+ WHERE (l.sub_integration_key_id=k.id OR l.sub_integration_key_audit_id=k.audit_resource_id) AND (a.id IS NULL OR h.id IS NULL OR h.organization_id IS DISTINCT FROM s.organization_id))))`, sqlutil.StringArray(ids)).Scan(&invalid)
 	if err != nil {
 		return err
 	}

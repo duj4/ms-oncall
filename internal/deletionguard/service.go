@@ -148,7 +148,7 @@ func (r *stableReader) lockServiceClosure(roots [][]string) error {
 	// AlertLog has no FK. All three real insertion queries take KEY SHARE on
 	// the actual Alert and subject Key in their own statement/transaction. Our
 	// UPDATE locks therefore freeze both existing and new incoming log edges.
-	logs, err := r.lockChildren(`SELECT id::text,COALESCE(alert_id::text,'') FROM public.alert_logs WHERE alert_id=ANY($1::bigint[]) OR sub_integration_key_id IN (SELECT id FROM public.integration_keys WHERE audit_resource_id=ANY($2::uuid[])) ORDER BY id LIMIT 10001`, pq.Array(aids), pq.Array(column(keys, 0)))
+	logs, err := r.lockChildren(`SELECT id::text,COALESCE(alert_id::text,'') FROM public.alert_logs WHERE alert_id=ANY($1::bigint[]) OR sub_integration_key_audit_id=ANY($2::uuid[]) OR sub_integration_key_id IN (SELECT id FROM public.integration_keys WHERE audit_resource_id=ANY($2::uuid[])) ORDER BY id LIMIT 10001`, pq.Array(aids), pq.Array(column(keys, 0)))
 	if err != nil {
 		return err
 	}

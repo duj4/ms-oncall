@@ -5,11 +5,13 @@ import (
 	"database/sql"
 	"errors"
 
+	"github.com/google/uuid"
 	"github.com/target/goalert/config"
 	"github.com/target/goalert/graphql2"
 	"github.com/target/goalert/notification"
 	"github.com/target/goalert/notification/twilio"
 	"github.com/target/goalert/permission"
+	"github.com/target/goalert/productaudit"
 	"github.com/target/goalert/user/contactmethod"
 	"github.com/target/goalert/validation"
 	"github.com/target/goalert/validation/validate"
@@ -151,16 +153,26 @@ func (m *Mutation) CreateUserContactMethod(ctx context.Context, input graphql2.C
 		return nil, validation.NewFieldError("input", "must provide either dest or type/value")
 	}
 
-	err = withContextTx(ctx, m.DB, func(ctx context.Context, tx *sql.Tx) error {
+	err = withProductAuditTx(ctx, m.DB, productaudit.ContactMethodCreate, func(ctx context.Context, tx *sql.Tx, target *productAuditTarget) error {
 		org, err := contactMethodTargetOrganization(ctx, tx, input.UserID, home, pa)
 		if err != nil {
 			return err
+		}
+		if org != nil {
+			target.failure.OwnerID = uuid.MustParse(input.UserID)
+			target.failure.OrganizationID = *org
 		}
 		cm, err = m.CMStore.Create(ctx, tx, cm, org)
 		if err != nil {
 			return err
 		}
 
+		target.Target, err = auditedCMTarget(ctx, tx, cm.ID, cm.UserID, org)
+		if err != nil {
+			return err
+		}
+		target.existingOwner()
+		target.Fields = auditFieldMask(input.Private != nil, input.EnableStatusUpdates != nil)
 		if input.NewUserNotificationRule != nil {
 			input.NewUserNotificationRule.UserID = &input.UserID
 			str := cm.ID.String()
@@ -190,7 +202,7 @@ func (m *Mutation) UpdateUserContactMethod(ctx context.Context, input graphql2.U
 		return false, validation.NewFieldError("input.value", "cannot update value")
 	}
 
-	err = withContextTx(ctx, m.DB, func(ctx context.Context, tx *sql.Tx) error {
+	err = withProductAuditTx(ctx, m.DB, productaudit.ContactMethodUpdate, func(ctx context.Context, tx *sql.Tx, target *productAuditTarget) error {
 		id, err := validate.ParseUUID("ID", input.ID)
 		if err != nil {
 			return err
@@ -224,6 +236,15 @@ func (m *Mutation) UpdateUserContactMethod(ctx context.Context, input graphql2.U
 		if err != nil {
 			return err
 		}
+		if err := permission.LimitCheckAny(ctx, permission.Admin, permission.MatchUser(cm.UserID)); err != nil {
+			return err
+		}
+		identity, err := auditedCMTarget(ctx, tx, cm.ID, cm.UserID, org)
+		if err != nil {
+			return err
+		}
+		target.existing(identity)
+		target.Fields = auditFieldMask(input.Name != nil, input.Private != nil, input.EnableStatusUpdates != nil)
 		if input.Name != nil {
 			err := validate.IDName("input.name", *input.Name)
 			if err != nil {
@@ -240,7 +261,10 @@ func (m *Mutation) UpdateUserContactMethod(ctx context.Context, input graphql2.U
 			cm.StatusUpdates = *input.EnableStatusUpdates
 		}
 
-		return m.CMStore.Update(ctx, tx, cm, org)
+		if err := m.CMStore.Update(ctx, tx, cm, org); err != nil {
+			return err
+		}
+		return nil
 	})
 	return err == nil, err
 }
@@ -257,7 +281,9 @@ func (m *Mutation) SendContactMethodVerification(ctx context.Context, input grap
 	if cm == nil {
 		return false, validation.NewGenericError("contact method not found")
 	}
-	err = m.NotificationStore.SendContactMethodVerification(ctx, input.ContactMethodID)
+	err = m.auditContactMethodOperation(ctx, id, productaudit.ContactMethodSendVerification, func(ctx context.Context, tx *sql.Tx) error {
+		return m.NotificationStore.SendContactMethodVerificationTx(ctx, tx, id.String())
+	})
 	return err == nil, err
 }
 
@@ -274,12 +300,11 @@ func (m *Mutation) VerifyContactMethod(ctx context.Context, input graphql2.Verif
 		return false, validation.NewGenericError("contact method not found")
 	}
 
-	err = validate.Range("Code", input.Code, 100000, 999999)
-	if err != nil {
-		// return "must be 6 digits" error as we care about # of digits, not the code's actual value
-		return false, validation.NewFieldError("Code", "must be 6 digits")
-	}
-
-	err = m.NotificationStore.VerifyContactMethod(ctx, input.ContactMethodID, input.Code)
+	err = m.auditContactMethodOperation(ctx, id, productaudit.ContactMethodVerify, func(ctx context.Context, tx *sql.Tx) error {
+		if err := validate.Range("Code", input.Code, 100000, 999999); err != nil {
+			return validation.NewFieldError("Code", "must be 6 digits")
+		}
+		return m.NotificationStore.VerifyContactMethodTx(ctx, tx, id.String(), input.Code)
+	})
 	return err == nil, err
 }

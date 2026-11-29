@@ -2,11 +2,15 @@ package graphqlapp
 
 import (
 	"context"
+	"database/sql"
+	"strings"
 
 	"github.com/target/goalert/config"
 	"github.com/target/goalert/expflag"
 	"github.com/target/goalert/graphql2"
 	"github.com/target/goalert/permission"
+	"github.com/target/goalert/productaudit"
+	"github.com/target/goalert/validation"
 )
 
 func (a *Query) IntegrationKeyTypes(ctx context.Context) ([]graphql2.IntegrationKeyTypeInfo, error) {
@@ -55,8 +59,55 @@ func (q *Query) ConfigHints(ctx context.Context) ([]graphql2.ConfigHint, error) 
 }
 
 func (m *Mutation) SetConfig(ctx context.Context, input []graphql2.ConfigValueInput) (bool, error) {
-	err := m.ConfigStore.UpdateConfig(ctx, func(cfg config.Config) (config.Config, error) {
-		return graphql2.ApplyConfigValues(cfg, input)
+	err := withProductAuditTx(ctx, m.DB, productaudit.PlatformConfigUpdate, func(ctx context.Context, tx *sql.Tx, target *productAuditTarget) error {
+		id, err := m.ConfigStore.UpdateConfigTx(ctx, tx, func(current config.Config) (config.Config, error) {
+			next, err := graphql2.ApplyConfigValues(current, input)
+			if err == nil {
+				target.Fields = changedConfigCategories(current, next)
+			}
+			return next, err
+		})
+		if validation.IsClientError(err) {
+			// Configuration errors can include an invalid supplied value.
+			return validation.NewFieldError("input", "platform configuration is invalid")
+		}
+		target.ResourceVersion = id
+		return err
 	})
-	return err == nil, err
+	if err != nil {
+		return false, err
+	}
+	if err := m.ConfigStore.Reload(ctx); err != nil {
+		return false, validation.NewGenericError("configuration committed but reload failed")
+	}
+	return true, nil
+}
+
+func changedConfigCategories(current, next config.Config) int {
+	before := make(map[string]string)
+	for _, field := range graphql2.MapConfigValues(current) {
+		before[field.ID] = field.Value
+	}
+	var mask int
+	for _, field := range graphql2.MapConfigValues(next) {
+		if before[field.ID] == field.Value {
+			continue
+		}
+		category, _, _ := strings.Cut(field.ID, ".")
+		switch category {
+		case "General":
+			mask |= 1 << 0
+		case "Auth", "OIDC", "GitHub":
+			mask |= 1 << 1
+		case "Email", "SMTP", "Twilio", "Slack", "Webhook", "Mailgun":
+			mask |= 1 << 2
+		case "Services":
+			mask |= 1 << 3
+		case "Maintenance":
+			mask |= 1 << 4
+		case "Feedback":
+			mask |= 1 << 5
+		}
+	}
+	return mask
 }

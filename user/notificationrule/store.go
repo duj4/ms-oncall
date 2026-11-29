@@ -46,6 +46,27 @@ func (s *Store) Insert(ctx context.Context, n *NotificationRule) (*NotificationR
 // CreateTx implements the NotificationRuleStore interface by inserting the new NotificationRule into the database.
 // A new ID is always created.
 func (s *Store) CreateTx(ctx context.Context, tx *sql.Tx, n *NotificationRule) (*NotificationRule, error) {
+	return s.create(ctx, tx, n, nil)
+}
+
+// CreateTarget is the authorized existing identity of a rule's parent.
+// The new rule's ID is available only in the successful Create receipt.
+type CreateTarget struct {
+	ContactMethodID uuid.UUID
+	OwnerID         uuid.UUID
+	OrganizationID  uuid.UUID
+}
+
+// CreateForAuditTx reports the locked parent and owner synchronously after
+// authorization, before INSERT can fail. The caller owns tx and audit finalization.
+func (s *Store) CreateForAuditTx(ctx context.Context, tx *sql.Tx, n *NotificationRule, observe func(CreateTarget)) (*NotificationRule, error) {
+	if tx == nil {
+		return nil, audit.ErrUnavailable
+	}
+	return s.create(ctx, tx, n, observe)
+}
+
+func (s *Store) create(ctx context.Context, tx *sql.Tx, n *NotificationRule, observe func(CreateTarget)) (*NotificationRule, error) {
 	authority, err := executioncontext.CheckCMNRMutationAuthority(ctx)
 	if err != nil {
 		return nil, err
@@ -74,8 +95,12 @@ func (s *Store) CreateTx(ctx context.Context, tx *sql.Tx, n *NotificationRule) (
 		if owner == uuid.Nil || cms[n.ContactMethodID] != owner {
 			return permission.NewAccessDenied("")
 		}
-		if err := authority.AuthorizeUser(ctx, tx, owner); err != nil {
+		org, err := authority.AuthorizeUserSnapshot(ctx, tx, owner)
+		if err != nil {
 			return err
+		}
+		if observe != nil {
+			observe(CreateTarget{ContactMethodID: n.ContactMethodID, OwnerID: owner, OrganizationID: org.ID})
 		}
 		_, err = wrapTx(ctx, tx, s.insert).ExecContext(ctx, n.ID, n.UserID, n.DelayMinutes, n.ContactMethodID)
 		return err

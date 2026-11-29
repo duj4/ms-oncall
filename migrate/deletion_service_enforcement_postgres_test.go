@@ -626,7 +626,7 @@ func serviceProfileRelatedWrites(t *testing.T, ctx context.Context, db *sql.DB, 
 		sqlWrite("signal_insert", `INSERT INTO pending_signals(service_id,dest_id,params) VALUES($1,$2,'{}')`, f.service, channel),
 		sqlWrite("message_insert", `INSERT INTO outgoing_messages(service_id,channel_id,message_type) VALUES($1,$2,'test_notification')`, f.service, channel),
 		{"log_alert", func(c context.Context, tx *sql.Tx) error {
-			return gadb.New(tx).AlertLog_InsertMany(c, gadb.AlertLog_InsertManyParams{Column1: []int64{aid}, Event: gadb.EnumAlertLogEventClosed, Message: "synthetic"})
+			return gadb.New(tx).AlertLog_InsertMany(c, gadb.AlertLog_InsertManyParams{AlertIds: []int64{aid}, Event: gadb.EnumAlertLogEventClosed, Message: "synthetic"})
 		}},
 		{"log_key", func(c context.Context, tx *sql.Tx) error {
 			var credential uuid.UUID
@@ -634,7 +634,7 @@ func serviceProfileRelatedWrites(t *testing.T, ctx context.Context, db *sql.DB, 
 			if err := tx.QueryRowContext(c, `SELECT id FROM integration_keys WHERE audit_resource_id=$1`, key).Scan(&credential); err != nil {
 				return err
 			}
-			return gadb.New(tx).AlertLog_InsertMany(c, gadb.AlertLog_InsertManyParams{Column1: []int64{externalAid}, Event: gadb.EnumAlertLogEventClosed, SubIntegrationKeyID: uuid.NullUUID{UUID: credential, Valid: true}, Message: "synthetic"})
+			return gadb.New(tx).AlertLog_InsertMany(c, gadb.AlertLog_InsertManyParams{AlertIds: []int64{externalAid}, Event: gadb.EnumAlertLogEventClosed, SubIntegrationKeyID: uuid.NullUUID{UUID: credential, Valid: true}, Message: "synthetic"})
 		}},
 		sqlWrite("owner_user", `UPDATE users SET name=name WHERE id=$1`, f.user),
 		sqlWrite("owner_assignment", `UPDATE user_organization_assignments SET organization_role=organization_role WHERE user_id=$1`, f.user),

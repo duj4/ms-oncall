@@ -4,9 +4,12 @@ import (
 	context "context"
 	"database/sql"
 
+	"github.com/google/uuid"
+
 	"github.com/target/goalert/assignment"
 	"github.com/target/goalert/graphql2"
 	"github.com/target/goalert/override"
+	"github.com/target/goalert/productaudit"
 	"github.com/target/goalert/search"
 	"github.com/target/goalert/user"
 	"github.com/target/goalert/validation"
@@ -28,7 +31,7 @@ func (m *Mutation) UpdateUserOverride(ctx context.Context, input graphql2.Update
 	if err != nil {
 		return false, err
 	}
-	err = withContextTx(ctx, m.DB, func(ctx context.Context, tx *sql.Tx) error {
+	err = withProductAuditTx(ctx, m.DB, productaudit.UserOverrideUpdate, func(ctx context.Context, tx *sql.Tx, target *productAuditTarget) error {
 		u, err := m.OverrideStore.FindOneUserOverrideTxScoped(ctx, tx, input.ID, true, organizationID)
 		if err != nil {
 			return err
@@ -36,6 +39,12 @@ func (m *Mutation) UpdateUserOverride(ctx context.Context, input graphql2.Update
 		if u == nil {
 			return validation.NewFieldError("ID", "user override not found")
 		}
+
+		var identity productaudit.Target
+		if err := fillOverrideAuditTarget(ctx, tx, u, &identity); err != nil {
+			return err
+		}
+		target.existing(identity)
 
 		if input.Start != nil {
 			u.Start = *input.Start
@@ -50,7 +59,11 @@ func (m *Mutation) UpdateUserOverride(ctx context.Context, input graphql2.Update
 			u.RemoveUserID = *input.RemoveUserID
 		}
 
-		return m.OverrideStore.UpdateUserOverrideTxScoped(ctx, tx, u, organizationID)
+		if err := m.OverrideStore.UpdateUserOverrideTxScoped(ctx, tx, u, organizationID); err != nil {
+			return err
+		}
+		target.Fields = auditFieldMask(input.Start != nil, input.End != nil, input.AddUserID != nil, input.RemoveUserID != nil)
+		return nil
 	})
 	if err != nil {
 		return false, err
@@ -80,10 +93,13 @@ func (m *Mutation) CreateUserOverride(ctx context.Context, input graphql2.Create
 	if input.RemoveUserID != nil {
 		u.RemoveUserID = *input.RemoveUserID
 	}
-	err = withContextTx(ctx, m.DB, func(ctx context.Context, tx *sql.Tx) error {
+	err = withProductAuditTx(ctx, m.DB, productaudit.UserOverrideCreate, func(ctx context.Context, tx *sql.Tx, target *productAuditTarget) error {
 		var err error
 		u, err = m.OverrideStore.CreateUserOverrideTxScoped(ctx, tx, u, organizationID)
-		return err
+		if err != nil {
+			return err
+		}
+		return fillOverrideAuditTarget(ctx, tx, u, &target.Target)
 	})
 	if err != nil {
 		return nil, err
@@ -177,4 +193,10 @@ func (q *Query) UserOverrides(ctx context.Context, input *graphql2.UserOverrideS
 	}
 	conn.Nodes = overrides
 	return conn, err
+}
+
+func fillOverrideAuditTarget(ctx context.Context, tx *sql.Tx, u *override.UserOverride, target *productaudit.Target) error {
+	target.ID = uuid.MustParse(u.ID)
+	target.ParentID = uuid.MustParse(u.Target.TargetID())
+	return tx.QueryRowContext(ctx, `SELECT organization_id FROM schedules WHERE id=$1`, target.ParentID).Scan(&target.OrganizationID)
 }
