@@ -125,6 +125,12 @@ func (a *Attempt) Actor(actor Actor) {
 	a.event.Actor = actor
 }
 
+// ObserveTarget attaches a value snapshot from the synchronous operation owner.
+// Callers must exclude identities allocated in the business transaction.
+func (a *Attempt) ObserveTarget(target Target) {
+	a.event.Target = target
+}
+
 func (a *Attempt) Begin() (*sql.Tx, error) {
 	var err error
 	a.conn, err = a.db.Conn(a.ctx)

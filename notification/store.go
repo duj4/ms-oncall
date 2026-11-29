@@ -170,7 +170,8 @@ func outgoingMessageToSendResult(msg gadb.OutgoingMessage, cm, ch gadb.NullDestV
 	return &res, nil
 }
 
-func (s *Store) cmUserID(ctx context.Context, tx *sql.Tx, id string) (string, error) {
+// ContactMethodOwnerTx resolves the actual owner after verifying operation authority.
+func (s *Store) ContactMethodOwnerTx(ctx context.Context, tx *sql.Tx, id string) (string, error) {
 	err := permission.LimitCheckAny(ctx, permission.User, permission.Admin)
 	if err != nil {
 		return "", err
@@ -225,7 +226,7 @@ func (s *Store) SendContactMethodTest(ctx context.Context, id string) error {
 }
 
 func (s *Store) SendContactMethodTestTx(ctx context.Context, tx *sql.Tx, id string) error {
-	cmUserID, err := s.cmUserID(ctx, tx, id)
+	cmUserID, err := s.ContactMethodOwnerTx(ctx, tx, id)
 	if err != nil {
 		return err
 	}
@@ -281,7 +282,7 @@ func (s *Store) SendContactMethodVerification(ctx context.Context, cmID string) 
 }
 
 func (s *Store) SendContactMethodVerificationTx(ctx context.Context, tx *sql.Tx, cmID string) error {
-	_, err := s.cmUserID(ctx, tx, cmID)
+	_, err := s.ContactMethodOwnerTx(ctx, tx, cmID)
 	if err != nil {
 		return err
 	}
@@ -325,7 +326,7 @@ func (s *Store) VerifyContactMethod(ctx context.Context, cmID string, code int) 
 }
 
 func (s *Store) VerifyContactMethodTx(ctx context.Context, tx *sql.Tx, cmID string, code int) error {
-	_, err := s.cmUserID(ctx, tx, cmID)
+	_, err := s.ContactMethodOwnerTx(ctx, tx, cmID)
 	if err != nil {
 		return err
 	}

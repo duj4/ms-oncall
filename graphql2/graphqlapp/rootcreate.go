@@ -39,6 +39,13 @@ func inheritedCreationTarget(ctx context.Context) (uuid.UUID, bool) {
 	return v.organizationID, ok && tx != nil && v.tx == tx && v.organizationID != uuid.Nil && v.organizationID.String() != organization.DefaultOrganizationID
 }
 
+type rootCreateParentStepKey struct{}
+
+type rootCreateParentStep struct {
+	id uuid.UUID
+	tx *sql.Tx
+}
+
 type rootCreatePlan struct {
 	ctx                                                      context.Context
 	db                                                       *sql.DB
@@ -124,11 +131,19 @@ func (p *rootCreatePlan) withTx(ctx context.Context, fn func(context.Context, *s
 		if p.audited {
 			ctx = productaudit.WithCorrelation(ctx, productaudit.Correlation{RequestID: p.event.RequestID, AttemptID: p.event.AttemptID})
 		}
+		var parentStepID uuid.UUID
+		if parent, ok := ctx.Value(rootCreateParentStepKey{}).(rootCreateParentStep); ok && p.nested && parent.tx == tx {
+			parentStepID = parent.id
+			// The step targets this Root directly. Its descendants have their
+			// own relationships and cannot inherit the Step edge.
+			ctx = context.WithValue(ctx, rootCreateParentStepKey{}, rootCreateParentStep{})
+		}
 		if err := fn(ctx, tx); err != nil {
 			return err
 		}
 		if p.audited {
 			p.event.RootID = uuid.MustParse(id())
+			p.event.ParentStepID = parentStepID
 			p.event.Outcome, p.event.Reason = "committed", "created"
 			if err := rootcreateaudit.Append(ctx, tx, p.event); err != nil {
 				return err

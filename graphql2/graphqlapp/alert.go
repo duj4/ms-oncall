@@ -458,7 +458,7 @@ func (m *Mutation) CreateAlert(ctx context.Context, input graphql2.CreateAlertIn
 	}
 
 	var newAlert *alert.Alert
-	err := withProductAuditTx(ctx, m.DB, productaudit.Operation(alertlog.ProductCreate), func(ctx context.Context, tx *sql.Tx, target *productaudit.Target) error {
+	err := withProductAuditTx(ctx, m.DB, productaudit.Operation(alertlog.ProductCreate), func(ctx context.Context, tx *sql.Tx, target *productAuditTarget) error {
 		// Alert history owns the success witness.
 		target.NoChange = true
 		var err error

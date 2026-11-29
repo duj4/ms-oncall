@@ -16,18 +16,36 @@ import (
 	"github.com/target/goalert/validation"
 )
 
+// productAuditTarget is local to one synchronous resolver. The failure
+// witness only receives identity explicitly observed before a business change.
+type productAuditTarget struct {
+	productaudit.Target
+	failure productaudit.Target
+}
+
+func (t *productAuditTarget) existing(identity productaudit.Target) {
+	t.Target, t.failure = identity, identity
+}
+
+func (t *productAuditTarget) existingOwner() {
+	t.failure.OwnerID = t.OwnerID
+	t.failure.OrganizationID = t.OrganizationID
+}
+
 // withProductAuditTx is for one approved mutation. A nested call stages its
 // fact on the outer business transaction and never starts another writer.
-func withProductAuditTx(ctx context.Context, db *sql.DB, op productaudit.Operation, fn func(context.Context, *sql.Tx, *productaudit.Target) error) (err error) {
+func withProductAuditTx(ctx context.Context, db *sql.DB, op productaudit.Operation, fn func(context.Context, *sql.Tx, *productAuditTarget) error) (err error) {
 	e := productaudit.Event{Operation: op, Actor: productaudit.HumanActor(ctx), Correlation: productaudit.CorrelationFor(ctx)}
 	ctx = productaudit.WithCorrelation(ctx, e.Correlation)
+	var target productAuditTarget
 	run := func(ctx context.Context, tx *sql.Tx) error {
-		if err := fn(ctx, tx, &e.Target); err != nil {
+		if err := fn(ctx, tx, &target); err != nil {
 			return err
 		}
-		if e.NoChange {
+		if target.NoChange {
 			return nil
 		}
+		e.Target = target.Target
 		e.Outcome, e.Reason = "committed", "applied"
 		return productaudit.Append(ctx, tx, e)
 	}
@@ -36,7 +54,10 @@ func withProductAuditTx(ctx context.Context, db *sql.DB, op productaudit.Operati
 	}
 
 	attempt := productaudit.NewAttempt(ctx, db, e)
-	defer func() { err = productAuditSafeError(attempt.Finish(err)) }()
+	defer func() {
+		attempt.ObserveTarget(target.failure)
+		err = productAuditSafeError(attempt.Finish(err))
+	}()
 	tx, err := attempt.Begin()
 	if err != nil {
 		return err
@@ -97,8 +118,20 @@ func (m *Mutation) addAuditedStepAction(ctx context.Context, tx *sql.Tx, stepID,
 	if err != nil {
 		return err
 	}
-	return productaudit.Committed(ctx, tx, productaudit.ActionCreate, productaudit.CorrelationFor(ctx),
-		productaudit.Target{ID: id, ParentID: stepID, OrganizationID: orgID})
+	target := productaudit.Target{ID: id, OrganizationID: orgID}
+	var scheduleID, rotationID uuid.NullUUID
+	err = tx.QueryRowContext(ctx, `SELECT escalation_policy_step_id, schedule_id, rotation_id
+		FROM escalation_policy_actions WHERE id=$1`, id).Scan(&target.ParentID, &scheduleID, &rotationID)
+	if err != nil {
+		return productaudit.ErrUnavailable
+	}
+	switch {
+	case scheduleID.Valid:
+		target.RelatedType, target.RelatedID = "schedule", scheduleID.UUID
+	case rotationID.Valid:
+		target.RelatedType, target.RelatedID = "rotation", rotationID.UUID
+	}
+	return productaudit.Committed(ctx, tx, productaudit.ActionCreate, productaudit.CorrelationFor(ctx), target)
 }
 
 func auditFieldMask(present ...bool) int {
@@ -112,17 +145,22 @@ func auditFieldMask(present ...bool) int {
 }
 
 func (a *Mutation) auditContactMethodOperation(ctx context.Context, id uuid.UUID, op productaudit.Operation, run func(context.Context, *sql.Tx) error) error {
-	return withProductAuditTx(ctx, a.DB, op, func(ctx context.Context, tx *sql.Tx, target *productaudit.Target) error {
-		if err := run(ctx, tx); err != nil {
+	return withProductAuditTx(ctx, a.DB, op, func(ctx context.Context, tx *sql.Tx, target *productAuditTarget) error {
+		owner, err := a.NotificationStore.ContactMethodOwnerTx(ctx, tx, id.String())
+		if err != nil {
 			return err
 		}
-		var owner string
-		if err := tx.QueryRowContext(ctx, `SELECT user_id FROM user_contact_methods WHERE id=$1`, id).Scan(&owner); err != nil {
+		if op == productaudit.ContactMethodTest {
+			if err := permission.LimitCheckAny(ctx, permission.MatchUser(owner)); err != nil {
+				return err
+			}
+		}
+		identity, err := auditedCMTarget(ctx, tx, id, owner, nil)
+		if err != nil {
 			return err
 		}
-		var err error
-		*target, err = auditedCMTarget(ctx, tx, id, owner, nil)
-		return err
+		target.existing(identity)
+		return run(ctx, tx)
 	})
 }
 
@@ -132,7 +170,26 @@ func fillBasicAuthAuditTarget(ctx context.Context, tx *sql.Tx, userID string, ta
 	if err != nil {
 		return err
 	}
-	return tx.QueryRowContext(ctx, `SELECT id FROM auth_basic_users WHERE user_id=$1`, target.ID).Scan(&target.SequenceID)
+	return tx.QueryRowContext(ctx, `SELECT id FROM auth_basic_users WHERE user_id=$1 FOR UPDATE`, target.ID).Scan(&target.SequenceID)
+}
+
+func (m *Mutation) setCreateFavorite(ctx context.Context, tx *sql.Tx, favorite assignment.Target) error {
+	owner := permission.UserID(ctx)
+	id, err := m.FavoriteStore.SetReceipt(ctx, tx, owner, favorite)
+	if err != nil || id == 0 {
+		return err
+	}
+	target, err := favoriteAuditTarget(ctx, tx, favorite, owner, id)
+	if err != nil {
+		return err
+	}
+	return productaudit.Committed(ctx, tx, productaudit.FavoriteSet, productaudit.CorrelationFor(ctx), target)
+}
+
+func favoriteAuditTarget(ctx context.Context, tx *sql.Tx, ref assignment.Target, owner string, receipt int64) (productaudit.Target, error) {
+	target := productaudit.Target{ID: uuid.MustParse(ref.TargetID()), OwnerID: uuid.MustParse(owner), SequenceID: receipt}
+	err := fillFavoriteAuditTarget(ctx, tx, ref.TargetType(), &target)
+	return target, err
 }
 
 func fillFavoriteAuditTarget(ctx context.Context, tx *sql.Tx, kind assignment.TargetType, target *productaudit.Target) error {

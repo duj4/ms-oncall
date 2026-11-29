@@ -9,6 +9,7 @@ import (
 	"github.com/target/goalert/executioncontext"
 	"github.com/target/goalert/organization"
 	"github.com/target/goalert/permission"
+	"github.com/target/goalert/productaudit"
 )
 
 type humanAdmission uint8
@@ -129,21 +130,30 @@ func isDefaultHuman(ctx context.Context) (bool, error) {
 // The new Default PA compatibility path may manage already approved Normal
 // target Users. It does not create Default recovery/self-service privileges.
 func authorizeDefaultUserTarget(ctx context.Context, tx *sql.Tx, id string) error {
+	_, err := authorizeDefaultUserTargetSnapshot(ctx, tx, id)
+	return err
+}
+
+// authorizeDefaultUserTargetSnapshot retains the existing User and locked Normal
+// Organization for Default PA operations. Other callers still rely on their
+// existing Store authorization and receive an empty snapshot here.
+func authorizeDefaultUserTargetSnapshot(ctx context.Context, tx *sql.Tx, id string) (productaudit.Target, error) {
 	isDefault, err := isDefaultHuman(ctx)
-	if err != nil {
-		return err
-	}
-	if !isDefault {
-		return nil
+	if err != nil || !isDefault {
+		return productaudit.Target{}, err
 	}
 	ec, err := executioncontext.CheckHumanAuthority(ctx)
 	if err != nil {
-		return err
+		return productaudit.Target{}, err
 	}
 	if !ec.Privileges().PlatformAdmin() || tx == nil {
-		return permission.NewAccessDenied("Normal User management authority is required")
+		return productaudit.Target{}, permission.NewAccessDenied("Normal User management authority is required")
 	}
 	home := uuid.MustParse(organization.DefaultOrganizationID)
-	_, err = contactMethodTargetOrganization(ctx, tx, id, &home, true)
-	return err
+	org, err := contactMethodTargetOrganization(ctx, tx, id, &home, true)
+	if err != nil {
+		return productaudit.Target{}, err
+	}
+	owner := uuid.MustParse(id)
+	return productaudit.Target{ID: owner, OwnerID: owner, OrganizationID: *org}, nil
 }

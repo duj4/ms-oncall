@@ -102,7 +102,7 @@ func (a *Mutation) SetFavorite(ctx context.Context, input graphql2.SetFavoriteIn
 		change = a.FavoriteStore.SetReceipt
 	}
 
-	err := withProductAuditTx(ctx, a.DB, operation, func(ctx context.Context, tx *sql.Tx, target *productaudit.Target) error {
+	err := withProductAuditTx(ctx, a.DB, operation, func(ctx context.Context, tx *sql.Tx, target *productAuditTarget) error {
 		owner := permission.UserID(ctx)
 		id, err := change(ctx, tx, owner, input.Target)
 		if err != nil {
@@ -112,10 +112,13 @@ func (a *Mutation) SetFavorite(ctx context.Context, input graphql2.SetFavoriteIn
 			target.NoChange = true
 			return nil
 		}
-		target.ID = uuid.MustParse(input.Target.TargetID())
-		target.OwnerID = uuid.MustParse(owner)
-		target.SequenceID = id
-		return fillFavoriteAuditTarget(ctx, tx, input.Target.TargetType(), target)
+		identity, err := favoriteAuditTarget(ctx, tx, input.Target, owner, id)
+		if err != nil {
+			return err
+		}
+		target.existing(identity)
+		target.failure.SequenceID = 0 // The attempted relationship change did not commit.
+		return nil
 	})
 	return err == nil, err
 }
@@ -228,10 +231,12 @@ func (a *Mutation) AddAuthSubject(ctx context.Context, input user.AuthSubject) (
 	if _, err := isDefaultHuman(ctx); err != nil {
 		return false, err
 	}
-	err := withProductAuditTx(ctx, a.DB, productaudit.AuthSubjectAdd, func(ctx context.Context, tx *sql.Tx, target *productaudit.Target) error {
-		if err := authorizeDefaultUserTarget(ctx, tx, input.UserID); err != nil {
+	err := withProductAuditTx(ctx, a.DB, productaudit.AuthSubjectAdd, func(ctx context.Context, tx *sql.Tx, target *productAuditTarget) error {
+		identity, err := authorizeDefaultUserTargetSnapshot(ctx, tx, input.UserID)
+		if err != nil {
 			return err
 		}
+		target.existing(identity)
 		id, err := a.UserStore.AddAuthSubjectReceiptTx(ctx, tx, &input)
 		if err != nil {
 			return err
@@ -240,9 +245,15 @@ func (a *Mutation) AddAuthSubject(ctx context.Context, input user.AuthSubject) (
 			target.NoChange = true
 			return nil
 		}
-		*target, err = auditedUserTarget(ctx, tx, input.UserID)
+		if identity.ID == uuid.Nil {
+			identity, err = auditedUserTarget(ctx, tx, input.UserID)
+			if err != nil {
+				return err
+			}
+			target.existing(identity)
+		}
 		target.SequenceID = id
-		return err
+		return nil
 	})
 	return err == nil, err
 }

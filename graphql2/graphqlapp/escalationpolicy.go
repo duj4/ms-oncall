@@ -175,7 +175,7 @@ func (m *Mutation) CreateEscalationPolicyStep(ctx context.Context, input graphql
 		)
 	}
 
-	err = withProductAuditTx(ctx, m.DB, productaudit.StepCreate, func(ctx context.Context, tx *sql.Tx, target *productaudit.Target) error {
+	err = withProductAuditTx(ctx, m.DB, productaudit.StepCreate, func(ctx context.Context, tx *sql.Tx, target *productAuditTarget) error {
 		s := &escalation.Step{
 			DelayMinutes: input.DelayMinutes,
 			MultiAck:     input.MultiAck != nil && *input.MultiAck,
@@ -221,7 +221,8 @@ func (m *Mutation) CreateEscalationPolicyStep(ctx context.Context, input graphql
 		}
 
 		if input.NewRotation != nil {
-			rot, err := m.CreateRotation(ctx, *input.NewRotation)
+			childCtx := context.WithValue(ctx, rootCreateParentStepKey{}, rootCreateParentStep{id: step.ID, tx: tx})
+			rot, err := m.CreateRotation(childCtx, *input.NewRotation)
 			if err != nil {
 				return validation.AddPrefix("newRotation.", err)
 			}
@@ -234,7 +235,8 @@ func (m *Mutation) CreateEscalationPolicyStep(ctx context.Context, input graphql
 		}
 
 		if input.NewSchedule != nil {
-			sched, err := m.CreateSchedule(ctx, *input.NewSchedule)
+			childCtx := context.WithValue(ctx, rootCreateParentStepKey{}, rootCreateParentStep{id: step.ID, tx: tx})
+			sched, err := m.CreateSchedule(childCtx, *input.NewSchedule)
 			if err != nil {
 				return validation.AddPrefix("newSchedule.", err)
 			}
@@ -295,7 +297,7 @@ func (m *Mutation) CreateEscalationPolicy(ctx context.Context, input graphql2.Cr
 			return err
 		}
 		if input.Favorite != nil && *input.Favorite {
-			err = m.FavoriteStore.Set(ctx, tx, permission.UserID(ctx), assignment.EscalationPolicyTarget(pol.ID))
+			err = m.setCreateFavorite(ctx, tx, assignment.EscalationPolicyTarget(pol.ID))
 			if err != nil {
 				return err
 			}

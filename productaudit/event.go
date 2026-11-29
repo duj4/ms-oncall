@@ -117,6 +117,8 @@ type Target struct {
 	// RelatedType describes the referenced resource for Favorites, or the
 	// actual schedule target kind for a ScheduleTarget update.
 	RelatedType string
+	// RelatedID is the persisted Schedule or Rotation referenced by an Action.
+	RelatedID uuid.UUID
 	// Fields is a closed presence mask populated by the owning operation.
 	Fields int
 }
@@ -151,12 +153,12 @@ func Append(ctx context.Context, tx *sql.Tx, e Event) error {
 		(event_id, request_id, attempt_id, operation, actor_kind, actor_id,
 		 authority_source, authority_role, organization_role, actor_home_organization_id,
 		 target_id, target_organization_id, target_owner_id, parent_id,
-		 related_type, resource_version, field_mask, outcome, reason_code, occurred_at, target_sequence_id)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,nullif($15,''),$16,$17,$18,$19,$20,$21)`,
+		 related_type, resource_version, field_mask, outcome, reason_code, occurred_at, target_sequence_id, related_id)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,nullif($15,''),$16,$17,$18,$19,$20,$21,$22)`,
 		uuid.New(), e.RequestID, e.AttemptID, e.Operation, e.Kind, Nullable(e.Actor.ID),
 		e.Source, e.Role, e.OrganizationRole, Nullable(e.HomeOrganizationID), Nullable(e.Target.ID),
 		Nullable(e.OrganizationID), Nullable(e.OwnerID), Nullable(e.ParentID), e.RelatedType, revision, e.Fields,
-		e.Outcome, e.Reason, time.Now(), sequence)
+		e.Outcome, e.Reason, time.Now(), sequence, Nullable(e.RelatedID))
 	if err != nil {
 		return ErrUnavailable
 	}

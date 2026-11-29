@@ -59,7 +59,7 @@ func (q *Query) ConfigHints(ctx context.Context) ([]graphql2.ConfigHint, error) 
 }
 
 func (m *Mutation) SetConfig(ctx context.Context, input []graphql2.ConfigValueInput) (bool, error) {
-	err := withProductAuditTx(ctx, m.DB, productaudit.PlatformConfigUpdate, func(ctx context.Context, tx *sql.Tx, target *productaudit.Target) error {
+	err := withProductAuditTx(ctx, m.DB, productaudit.PlatformConfigUpdate, func(ctx context.Context, tx *sql.Tx, target *productAuditTarget) error {
 		id, err := m.ConfigStore.UpdateConfigTx(ctx, tx, func(current config.Config) (config.Config, error) {
 			next, err := graphql2.ApplyConfigValues(current, input)
 			if err == nil {

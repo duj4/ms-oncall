@@ -3,6 +3,10 @@
 -- Keep the original four-root events and broaden their closed authority
 -- projection to the approved Home OrgAdmin Create. Historical rows stay intact.
 ALTER TABLE global_root_create_audit_events
+  ADD COLUMN parent_step_id uuid,
+  ADD CONSTRAINT global_root_create_audit_events_parent_step_check CHECK (
+    parent_step_id IS NULL OR (parent_step_id <> '00000000-0000-0000-0000-000000000000'
+      AND root_type IN ('schedule','rotation') AND outcome='committed')),
   DROP CONSTRAINT global_root_create_audit_events_authority_role_check,
   ADD CONSTRAINT global_root_create_audit_events_actor_check CHECK (
     authority_role='platform_admin'
@@ -36,6 +40,7 @@ CREATE TABLE product_audit_events (
   target_owner_id uuid,
   parent_id uuid,
   related_type text CHECK (related_type IN ('service', 'schedule', 'rotation', 'escalation_policy', 'user')),
+  related_id uuid,
   resource_version integer CHECK (resource_version > 0),
   field_mask integer NOT NULL DEFAULT 0 CHECK (field_mask >= 0 AND field_mask <= 16383),
   outcome text NOT NULL,
@@ -63,7 +68,12 @@ CREATE TABLE product_audit_events (
         AND target_id IS NULL AND target_organization_id IS NULL AND target_owner_id IS NULL)
     OR (operation NOT IN ('platform_config.update','system_limits.update') AND target_id IS NOT NULL)),
   CHECK (operation NOT LIKE 'alert.%' OR outcome<>'committed'),
-  CHECK (resource_version IS NULL OR operation='platform_config.update')
+  CHECK (resource_version IS NULL OR operation='platform_config.update'),
+  CONSTRAINT product_audit_action_related_target_check CHECK (
+    related_id IS NULL OR (related_id <> '00000000-0000-0000-0000-000000000000'
+      AND operation='escalation_policy_action.create' AND outcome='committed'
+      AND related_type IS NOT NULL AND related_type IN ('schedule','rotation')
+      AND parent_id IS NOT NULL))
 );
 CREATE INDEX product_audit_attempt_idx ON product_audit_events(attempt_id);
 CREATE INDEX product_audit_target_org_idx ON product_audit_events(target_organization_id, occurred_at);
@@ -71,6 +81,9 @@ CREATE TRIGGER product_audit_no_rewrite
   BEFORE UPDATE OR DELETE OR TRUNCATE ON product_audit_events
   FOR EACH STATEMENT EXECUTE FUNCTION global_root_create_audit_append_only();
 REVOKE ALL ON product_audit_events FROM PUBLIC;
+
+-- Drain in-flight legacy Key/History writers before taking the mapping.
+LOCK TABLE integration_keys IN SHARE ROW EXCLUSIVE MODE;
 
 -- History remains one row per applicable Alert fact. The subject bridge covers
 -- pre-existing rows and never writes old credentials into a new history row.
@@ -91,6 +104,28 @@ ALTER TABLE alert_logs
   ADD CONSTRAINT alert_logs_product_audit_safe_subject CHECK (
     sub_integration_key_audit_id IS NULL OR sub_integration_key_id IS NULL);
 CREATE INDEX alert_logs_integration_audit_id_idx ON alert_logs(sub_integration_key_audit_id);
+
+-- Translate only exact surviving Key identities. This does not supply an
+-- event-time Organization or change the original History fact.
+UPDATE alert_logs AS history
+SET sub_integration_key_audit_id = key.audit_resource_id, sub_integration_key_id = NULL
+FROM integration_keys AS key
+WHERE history.sub_integration_key_id = key.id;
+
+-- Preserve the same safe identity for legacy rows written after the upgrade
+-- by a process still using the old History writer.
+CREATE FUNCTION preserve_legacy_alert_history_key_id() RETURNS trigger
+LANGUAGE plpgsql AS $$
+BEGIN
+  UPDATE alert_logs
+  SET sub_integration_key_audit_id = OLD.audit_resource_id, sub_integration_key_id = NULL
+  WHERE sub_integration_key_id = OLD.id;
+  RETURN OLD;
+END;
+$$;
+CREATE TRIGGER preserve_legacy_alert_history_key_id
+  BEFORE DELETE ON integration_keys FOR EACH ROW
+  EXECUTE FUNCTION preserve_legacy_alert_history_key_id();
 
 -- +migrate Down
 DO $$

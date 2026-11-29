@@ -21,6 +21,7 @@ type Event struct {
 	OrganizationRole, AuthorityRole string
 	RootType                        string
 	RootID, TargetOrganizationID    uuid.UUID
+	ParentStepID                    uuid.UUID
 	Outcome, Reason                 string
 	OccurredAt                      time.Time
 }
@@ -56,6 +57,9 @@ func (e Event) valid() bool {
 	if reasons[e.Outcome] != e.Reason || e.Reason == "" {
 		return false
 	}
+	if e.ParentStepID != uuid.Nil && (e.Outcome != "committed" || (e.RootType != "schedule" && e.RootType != "rotation")) {
+		return false
+	}
 	return e.Outcome != "committed" || e.RootID != uuid.Nil
 }
 
@@ -76,8 +80,8 @@ func Append(ctx context.Context, tx *sql.Tx, e Event) error {
 		return ErrUnavailable
 	}
 	_, err := tx.ExecContext(ctx, `INSERT INTO global_root_create_audit_events
-	 (event_id,attempt_id,request_id,actor_id,home_organization_id,organization_role,root_type,root_id,target_organization_id,outcome,reason_code,occurred_at,authority_role)
-	 VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)`, e.EventID, e.AttemptID, e.RequestID, e.ActorID, e.HomeOrganizationID, e.OrganizationRole, e.RootType, nullable(e.RootID), nullable(e.TargetOrganizationID), e.Outcome, e.Reason, e.OccurredAt.UTC(), e.AuthorityRole)
+	 (event_id,attempt_id,request_id,actor_id,home_organization_id,organization_role,root_type,root_id,target_organization_id,outcome,reason_code,occurred_at,authority_role,parent_step_id)
+	 VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)`, e.EventID, e.AttemptID, e.RequestID, e.ActorID, e.HomeOrganizationID, e.OrganizationRole, e.RootType, nullable(e.RootID), nullable(e.TargetOrganizationID), e.Outcome, e.Reason, e.OccurredAt.UTC(), e.AuthorityRole, nullable(e.ParentStepID))
 	if err != nil {
 		return ErrUnavailable
 	}

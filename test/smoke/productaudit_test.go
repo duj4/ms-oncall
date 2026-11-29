@@ -150,12 +150,14 @@ func TestProductAuditRootsAndConfiguration(t *testing.T) {
 		parent: svc, org: a.org, attempt: attempt,
 	})
 	a.mutate(t, a.oa, "A04/A14/A16", `mutation { createEscalationPolicy(input:{name:"Product Audit Policy",
-	  steps:[{delayMinutes:4,newSchedule:{name:"Nested Audit Schedule",timeZone:"UTC"}},
-	         {delayMinutes:4,newRotation:{name:"Nested Audit Rotation",timeZone:"UTC",type:daily,start:%q,userIDs:[%q]}}]}) { id } }`,
-		a.Now().Format(time.RFC3339), a.member)
+	  steps:[{delayMinutes:4,newSchedule:{name:"Nested Audit Schedule",timeZone:"UTC",
+	    targets:[{newRotation:{name:"Rotation owned by schedule",timeZone:"UTC",type:daily,start:%q,userIDs:[%q]},rules:[{}]}]}},
+	         {delayMinutes:4,newRotation:{name:"Nested Audit Rotation",timeZone:"UTC",type:daily,start:%q,userIDs:[%q]}},
+	         {delayMinutes:4,newSchedule:{name:"Nested Audit Schedule Two",timeZone:"UTC"}}]}) { id } }`,
+		a.Now().Format(time.RFC3339), a.member, a.Now().Format(time.RFC3339), a.member)
 	policy := a.persistedID(t, "SELECT id FROM escalation_policies WHERE name='Product Audit Policy'")
 	attempt = a.root(t, "escalation_policy", a.oa, "org_admin", policy)
-	for _, stepName := range []string{"0", "1"} {
+	for _, stepName := range []string{"0", "1", "2"} {
 		step := a.persistedID(t, "SELECT id FROM escalation_policy_steps WHERE escalation_policy_id=$1 AND step_number=$2", policy, stepName)
 		a.witness(t, "escalation_policy_step.create", a.oa, productWitness{id: step, parent: policy, org: a.org, attempt: attempt})
 		a.witness(t, "escalation_policy_action.create", a.oa, productWitness{
@@ -164,6 +166,21 @@ func TestProductAuditRootsAndConfiguration(t *testing.T) {
 	}
 	require.Equal(t, attempt, a.root(t, "schedule", a.oa, "org_admin", a.persistedID(t, "SELECT id FROM schedules WHERE name='Nested Audit Schedule'")))
 	require.Equal(t, attempt, a.root(t, "rotation", a.oa, "org_admin", a.persistedID(t, "SELECT id FROM rotations WHERE name='Nested Audit Rotation'")))
+	require.Equal(t, "3", a.persistedID(t, `SELECT count(*)::text
+	  FROM escalation_policy_steps step
+	  JOIN escalation_policy_actions action ON action.escalation_policy_step_id=step.id
+	  JOIN product_audit_events e ON e.target_id=action.id AND e.parent_id=step.id
+	    AND e.operation='escalation_policy_action.create' AND e.outcome='committed' AND e.attempt_id=$2
+	    AND e.related_id=coalesce(action.schedule_id,action.rotation_id)
+	    AND e.related_type=CASE WHEN action.schedule_id IS NOT NULL THEN 'schedule' ELSE 'rotation' END
+	  JOIN global_root_create_audit_events root ON root.root_id=e.related_id AND root.parent_step_id=step.id
+	    AND root.root_type=e.related_type AND root.attempt_id=e.attempt_id AND root.outcome='committed'
+	    AND root.target_organization_id=e.target_organization_id AND e.target_organization_id=$3
+	  WHERE step.escalation_policy_id=$1`, policy, attempt, a.org))
+	grandchild := a.persistedID(t, "SELECT id FROM rotations WHERE name='Rotation owned by schedule'")
+	require.Equal(t, "1", a.persistedID(t, `SELECT count(*)::text FROM global_root_create_audit_events
+	  WHERE root_id=$1 AND attempt_id=$2 AND parent_step_id IS NULL AND outcome='committed'`, grandchild, attempt))
+	require.Equal(t, "0", a.persistedID(t, `SELECT count(*)::text FROM escalation_policy_actions WHERE rotation_id=$1`, grandchild))
 
 	a.mutate(t, a.oa, "A06/A17", `mutation { createSchedule(input:{name:"Audit Top Schedule",timeZone:"UTC",
 	  targets:[{target:{type:user,id:%q},rules:[{}]}]}){id} }`, a.member)
@@ -309,8 +326,33 @@ func TestProductAuditSelfServiceAndPlatform(t *testing.T) {
 	require.Equal(t, "Audited by PA", a.persistedID(t, "SELECT name FROM users WHERE id=$1", a.member))
 	var observed int
 	require.NoError(t, a.db.QueryRowContext(t.Context(), `SELECT count(*) FROM product_audit_events
-	  WHERE operation='user.update' AND actor_id=$1 AND outcome='tx_failed' AND reason_code='audit_write_failed'`, a.member).Scan(&observed))
+	  WHERE operation='user.update' AND actor_id=$1 AND outcome='tx_failed' AND reason_code='audit_write_failed'
+	    AND target_id=$1 AND target_owner_id=$1 AND target_organization_id=$2 AND actor_home_organization_id=$2
+	    AND authority_source='current_local_user_organization_at_admission'`, a.member, a.org).Scan(&observed))
 	require.Equal(t, 1, observed)
+
+	badCode := a.GraphQLQueryUserT(t, a.member, fmt.Sprintf(`mutation{verifyContactMethod(input:{contactMethodID:%q,code:100000})}`, a.UUID("cm-a")))
+	require.NotEmpty(t, badCode.Errors)
+	require.Equal(t, "1", a.persistedID(t, `SELECT count(*)::text FROM product_audit_events
+	  WHERE operation='contact_method.verify' AND outcome='validation_failed'
+	    AND actor_id=$1 AND target_id=$2 AND target_owner_id=$1 AND target_organization_id=$3`, a.member, a.UUID("cm-a"), a.org))
+	require.Equal(t, "1", a.persistedID(t, `SELECT count(*)::text FROM product_audit_events
+	  WHERE operation='contact_method.update' AND outcome<>'committed' AND actor_id=$1
+	    AND target_id IS NULL AND target_owner_id IS NULL AND target_organization_id IS NULL`, a.member))
+
+	a.exec(t, `CREATE FUNCTION product_audit_reject_business() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN
+	   RAISE EXCEPTION USING ERRCODE='55000', MESSAGE='fixture business rejection';
+	 END $$;
+	 CREATE TRIGGER product_audit_reject_business BEFORE UPDATE ON users
+	 FOR EACH ROW EXECUTE FUNCTION product_audit_reject_business()`)
+	expected := a.ExpectBackendError("GraphQL operation failed")
+	failed := a.GraphQLQueryUserT(t, a.member, fmt.Sprintf(`mutation {updateUser(input:{id:%q,name:"Business rollback"})}`, a.member))
+	expected()
+	require.NotEmpty(t, failed.Errors)
+	require.Equal(t, "Audited by PA", a.persistedID(t, "SELECT name FROM users WHERE id=$1", a.member))
+	require.Equal(t, "1", a.persistedID(t, `SELECT count(*)::text FROM product_audit_events
+	  WHERE operation='user.update' AND outcome='tx_failed' AND reason_code='write_failed'
+	    AND actor_id=$1 AND target_id=$1 AND target_owner_id=$1 AND target_organization_id=$2`, a.member, a.org))
 }
 
 // Real authenticated requests are the oracle for the Alert History extensions.

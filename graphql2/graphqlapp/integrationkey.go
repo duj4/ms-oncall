@@ -227,7 +227,7 @@ func (m *Mutation) CreateIntegrationKey(ctx context.Context, input graphql2.Crea
 	if input.ServiceID != nil {
 		serviceID = *input.ServiceID
 	}
-	err = withProductAuditTx(ctx, m.DB, productaudit.IntegrationKeyCreate, func(ctx context.Context, tx *sql.Tx, target *productaudit.Target) error {
+	err = withProductAuditTx(ctx, m.DB, productaudit.IntegrationKeyCreate, func(ctx context.Context, tx *sql.Tx, target *productAuditTarget) error {
 		key = &integrationkey.IntegrationKey{
 			ServiceID: serviceID,
 			Name:      input.Name,
@@ -244,6 +244,12 @@ func (m *Mutation) CreateIntegrationKey(ctx context.Context, input graphql2.Crea
 		organizationID, err := authority.serviceTarget(ctx, tx, serviceID, key.Type)
 		if err != nil {
 			return err
+		}
+		if organizationID != nil {
+			target.failure.OrganizationID = *organizationID
+			if _, nested := inheritedCreationTarget(ctx); !nested {
+				target.failure.ParentID = uuid.MustParse(serviceID)
+			}
 		}
 		key, err = m.IntKeyStore.Create(ctx, tx, key, organizationID)
 		if err != nil {

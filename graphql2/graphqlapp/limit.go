@@ -18,7 +18,7 @@ func (q *Query) SystemLimits(ctx context.Context) ([]graphql2.SystemLimit, error
 	return graphql2.MapLimitValues(limits), nil
 }
 func (m *Mutation) SetSystemLimits(ctx context.Context, input []graphql2.SystemLimitInput) (bool, error) {
-	err := withProductAuditTx(ctx, m.DB, productaudit.SystemLimitsUpdate, func(ctx context.Context, tx *sql.Tx, target *productaudit.Target) error {
+	err := withProductAuditTx(ctx, m.DB, productaudit.SystemLimitsUpdate, func(ctx context.Context, tx *sql.Tx, target *productAuditTarget) error {
 		l := limit.Limits{}
 		l, err := graphql2.ApplyLimitValues(l, input)
 		if err != nil {

@@ -31,7 +31,7 @@ func (m *Mutation) UpdateUserOverride(ctx context.Context, input graphql2.Update
 	if err != nil {
 		return false, err
 	}
-	err = withProductAuditTx(ctx, m.DB, productaudit.UserOverrideUpdate, func(ctx context.Context, tx *sql.Tx, target *productaudit.Target) error {
+	err = withProductAuditTx(ctx, m.DB, productaudit.UserOverrideUpdate, func(ctx context.Context, tx *sql.Tx, target *productAuditTarget) error {
 		u, err := m.OverrideStore.FindOneUserOverrideTxScoped(ctx, tx, input.ID, true, organizationID)
 		if err != nil {
 			return err
@@ -39,6 +39,12 @@ func (m *Mutation) UpdateUserOverride(ctx context.Context, input graphql2.Update
 		if u == nil {
 			return validation.NewFieldError("ID", "user override not found")
 		}
+
+		var identity productaudit.Target
+		if err := fillOverrideAuditTarget(ctx, tx, u, &identity); err != nil {
+			return err
+		}
+		target.existing(identity)
 
 		if input.Start != nil {
 			u.Start = *input.Start
@@ -57,7 +63,7 @@ func (m *Mutation) UpdateUserOverride(ctx context.Context, input graphql2.Update
 			return err
 		}
 		target.Fields = auditFieldMask(input.Start != nil, input.End != nil, input.AddUserID != nil, input.RemoveUserID != nil)
-		return fillOverrideAuditTarget(ctx, tx, u, target)
+		return nil
 	})
 	if err != nil {
 		return false, err
@@ -87,13 +93,13 @@ func (m *Mutation) CreateUserOverride(ctx context.Context, input graphql2.Create
 	if input.RemoveUserID != nil {
 		u.RemoveUserID = *input.RemoveUserID
 	}
-	err = withProductAuditTx(ctx, m.DB, productaudit.UserOverrideCreate, func(ctx context.Context, tx *sql.Tx, target *productaudit.Target) error {
+	err = withProductAuditTx(ctx, m.DB, productaudit.UserOverrideCreate, func(ctx context.Context, tx *sql.Tx, target *productAuditTarget) error {
 		var err error
 		u, err = m.OverrideStore.CreateUserOverrideTxScoped(ctx, tx, u, organizationID)
 		if err != nil {
 			return err
 		}
-		return fillOverrideAuditTarget(ctx, tx, u, target)
+		return fillOverrideAuditTarget(ctx, tx, u, &target.Target)
 	})
 	if err != nil {
 		return nil, err
