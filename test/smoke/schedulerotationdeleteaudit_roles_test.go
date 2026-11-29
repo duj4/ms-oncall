@@ -60,11 +60,15 @@ func TestSRDeleteAuditHTTPRoles(t *testing.T) {
 					if mode == "foreign_org_admin" || mode == "cross_org_pa" || mode == "missing" || mode == "pa_missing" || mode == "valid_foreign_org_admin" {
 						expected = h.ExpectBackendError("sql: no rows in result set")
 					}
-					response := stepOrganizationQuery(t, h, sd6Query(typ, append(ids, root)))
+					allowed := mode == "org_admin" || mode == "foreign_pa" || mode == "default_pa" || mode == "same_org_batch"
+					query := sd6Query(typ, append(ids, root))
+					if allowed {
+						query = nativeConfirmedQuery(t, h, h.UUID("user-a"), strings.ToUpper(typ), ids, query)
+					}
+					response := stepOrganizationQuery(t, h, query)
 					if expected != nil {
 						expected()
 					}
-					allowed := mode == "org_admin" || mode == "foreign_pa" || mode == "default_pa" || mode == "same_org_batch"
 					if !allowed {
 						require.NotEmpty(t, response.Errors)
 						require.Zero(t, sd6Count(t, h))
@@ -92,10 +96,9 @@ func TestSRDeleteAuditHTTPRoles(t *testing.T) {
 						require.Equal(t, execution, e["execution_id"])
 						require.Equal(t, attempt, e["attempt_id"])
 					}
-					expected = h.ExpectBackendError("sql: no rows in result set")
-					response = stepOrganizationQuery(t, h, sd6Query(typ, ids))
-					expected()
+					response = stepOrganizationQuery(t, h, query)
 					require.NotEmpty(t, response.Errors)
+					require.Equal(t, "DELETION_DEPENDENCY_CHANGED", response.Errors[0].Extensions["code"])
 					require.Equal(t, len(ids), sd6Count(t, h))
 				})
 			}

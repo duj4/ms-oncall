@@ -4,7 +4,6 @@ import (
 	"context"
 	"database/sql"
 
-	"github.com/google/uuid"
 	"github.com/target/goalert/auth"
 	ds "github.com/target/goalert/deletionsafety"
 	collector "github.com/target/goalert/deletionsafety/postgres"
@@ -14,7 +13,6 @@ import (
 
 type previewAuthority struct {
 	ctx    context.Context
-	home   uuid.UUID
 	system bool
 }
 
@@ -31,22 +29,31 @@ func newPreviewAuthority(ctx context.Context) (previewAuthority, error) {
 		a.system = true
 		return a, nil
 	}
-	if _, err := executioncontext.CheckHumanAuthority(ctx); err != nil {
+	authority, err := executioncontext.CheckHumanAuthority(ctx)
+	if err != nil {
 		return a, previewUnavailable()
 	}
-	home, err := rootStoreOrganizationID(ctx)
-	if err != nil || home == nil {
+	home, _ := authority.HomeOrganizationID()
+	normalHome := executioncontext.EligibleForOrganizationBusinessScope(authority, home)
+	defaultPA := authority.Privileges().PlatformAdmin() && executioncontext.EligibleForPlatformGlobalScope(authority)
+	if !normalHome && !defaultPA {
 		return a, previewUnavailable()
 	}
-	a.home = *home
 	return a, nil
 }
 
 func (a previewAuthority) authorizeTarget(_ context.Context, tx *sql.Tx, t collector.Target) error {
-	if tx == nil || (!a.system && t.OrganizationID() != a.home) || !a.canModify(t.Resource(), t.Owner()) {
+	// Only Collector constructs Target after checking persisted identity and
+	// target scope. This is the operation-specific half of that authorization.
+	if tx == nil || !a.canModify(t.Resource(), t.Owner()) {
 		return previewUnavailable()
 	}
 	return nil
+}
+
+func (a previewAuthority) isPlatformAdmin() bool {
+	authority, err := executioncontext.CheckHumanAuthority(a.ctx)
+	return err == nil && authority.Privileges().PlatformAdmin()
 }
 
 // Capability checks are the existing read-only admission helpers. CM/NR's
@@ -68,12 +75,12 @@ func (a previewAuthority) canModify(obj, owner ds.Resource) bool {
 		_, err := integrationKeyManagementAuthority(a.ctx)
 		return err == nil
 	case ds.ResourceUser:
-		return permission.System(a.ctx) || permission.Admin(a.ctx)
+		return a.system || a.isPlatformAdmin()
 	case ds.ResourceContactMethod, ds.ResourceNotificationRule:
 		if _, err := executioncontext.CheckCMNRMutationAuthority(a.ctx); err != nil {
 			return false
 		}
-		return a.system || permission.Admin(a.ctx) || owner.Kind == ds.ResourceUser && owner.ID == permission.UserID(a.ctx)
+		return a.system || a.isPlatformAdmin() || owner.Kind == ds.ResourceUser && owner.ID == permission.UserID(a.ctx)
 	case ds.ResourceUserOverride:
 		// Existing scoped Override operations permit a Human member in Home.
 		return a.system || permission.User(a.ctx)
@@ -104,7 +111,7 @@ func previewReferenceOwners(collection ds.Collection, facts map[ds.Resource]coll
 }
 
 func (a previewAuthority) canReadImpact(impact ds.DeletionImpact, owners map[ds.Resource]ds.Resource) bool {
-	if a.system || permission.Admin(a.ctx) {
+	if a.system || a.isPlatformAdmin() {
 		return true
 	}
 	for _, r := range []ds.Resource{impact.Target, impact.Referencing, impact.Parent, impact.Owner, impact.Affected} {

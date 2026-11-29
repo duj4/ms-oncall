@@ -99,7 +99,7 @@ func Enforce(ctx context.Context, tx *sql.Tx, raw []Selector, expected string, a
 	for _, root := range targets {
 		limits := DefaultLimits()
 		limits.MaxRows = max(1, remaining)
-		result, err := Collect(collectCtx, tx, root, Recheck, limits, authorize)
+		result, err := CollectSelected(collectCtx, tx, root, Recheck, limits, targets, authorize)
 		if err != nil {
 			return ctx, safeError(err)
 		}

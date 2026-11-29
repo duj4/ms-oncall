@@ -15,6 +15,7 @@ import (
 	ds "github.com/target/goalert/deletionsafety"
 	"github.com/target/goalert/executioncontext"
 	guard "github.com/target/goalert/internal/deletionguard"
+	"github.com/target/goalert/organization"
 	"github.com/target/goalert/permission"
 	"github.com/target/goalert/util/sqlutil"
 )
@@ -77,6 +78,7 @@ type collector struct {
 	global                              bool
 	removed, checked                    map[ds.Resource]bool
 	queue                               map[ds.ResourceKind][]string
+	selectedCMs, selectedNRs            []string
 	rows, queries, fragments, jsonBytes int
 }
 
@@ -95,6 +97,19 @@ func safeError(err error) error {
 // Canonical admitted Human authority or a compiled internal System context is
 // required. The caller still owns operation-specific authorization and commit.
 func Collect(ctx context.Context, tx *sql.Tx, root ds.Resource, purpose Purpose, limits Limits, authorize AuthorizeFacts) (Result, error) {
+	return collect(ctx, tx, root, purpose, limits, nil, authorize)
+}
+
+// CollectSelected uses the canonical selection for the native delete
+// operation. Each collection remains confined to one target's organization.
+func CollectSelected(ctx context.Context, tx *sql.Tx, root ds.Resource, purpose Purpose, limits Limits, selection []ds.Resource, authorize AuthorizeFacts) (Result, error) {
+	if !slices.Contains(selection, root) {
+		return Result{Collection: ds.Collection{Completeness: ds.DependenciesIncomplete}}, unavailable()
+	}
+	return collect(ctx, tx, root, purpose, limits, selection, authorize)
+}
+
+func collect(ctx context.Context, tx *sql.Tx, root ds.Resource, purpose Purpose, limits Limits, selection []ds.Resource, authorize AuthorizeFacts) (Result, error) {
 	if limits == (Limits{}) {
 		limits = DefaultLimits()
 	}
@@ -112,26 +127,41 @@ func Collect(ctx context.Context, tx *sql.Tx, root ds.Resource, purpose Purpose,
 	ctx, cancel := context.WithTimeout(ctx, limits.Timeout)
 	defer cancel()
 	c := collector{tx: tx, ctx: ctx, limits: limits, removed: map[ds.Resource]bool{}, checked: map[ds.Resource]bool{}, queue: map[ds.ResourceKind][]string{}}
+	// Co-selected routes cannot serve as viable alternatives to one another.
+	// The selection has already been canonicalized by Preview or Stabilize.
+	for _, target := range selection {
+		switch target.Kind {
+		case ds.ResourceContactMethod:
+			c.selectedCMs = append(c.selectedCMs, target.ID)
+		case ds.ResourceNotificationRule:
+			c.selectedNRs = append(c.selectedNRs, target.ID)
+		}
+	}
 	if root.Kind == ds.ResourceRotation {
 		c.rotationRoot = root.ID
 	}
 	var fingerprint string
-	var admittedOrganizationRole string
+	var authority *executioncontext.ExecutionContext
+	var home uuid.UUID
+	var scopedPA bool
 	if permission.System(ctx) {
 		c.global = true
 		fingerprint = "internal-system:" + permission.SystemComponentName(ctx)
 	} else {
-		authority, e := executioncontext.CheckHumanAuthority(ctx)
-		if e != nil {
+		authority, err = executioncontext.CheckHumanAuthority(ctx)
+		if err != nil {
 			return bad, unavailable()
 		}
-		org, ok := authority.EffectiveOrganizationID()
-		if !ok || !executioncontext.EligibleForOrganizationBusinessScope(authority, org) {
+		home, _ = authority.HomeOrganizationID()
+		privileges := authority.Privileges()
+		scopedPA = privileges.PlatformAdmin() && allowsForeignTargets(selection)
+		normalHome := executioncontext.EligibleForOrganizationBusinessScope(authority, home)
+		defaultPA := scopedPA && executioncontext.EligibleForPlatformGlobalScope(authority)
+		if !normalHome && !defaultPA {
 			return bad, unavailable()
 		}
-		c.organization = org.String()
-		admittedOrganizationRole = string(authority.Privileges().OrganizationRole())
-		fingerprint = fmt.Sprint(authority.PrincipalKind(), ":", authority.ActualActorID(), ":", authority.AuthorityMode(), ":", org, ":", admittedOrganizationRole, ":", authority.Privileges().PlatformAdmin())
+		c.organization = home.String()
+		fingerprint = fmt.Sprint(authority.PrincipalKind(), ":", authority.ActualActorID(), ":", authority.AuthorityMode(), ":", home, ":", privileges.OrganizationRole(), ":", privileges.PlatformAdmin())
 	}
 	var readOnly, isolation string
 	if err := c.queryRow(`SELECT current_setting('transaction_read_only'), current_setting('transaction_isolation'), statement_timestamp()`).Scan(&readOnly, &isolation, &c.result.ObservedAt); err != nil {
@@ -149,14 +179,14 @@ func Collect(ctx context.Context, tx *sql.Tx, root ds.Resource, purpose Purpose,
 		// Re-observe the actor's persisted Home inside this snapshot. Admission
 		// outside the owning transaction is not silently treated as fresh state.
 		var org, role, organizationRole string
-		if err := c.queryRow(userOrganizations+` SELECT organization_id::text,user_role::text,organization_role::text FROM user_org WHERE user_id=$1::uuid`, permission.UserID(ctx)).Scan(&org, &role, &organizationRole); err != nil {
+		if err := c.queryRow(userOrganizations+` SELECT organization_id::text,user_role::text,organization_role::text FROM user_org WHERE user_id=$1::uuid`, authority.ActualActorID()).Scan(&org, &role, &organizationRole); err != nil {
 			return bad, safeError(err)
 		}
 		expectedRole := "user"
-		if permission.Admin(ctx) {
+		if authority.Privileges().PlatformAdmin() {
 			expectedRole = "admin"
 		}
-		if org != c.organization || role != expectedRole || organizationRole != admittedOrganizationRole {
+		if org != home.String() || role != expectedRole || organizationRole != string(authority.Privileges().OrganizationRole()) {
 			return bad, unavailable()
 		}
 	}
@@ -168,6 +198,22 @@ func Collect(ctx context.Context, tx *sql.Tx, root ds.Resource, purpose Purpose,
 	var org string
 	if err := c.queryRow(userOrganizations+query, root.ID).Scan(&org); err != nil {
 		return bad, safeError(err)
+	}
+	if scopedPA {
+		// Resolve Normal membership in the same snapshot as the root. The
+		// remaining dependency checks are restricted to this target's Org.
+		var normal bool
+		if err := c.queryRow(`SELECT EXISTS (
+			SELECT FROM public.organizations o JOIN public.normal_organizations n
+				ON n.organization_id=o.id AND n.organization_classification=o.classification
+			WHERE o.id=$1::uuid AND o.classification='NORMAL' AND o.id<>$2
+		)`, org, organization.DefaultOrganizationID).Scan(&normal); err != nil {
+			return bad, safeError(err)
+		}
+		if !normal {
+			return bad, unavailable()
+		}
+		c.organization = org
 	}
 	if !c.allowed(org) {
 		return bad, unavailable()
@@ -189,6 +235,9 @@ func Collect(ctx context.Context, tx *sql.Tx, root ds.Resource, purpose Purpose,
 	}
 	if err := authorize(ctx, tx, target); err != nil {
 		return bad, unavailable()
+	}
+	if scopedPA {
+		fingerprint += fmt.Sprint(":target:", root.Kind, ":", root.ID, ":", target.organization, ":", target.owner.Kind, ":", target.owner.ID)
 	}
 	if root.Kind == ds.ResourceIntegrationKey {
 		if err := c.validateIntegrationKeys([]string{root.ID}); err != nil {
@@ -334,7 +383,11 @@ func (c *collector) read(p projection, ids []string, numeric bool) error {
 		}
 		c.queries++
 		query := userOrganizations + ` SELECT * FROM (` + base + `) AS facts WHERE (tid,rid)>($2,$3) ORDER BY tid,rid LIMIT $4`
-		rows, err := c.tx.QueryContext(c.ctx, query, sqlutil.StringArray(ids), previousTarget, previousReference, c.limits.PageSize)
+		args := []any{sqlutil.StringArray(ids), previousTarget, previousReference, c.limits.PageSize}
+		if p.relation == ds.RelationshipImmediateRoute || p.relation == ds.RelationshipNotificationConfiguration {
+			args = append(args, sqlutil.StringArray(c.selectedCMs), sqlutil.StringArray(c.selectedNRs))
+		}
+		rows, err := c.tx.QueryContext(c.ctx, query, args...)
 		if err != nil {
 			return unavailable()
 		}

@@ -116,7 +116,11 @@ func TestServiceDeleteAuditSignedHTTPRoles(t *testing.T) {
 				epB1Exec(t, h, `DELETE FROM user_organization_assignments WHERE user_id=$1`, h.UUID("user-a"))
 			}
 			otherOrg := serviceManagementCount(t, h, "services", h.UUID("service-c"))
-			r := sd1HTTP(t, h, serviceManagementDelete(h, tc.target), "")
+			query := serviceManagementDelete(h, tc.target)
+			if tc.allowed {
+				query = nativeConfirmedQuery(t, h, h.UUID("user-a"), "SERVICE", []string{h.UUID(tc.target)}, query)
+			}
+			r := sd1HTTP(t, h, query, "")
 			if tc.allowed {
 				require.Empty(t, r.Errors)
 				require.Zero(t, serviceManagementCount(t, h, "services", h.UUID(tc.target)))
@@ -204,7 +208,15 @@ func TestServiceDeleteAuditSignedHTTPTargetsAndMixedAtomicity(t *testing.T) {
 				}
 				input = append(input, fmt.Sprintf(`{type:%s,id:%q}`, typ, id))
 			}
-			r := sd1HTTP(t, h, `mutation{deleteAll(input:[`+strings.Join(input, ",")+`])}`, "")
+			query := `mutation{deleteAll(input:[` + strings.Join(input, ",") + `])}`
+			if tc.name == "duplicate" || tc.name == "sameOrgMulti" {
+				ids := []string{h.UUID(tc.targets[0])}
+				if tc.name == "sameOrgMulti" {
+					ids = append(ids, h.UUID(tc.targets[1]))
+				}
+				query = nativeConfirmedQuery(t, h, h.UUID("user-a"), "SERVICE", ids, query)
+			}
+			r := sd1HTTP(t, h, query, "")
 			if tc.allowed {
 				require.Empty(t, r.Errors)
 			} else {

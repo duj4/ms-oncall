@@ -13,7 +13,8 @@
 // helpers and respect the supplied deadline; its own queries need a caller
 // budget. Target selectors and callbacks must never be deserialized together
 // from a client request. Ordinary Human reads remain within their Normal Home;
-// unsupported principal modes fail closed rather than gaining global access.
+// approved PlatformAdmin operations use each root's persisted Normal
+// Organization. Unsupported principal modes fail closed.
 //
 // Every collection uses one server statement_timestamp observation. Native
 // UserOverride rechecks share one post-lock database observation across the
