@@ -38,7 +38,7 @@ func serviceUpdateDiagnosticContext(ctx context.Context) context.Context {
 	return clean
 }
 
-func serviceUpdateAuditEvent(ctx context.Context, input graphql2.UpdateServiceInput) updateaudit.Event {
+func newServiceUpdateAuditEvent(ctx context.Context, input graphql2.UpdateServiceInput) updateaudit.Event {
 	e := updateaudit.Event{EventID: uuid.New(), AttemptID: uuid.New(), RequestID: uuid.New(), ActorKind: "unknown", AuthoritySource: "unknown", AuthorityRole: "unknown", OrganizationRole: "unknown", OccurredAt: time.Now()}
 	if input.Name != nil {
 		e.RequestedFields |= updateaudit.Name
@@ -52,11 +52,18 @@ func serviceUpdateAuditEvent(ctx context.Context, input graphql2.UpdateServiceIn
 	if input.EscalationPolicyID != nil {
 		e.RequestedFields |= updateaudit.EscalationPolicyID
 	}
+	if ctx != nil {
+		if id, err := uuid.Parse(log.RequestID(ctx)); err == nil && id != uuid.Nil {
+			e.RequestID = id
+		}
+	}
+	return e
+}
+
+func serviceUpdateAuditEvent(ctx context.Context, input graphql2.UpdateServiceInput) updateaudit.Event {
+	e := newServiceUpdateAuditEvent(ctx, input)
 	if ctx == nil {
 		return e
-	}
-	if id, err := uuid.Parse(log.RequestID(ctx)); err == nil && id != uuid.Nil {
-		e.RequestID = id
 	}
 	home, err := rootManagementHome(ctx)
 	if err != nil {
@@ -84,6 +91,28 @@ func serviceUpdateAuditEvent(ctx context.Context, input graphql2.UpdateServiceIn
 		e.AuthorityRole = "org_member"
 	}
 	return e
+}
+
+func recordServiceUpdateAdmissionDenial(ctx context.Context, db *sql.DB, args map[string]any, denial error) {
+	requester := auth.RequesterFromContext(ctx)
+	source := permission.Source(ctx)
+	if !permission.IsPermissionError(denial) || requester == nil || source == nil ||
+		source.Type != permission.SourceTypeAuthProvider || source.ID != requester.SessionID().String() ||
+		permission.UserID(ctx) != requester.UserID().String() || !permission.User(ctx) ||
+		permission.System(ctx) || permission.Service(ctx) {
+		return
+	}
+	authority := executioncontext.ExecutionContextFromContext(ctx)
+	if !executioncontext.HumanAuthorityMissing(ctx) && authority.AuthorityMode() != executioncontext.AuthorityModeDefaultRestricted {
+		return
+	}
+	// gqlgen supplies typed arguments. Unrecognized input yields a zero mask.
+	input, _ := args["input"].(graphql2.UpdateServiceInput)
+	event := newServiceUpdateAuditEvent(ctx, input)
+	event.Outcome, event.Reason = "denied", "authority_denied"
+	if err := updateaudit.RecordFailure(db, event); err != nil {
+		serviceUpdateAuditFault(ctx, event, "persistence_unavailable")
+	}
 }
 
 // This classification is about evidence returned by Commit, not a guess based

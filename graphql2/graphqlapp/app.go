@@ -248,6 +248,9 @@ func (a *App) Handler() http.Handler {
 			}
 		}
 		if err := defaultHumanOperation(ctx, fieldCtx.Object, fieldCtx.Field.Name, fieldCtx.Args); err != nil {
+			if fieldCtx.Object == "Mutation" && fieldCtx.Field.Name == "updateService" {
+				recordServiceUpdateAdmissionDenial(ctx, a.DB, fieldCtx.Args, err)
+			}
 			return nil, err
 		}
 

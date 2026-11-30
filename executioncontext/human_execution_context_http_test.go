@@ -2,6 +2,7 @@ package executioncontext
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -73,13 +74,29 @@ func TestHumanExecutionContextHTTPComposition(t *testing.T) {
 		fixture.reader.err = organization.ErrNotFound
 		ctx := WithExecutionContext(fixture.ctx, prior)
 		var delivered *ExecutionContext
+		var missing bool
 		handler := fixture.constructor(t).WrapHandler(http.HandlerFunc(func(_ http.ResponseWriter, req *http.Request) {
 			delivered = ExecutionContextFromContext(req.Context())
+			missing = HumanAuthorityMissing(req.Context())
 		}))
 		handler.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/", nil).WithContext(ctx))
 		if delivered != nil {
 			t.Fatalf("failed reconstruction reused inherited authority: %#v", delivered)
 		}
+		if !missing {
+			t.Fatal("missing organization was not distinguished from a failed authority lookup")
+		}
+	})
+
+	t.Run("lookup failure conveys no authority evidence", func(t *testing.T) {
+		fixture := newHumanExecutionContextFixture(t)
+		fixture.reader.err = errors.New("test authority query failure")
+		handler := fixture.constructor(t).WrapHandler(http.HandlerFunc(func(_ http.ResponseWriter, req *http.Request) {
+			if ExecutionContextFromContext(req.Context()) != nil || HumanAuthorityMissing(req.Context()) {
+				t.Error("lookup failure conveyed authority evidence")
+			}
+		}))
+		handler.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/", nil).WithContext(fixture.ctx))
 	})
 
 	t.Run("current observation replaces stale inherited Organization", func(t *testing.T) {
