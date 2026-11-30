@@ -2,12 +2,25 @@ package executioncontext
 
 import (
 	"context"
+	"errors"
 	"net/http"
 
 	"github.com/target/goalert/auth"
+	"github.com/target/goalert/organization"
 )
 
 type executionContextKey struct{}
+type humanAuthorityMissingKey struct{}
+
+// HumanAuthorityMissing reports that HTTP admission found no valid current
+// human authority. Infrastructure and lookup failures convey no such evidence.
+func HumanAuthorityMissing(ctx context.Context) bool {
+	if ctx == nil {
+		return false
+	}
+	missing, _ := ctx.Value(humanAuthorityMissingKey{}).(bool)
+	return missing
+}
 
 // WithExecutionContext returns a context carrying a defensive copy of a valid
 // request-bound ExecutionContext. Invalid values are not installed.
@@ -39,6 +52,7 @@ func (c *HumanExecutionContextConstructor) WrapHandler(next http.Handler) http.H
 		// This wrapper is the canonical producer for the request. Shadow any
 		// inherited authority before reconstructing current local authority.
 		ctx := context.WithValue(req.Context(), executionContextKey{}, ExecutionContext{})
+		ctx = context.WithValue(ctx, humanAuthorityMissingKey{}, false)
 		req = req.WithContext(ctx)
 
 		if auth.RequesterFromContext(ctx) == nil {
@@ -48,6 +62,10 @@ func (c *HumanExecutionContextConstructor) WrapHandler(next http.Handler) http.H
 
 		value, err := c.Construct(ctx)
 		if err != nil || !value.Valid() {
+			var denial humanExecutionContextDenial
+			if errors.As(err, &denial) || errors.Is(err, organization.ErrNotFound) {
+				req = req.WithContext(context.WithValue(ctx, humanAuthorityMissingKey{}, true))
+			}
 			next.ServeHTTP(w, req)
 			return
 		}

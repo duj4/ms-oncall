@@ -152,8 +152,18 @@ func nilHumanExecutionContextDependency(value any) bool {
 	}
 }
 
+type humanExecutionContextDenial string
+
+func (e humanExecutionContextDenial) Error() string {
+	return ErrHumanExecutionContextUnavailable.Error() + ": " + string(e)
+}
+
+func (e humanExecutionContextDenial) Unwrap() error {
+	return ErrHumanExecutionContextUnavailable
+}
+
 func humanExecutionContextFailure(reason string) error {
-	return fmt.Errorf("%w: %s", ErrHumanExecutionContextUnavailable, reason)
+	return humanExecutionContextDenial(reason)
 }
 
 func humanExecutionContextLookupFailure(operation string, err error) error {
