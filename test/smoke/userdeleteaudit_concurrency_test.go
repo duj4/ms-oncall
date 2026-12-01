@@ -13,7 +13,6 @@ import (
 	"github.com/target/goalert/assignment"
 	ds "github.com/target/goalert/deletionsafety"
 	"github.com/target/goalert/permission"
-	"github.com/target/goalert/test/smoke/harness"
 )
 
 func sd8WaitLock(t *testing.T, db *sql.DB, waiter, blocker int) time.Time {
@@ -53,7 +52,7 @@ func TestUserDeleteAuditRealTwoSecondWriter(t *testing.T) {
 				defer cancel()
 				u := smokeOwnedUser(t, h)
 				_, nr := sd8CMNR(t, h, u)
-				connector, err := sd8PGConnector(harness.DBURL(name))
+				connector, err := sd8PGConnector(name)
 				require.NoError(t, err)
 				controlled := sql.OpenDB(connector)
 				controlled.SetMaxOpenConns(1)

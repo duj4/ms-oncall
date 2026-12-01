@@ -12,7 +12,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/stdlib"
 	"github.com/stretchr/testify/require"
 	"github.com/target/goalert/assignment"
@@ -58,9 +57,9 @@ func TestAuthSubjectDeleteRealSerialization(t *testing.T) {
 				return
 			}
 			input := user.AuthSubject{UserID: owner, ProviderID: "SYNTHETIC_AUTH_PROVIDER", SubjectID: subject}
-			c1, err := sd8PGConnector(harness.DBURL(name))
+			c1, err := sd8PGConnector(name)
 			require.NoError(t, err)
-			c2, err := sd8PGConnector(harness.DBURL(name))
+			c2, err := sd8PGConnector(name)
 			require.NoError(t, err)
 			d1, d2 := sql.OpenDB(c1), sql.OpenDB(c2)
 			defer d1.Close()
@@ -272,7 +271,7 @@ func TestAuthSubjectDeleteRealLoopbackCommitResponseDelay(t *testing.T) {
 	ctx = permission.SystemContext(ctx, "Engine")
 	var name string
 	require.NoError(t, h.App().DB().QueryRow(`SELECT current_database()`).Scan(&name))
-	cfg, err := pgx.ParseConfig(harness.DBURL(name))
+	cfg, err := harness.ConnConfig(name)
 	require.NoError(t, err)
 	gate := &asSocketGate{entered: make(chan struct{}), release: make(chan struct{}), finalized: make(chan struct{})}
 	originalDial := cfg.DialFunc
@@ -354,7 +353,7 @@ func TestAuthSubjectDeleteRealTimeoutAndDeadlock(t *testing.T) {
 			defer func() { _ = parent.Rollback() }()
 			var parentPID int
 			require.NoError(t, parent.QueryRowContext(ctx, `SELECT pg_backend_pid()`).Scan(&parentPID))
-			connector, err := sd8PGConnector(harness.DBURL(name))
+			connector, err := sd8PGConnector(name)
 			require.NoError(t, err)
 			owned := sql.OpenDB(connector)
 			defer owned.Close()
@@ -437,7 +436,7 @@ func TestAuthSubjectDeleteRealAttributionInterleaving(t *testing.T) {
 				owner = sd7User(t, h)
 			}
 			id, subject := asSubject(t, h, owner, nil)
-			connector, err := sd8PGConnector(harness.DBURL(name))
+			connector, err := sd8PGConnector(name)
 			require.NoError(t, err)
 			owned := sql.OpenDB(connector)
 			defer owned.Close()

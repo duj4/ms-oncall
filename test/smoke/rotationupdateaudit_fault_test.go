@@ -8,7 +8,6 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/stdlib"
 	"github.com/stretchr/testify/require"
 	"github.com/target/goalert/graphql2"
@@ -25,7 +24,7 @@ func TestRotationUpdateAuditSimulatedCommitAcknowledgements(t *testing.T) {
 			ikSetAuthority(t, h, "ORG_MEMBER", true)
 			var name string
 			require.NoError(t, h.App().DB().QueryRow(`SELECT current_database()`).Scan(&name))
-			cfg, err := pgx.ParseConfig(harness.DBURL(name))
+			cfg, err := harness.ConnConfig(name)
 			require.NoError(t, err)
 			c := &serviceAuditFaultConnector{base: stdlib.GetConnector(*cfg), mode: mode}
 			db := sql.OpenDB(c)
@@ -123,7 +122,7 @@ CREATE TRIGGER audit_test_sink_fail BEFORE INSERT ON schedule_rotation_update_au
 	require.Equal(t, 1, rotationAuditCount(t, h))
 	var name string
 	require.NoError(t, h.App().DB().QueryRow(`SELECT current_database()`).Scan(&name))
-	cfg, err := pgx.ParseConfig(harness.DBURL(name))
+	cfg, err := harness.ConnConfig(name)
 	require.NoError(t, err)
 	closed := sql.OpenDB(stdlib.GetConnector(*cfg))
 	require.NoError(t, closed.Close())

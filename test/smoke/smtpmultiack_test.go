@@ -38,7 +38,7 @@ func newSMTPMultiAck(t *testing.T) (*harness.Harness, *pgmocktime.Mocker, map[st
 	t.Cleanup(h.Close)
 	var database string
 	require.NoError(t, h.App().DB().QueryRowContext(t.Context(), `SELECT current_database()`).Scan(&database))
-	clock, err := pgmocktime.New(t.Context(), harness.DBURL(database))
+	clock, err := harness.NewMockTime(t.Context(), database)
 	require.NoError(t, err)
 	t.Cleanup(clock.Close)
 	require.NoError(t, clock.SetSpeed(t.Context(), 0))

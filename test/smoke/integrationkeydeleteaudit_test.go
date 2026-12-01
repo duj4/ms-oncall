@@ -10,7 +10,6 @@ import (
 	"testing"
 
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/stdlib"
 	"github.com/stretchr/testify/require"
@@ -375,7 +374,7 @@ func TestIntegrationKeyDeleteAuditControlledCommitOverPostgres(t *testing.T) {
 			key := sd4SensitiveKey(t, h, h.UUID("service-b"))
 			var database string
 			require.NoError(t, db.QueryRow(`SELECT current_database()`).Scan(&database))
-			cfg, err := pgx.ParseConfig(harness.DBURL(database))
+			cfg, err := harness.ConnConfig(database)
 			require.NoError(t, err)
 			connector := &serviceAuditFaultConnector{base: stdlib.GetConnector(*cfg), mode: mode}
 			controlled := sql.OpenDB(connector)

@@ -22,6 +22,12 @@ func New(ctx context.Context, dbURL string) (*Mocker, error) {
 	if err != nil {
 		return nil, fmt.Errorf("configure database: %w", err)
 	}
+	return NewWithConfig(ctx, cfg)
+}
+
+// NewWithConfig creates a Mocker using a caller-admitted connection pool.
+func NewWithConfig(ctx context.Context, cfg *pgxpool.Config) (*Mocker, error) {
+	cfg = cfg.Copy()
 	if cfg.ConnConfig.ConnectTimeout == 0 || cfg.ConnConfig.ConnectTimeout > 5*time.Second {
 		cfg.ConnConfig.ConnectTimeout = 5 * time.Second
 	}

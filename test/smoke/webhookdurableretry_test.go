@@ -17,7 +17,6 @@ import (
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 	"github.com/target/goalert/app"
-	"github.com/target/goalert/devtools/pgmocktime"
 	"github.com/target/goalert/notification/webhook"
 	"github.com/target/goalert/test/smoke/harness"
 )
@@ -105,7 +104,7 @@ func TestWebhookDurableRetryAfterRestart(t *testing.T) {
 
 	var database string
 	require.NoError(t, h.App().DB().QueryRow(`SELECT current_database()`).Scan(&database))
-	clock, err := pgmocktime.New(t.Context(), harness.DBURL(database))
+	clock, err := harness.NewMockTime(t.Context(), database)
 	require.NoError(t, err)
 	defer clock.Close()
 	require.NoError(t, clock.SetSpeed(t.Context(), 0))

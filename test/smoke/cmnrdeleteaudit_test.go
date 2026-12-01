@@ -11,7 +11,6 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/stdlib"
 	"github.com/stretchr/testify/require"
 	"github.com/target/goalert/assignment"
@@ -577,7 +576,7 @@ func TestCMNRDeleteAuditControlledAcknowledgementsOverPostgres(t *testing.T) {
 				sd8Exec(t, h, `CREATE SEQUENCE safety_cmnr_hits;CREATE FUNCTION safety_cmnr_probe() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN PERFORM nextval('safety_cmnr_hits'); RETURN NEW; END $$;CREATE TRIGGER safety_cmnr_probe BEFORE INSERT ON user_cmnr_delete_audit_events FOR EACH ROW WHEN (NEW.record_kind='success_witness') EXECUTE FUNCTION safety_cmnr_probe()`)
 				var name string
 				require.NoError(t, db.QueryRow(`SELECT current_database()`).Scan(&name))
-				cfg, err := pgx.ParseConfig(harness.DBURL(name))
+				cfg, err := harness.ConnConfig(name)
 				require.NoError(t, err)
 				observer := &safetySmokeNativeConnector{base: stdlib.GetConnector(*cfg)}
 				connector := &serviceAuditFaultConnector{base: observer, mode: mode}

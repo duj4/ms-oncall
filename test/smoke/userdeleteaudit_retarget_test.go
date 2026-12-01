@@ -138,7 +138,7 @@ func TestUserDeleteAuditExternalDeadlock(t *testing.T) {
  CREATE TRIGGER safety_user_deadlock BEFORE DELETE ON users FOR EACH ROW EXECUTE FUNCTION safety_user_deadlock()`, writerPID))
 	var name string
 	require.NoError(t, db.QueryRow(`SELECT current_database()`).Scan(&name))
-	connector, err := sd8PGConnector(harness.DBURL(name))
+	connector, err := sd8PGConnector(name)
 	require.NoError(t, err)
 	connector.beforeDelete = func(ctx context.Context, c driver.Conn) error {
 		_, e := c.(driver.ExecerContext).ExecContext(ctx, `SET LOCAL deadlock_timeout='10s'`, nil)

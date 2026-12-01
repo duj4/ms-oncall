@@ -61,9 +61,9 @@ func TestUserDeleteAuditCoveredSerialization(t *testing.T) {
 			case "override_user":
 				first, second = override, user
 			}
-			c1, err := sd8PGConnector(harness.DBURL(name))
+			c1, err := sd8PGConnector(name)
 			require.NoError(t, err)
-			c2, err := sd8PGConnector(harness.DBURL(name))
+			c2, err := sd8PGConnector(name)
 			require.NoError(t, err)
 			d1, d2 := sql.OpenDB(c1), sql.OpenDB(c2)
 			defer d1.Close()
@@ -202,7 +202,7 @@ func TestUserDeleteAuditExternalRotationWriter(t *testing.T) {
 			// This root is independent; the referenced original User/Rotation
 			// survive unchanged throughout the successful table-fence scenario.
 			target := smokeOwnedUser(t, h)
-			connector, err := sd8PGConnector(harness.DBURL(name))
+			connector, err := sd8PGConnector(name)
 			require.NoError(t, err)
 			controlled := sql.OpenDB(connector)
 			defer controlled.Close()

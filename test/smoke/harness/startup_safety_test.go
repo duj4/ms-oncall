@@ -23,6 +23,8 @@ import (
 func TestHarnessStartupSafety(t *testing.T) {
 	const key = "GOALERT_FIX2_STARTUP_CHILD"
 	if mode := os.Getenv(key); mode != "" {
+		// These subprocesses exercise the legacy path with synthetic TCP fixtures.
+		privateDB = nil
 		switch mode {
 		case "migration-lock":
 			probeAllocationMigration(t)
@@ -57,6 +59,7 @@ type startupWire struct {
 	addr    string
 	mu      sync.Mutex
 	queries []string
+	dials   int
 }
 
 func newStartupWire(t *testing.T, respond func(*pgproto3.Backend, string) bool) *startupWire {
@@ -65,6 +68,11 @@ func newStartupWire(t *testing.T, respond func(*pgproto3.Backend, string) bool) 
 	if err != nil {
 		t.Fatal("open test protocol listener")
 	}
+	return newStartupWireListener(t, ln, respond)
+}
+
+func newStartupWireListener(t *testing.T, ln net.Listener, respond func(*pgproto3.Backend, string) bool) *startupWire {
+	t.Helper()
 	f := &startupWire{addr: ln.Addr().String()}
 	var connections sync.WaitGroup
 	done := make(chan struct{})
@@ -75,6 +83,9 @@ func newStartupWire(t *testing.T, respond func(*pgproto3.Backend, string) bool) 
 			if err != nil {
 				return
 			}
+			f.mu.Lock()
+			f.dials++
+			f.mu.Unlock()
 			connections.Go(func() {
 				defer conn.Close()
 				_ = conn.SetDeadline(time.Now().Add(4 * time.Second))
@@ -98,14 +109,19 @@ func newStartupWire(t *testing.T, respond func(*pgproto3.Backend, string) bool) 
 					if err != nil {
 						return
 					}
-					query, ok := message.(*pgproto3.Query)
-					if !ok {
+					var sql string
+					switch message := message.(type) {
+					case *pgproto3.Query:
+						sql = message.String
+					case *pgproto3.Parse:
+						sql = message.Query
+					default:
 						return
 					}
 					f.mu.Lock()
-					f.queries = append(f.queries, query.String)
+					f.queries = append(f.queries, sql)
 					f.mu.Unlock()
-					if !respond(wire, strings.ToLower(query.String)) {
+					if !respond(wire, strings.ToLower(sql)) {
 						return
 					}
 				}

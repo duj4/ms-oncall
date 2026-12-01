@@ -11,7 +11,6 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5"
 	"github.com/stretchr/testify/require"
 	"github.com/target/goalert/assignment"
 	ds "github.com/target/goalert/deletionsafety"
@@ -398,7 +397,7 @@ func u03AssertMigrationIdentity(t *testing.T, h *harness.Harness) {
 	require.Equal(t, migrate.LatestID(), tail)
 
 	// Harness migrations and this corroborating connection use the same DB URL.
-	conn, err := pgx.Connect(t.Context(), harness.DBURL(database))
+	conn, err := harness.Connect(t.Context(), database)
 	require.True(t, err == nil, "connect by the Harness migration route")
 	defer func() { _ = conn.Close(t.Context()) }()
 	var migrationSystem, migrationDB string

@@ -32,6 +32,7 @@ import (
 	"github.com/target/goalert/devtools/mockslack"
 	"github.com/target/goalert/devtools/mocktwilio"
 	"github.com/target/goalert/devtools/pgmocktime"
+	"github.com/target/goalert/devtools/pgtest"
 	"github.com/target/goalert/expflag"
 	"github.com/target/goalert/migrate"
 	"github.com/target/goalert/notification/twilio"
@@ -44,17 +45,31 @@ import (
 )
 
 var (
-	dbURLStr string
-	dbURL    *url.URL
+	dbURLStr  string
+	dbURL     *url.URL
+	privateDB *pgtest.Admission
 )
 
 func init() {
 	dbURLStr = os.Getenv("DB_URL")
+	mode, modeSet := os.LookupEnv(pgtest.ModeEnv)
+	identity, identitySet := os.LookupEnv(pgtest.IdentityEnv)
+	if modeSet || identitySet {
+		if mode != pgtest.Isolated {
+			panic("admit smoke database: " + pgtest.ErrIdentity.Error() + " or mode")
+		}
+		var err error
+		privateDB, err = pgtest.Admit(dbURLStr, identity)
+		if err != nil {
+			panic("admit smoke database: " + safeDBError(err))
+		}
+		return
+	}
 	if dbURLStr == "" {
 		dbURLStr = "postgres://goalert@127.0.0.1:5432?sslmode=disable"
 	}
 	var err error
-	dbURL, err = url.Parse(dbURLStr)
+	dbURL, err = pgtest.ParseURI(dbURLStr)
 	if err != nil {
 		panic("parse smoke database URL: " + safeDBError(err))
 	}
@@ -68,6 +83,11 @@ func safeDBError(err error) string {
 	var parseErr *pgconn.ParseConfigError
 	var connectErr *pgconn.ConnectError
 	var netErr net.Error
+	for _, kind := range []error{pgtest.ErrURI, pgtest.ErrIdentity, pgtest.ErrTarget, pgtest.ErrEnv, pgtest.ErrSocket, pgtest.ErrInstance} {
+		if errors.Is(err, kind) {
+			return kind.Error()
+		}
+	}
 	switch {
 	case errors.As(err, &pgErr):
 		code := pgErr.Code
@@ -87,9 +107,8 @@ func safeDBError(err error) string {
 		return "PostgreSQL connection error"
 	case errors.As(err, &netErr):
 		return "database network error"
-	default:
-		return "database error (details withheld)"
 	}
+	return "database error (details withheld)"
 }
 
 type dbErrorReporter interface {
@@ -118,6 +137,13 @@ func stopForDebugDB(t dbErrorReporter, name string) {
 }
 
 func DBURL(name string) string {
+	if privateDB != nil {
+		raw, err := privateDB.Derive(name)
+		if err != nil {
+			panic("derive smoke database URL: " + safeDBError(err))
+		}
+		return raw
+	}
 	if name == "" {
 		return dbURLStr
 	}
@@ -181,9 +207,10 @@ type Harness struct {
 	sessionMu          sync.Mutex
 	closeOnce          sync.Once
 
-	dbURL  string
-	dbName string
-	mx     sync.Mutex
+	dbURL             string
+	dbName            string
+	allocatedDatabase string
+	mx                sync.Mutex
 
 	userGeneratedIndex int
 
@@ -279,11 +306,12 @@ func newStoppedHarness(t *testing.T, parent context.Context, initSQL string, sql
 		}
 	}()
 
-	conn, err := pgx.Connect(ctx, DBURL(""))
+	conn, err := connectMaintenanceDB(ctx)
 	requireDBNoError(t, err, "connect to db")
 	defer func() { assertDBNoError(t, conn.Close(ctx), "close create database connection") }()
 	// Allocation can succeed server-side before a connection error is
 	// reported. Register the exact generated name before issuing CREATE.
+	h.allocatedDatabase = name
 	h.dropDatabase = h.dropSmokeDatabase
 	_, err = conn.Exec(ctx, "create database "+sqlutil.QuoteID(name))
 	var rejected *pgconn.PgError
@@ -300,7 +328,13 @@ func newStoppedHarness(t *testing.T, parent context.Context, initSQL string, sql
 		MinQueueTime: 100 * time.Millisecond, // until we have a stateless backend for answering calls
 	}
 
-	h.pgTime, err = pgmocktime.New(ctx, h.dbURL)
+	if privateDB == nil {
+		h.pgTime, err = pgmocktime.New(ctx, h.dbURL)
+	} else {
+		clockConfig, configErr := privateDB.PoolConfig(h.dbURL, h.dbName)
+		requireDBNoError(t, configErr, "configure pgmocktime")
+		h.pgTime, err = pgmocktime.NewWithConfig(ctx, clockConfig)
+	}
 	requireDBNoError(t, err, "create pgmocktime")
 
 	h.uuidG = NewDataGen(t, "UUID", DataGenFunc(GenUUID))
@@ -405,7 +439,7 @@ func (h *Harness) StartWithAppCfgHook(fn func(*app.Config)) {
 
 	go h.watchBackendLogs(r)
 
-	poolCfg, err := pgxpool.ParseConfig(h.dbURL)
+	poolCfg, err := h.poolConfig()
 	requireDBNoError(h.t, err, "parse db url")
 	poolCfg.MaxConns = 5
 	poolCfg.ConnConfig.ConnectTimeout = testConnectBudget
@@ -424,6 +458,9 @@ func (h *Harness) StartWithAppCfgHook(fn func(*app.Config)) {
 
 func (h *Harness) startBackend(ctx context.Context, cfg app.Config, pool *pgxpool.Pool) {
 	h.t.Helper()
+	if privateDB != nil && (cfg.DBURL != h.dbURL || cfg.DBURLNext != "") {
+		requireDBNoError(h.t, pgtest.ErrTarget, "admit application database")
+	}
 	backend, err := app.NewApp(ctx, cfg, pool)
 	requireDBNoError(h.t, err, "construct backend")
 	h.backend = backend
@@ -511,7 +548,10 @@ func (h *Harness) migrate(parent context.Context, name string) {
 	l := log.NewLogger()
 	l.ErrorsOnly()
 	l.SetOutput(io.Discard)
-	_, err := migrate.Up(log.WithLogger(ctx, l), h.dbURL, name)
+	connect := migrate.Connector(func(ctx context.Context) (*pgx.Conn, error) {
+		return connectDatabase(ctx, h.dbURL, h.dbName)
+	})
+	_, err := connect.Up(log.WithLogger(ctx, l), name)
 	requireDBNoError(h.t, err, "run migration")
 }
 
@@ -590,7 +630,7 @@ func (h *Harness) execQuery(ctx context.Context, sql string, data interface{}) {
 		h.t.Fatal("failed to render query template")
 	}
 
-	err = ExecSQLBatch(ctx, h.dbURL, b.String())
+	err = execSQLBatch(ctx, h.dbURL, h.dbName, b.String())
 	requireDBNoError(h.t, err, "exec query")
 }
 

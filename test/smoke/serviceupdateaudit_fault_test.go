@@ -11,7 +11,6 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/stdlib"
 	"github.com/stretchr/testify/require"
@@ -108,7 +107,7 @@ func TestServiceUpdateAuditSimulatedCommitAcknowledgements(t *testing.T) {
 			ikSetAuthority(t, h, "ORG_MEMBER", true)
 			var name string
 			require.NoError(t, h.App().DB().QueryRow(`SELECT current_database()`).Scan(&name))
-			cfg, err := pgx.ParseConfig(harness.DBURL(name))
+			cfg, err := harness.ConnConfig(name)
 			require.NoError(t, err)
 			c := &serviceAuditFaultConnector{base: stdlib.GetConnector(*cfg), mode: mode}
 			db := sql.OpenDB(c)
@@ -206,7 +205,7 @@ CREATE TRIGGER audit_test_sink_fail BEFORE INSERT ON service_update_audit_events
 	require.Equal(t, 1, serviceAuditCount(t, h))
 	var name string
 	require.NoError(t, h.App().DB().QueryRow(`SELECT current_database()`).Scan(&name))
-	cfg, err := pgx.ParseConfig(harness.DBURL(name))
+	cfg, err := harness.ConnConfig(name)
 	require.NoError(t, err)
 	closed := sql.OpenDB(stdlib.GetConnector(*cfg))
 	require.NoError(t, closed.Close())

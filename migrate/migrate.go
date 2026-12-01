@@ -34,15 +34,31 @@ func Names() []string {
 	return names
 }
 
+// Connector opens a new dedicated migration session on each call. It must
+// return a ready-to-use connection or an error. Migration owns and closes any
+// successfully returned connection and retries temporary connection errors.
+type Connector func(context.Context) (*pgx.Conn, error)
+
+func connectURL(url string) Connector {
+	return func(ctx context.Context) (*pgx.Conn, error) {
+		return pgx.Connect(ctx, url)
+	}
+}
+
 // VerifyIsLatest will verify the latest migration is the same as the latest available migration.
 //
 // This ensures the DB isn't newer than the currently running code.
 func VerifyIsLatest(ctx context.Context, url string) error {
+	return connectURL(url).VerifyIsLatest(ctx)
+}
+
+// VerifyIsLatest checks the latest migration using a dedicated session.
+func (connect Connector) VerifyIsLatest(ctx context.Context) error {
 	history, err := loadEmbeddedHistory()
 	if err != nil {
 		return err
 	}
-	conn, err := getConn(ctx, url)
+	conn, err := getConn(ctx, connect)
 	if err != nil {
 		return err
 	}
@@ -68,11 +84,16 @@ func VerifyIsLatest(ctx context.Context, url string) error {
 
 // VerifyAll will verify all migrations have already been applied.
 func VerifyAll(ctx context.Context, url string) error {
+	return connectURL(url).VerifyAll(ctx)
+}
+
+// VerifyAll checks that every migration has been applied.
+func (connect Connector) VerifyAll(ctx context.Context) error {
 	history, err := loadEmbeddedHistory()
 	if err != nil {
 		return err
 	}
-	conn, err := getConn(ctx, url)
+	conn, err := getConn(ctx, connect)
 	if err != nil {
 		return err
 	}
@@ -96,11 +117,11 @@ func ApplyAll(ctx context.Context, url string) (int, error) {
 	return Up(ctx, url, "")
 }
 
-func getConn(ctx context.Context, url string) (*pgx.Conn, error) {
+func getConn(ctx context.Context, connect Connector) (*pgx.Conn, error) {
 	var conn *pgx.Conn
 	err := retry.DoTemporaryError(func(int) error {
 		var err error
-		conn, err = pgx.Connect(ctx, url)
+		conn, err = connect(ctx)
 		return err
 	},
 		retry.Limit(12),
@@ -175,6 +196,11 @@ func ensureMigrationTable(ctx context.Context, conn *pgx.Conn) error {
 // Up will apply all migrations up to, and including, targetName.
 // If targetName is empty, all available migrations are applied.
 func Up(ctx context.Context, url, targetName string) (int, error) {
+	return connectURL(url).Up(ctx, targetName)
+}
+
+// Up applies migrations on a dedicated session.
+func (connect Connector) Up(ctx context.Context, targetName string) (int, error) {
 	history, err := loadEmbeddedHistory()
 	if err != nil {
 		return 0, err
@@ -187,7 +213,7 @@ func Up(ctx context.Context, url, targetName string) (int, error) {
 		return 0, errors.Errorf("unknown migration target name '%s'", targetName)
 	}
 
-	conn, err := getConn(ctx, url)
+	conn, err := getConn(ctx, connect)
 	if err != nil {
 		return 0, err
 	}
@@ -219,6 +245,11 @@ func Up(ctx context.Context, url, targetName string) (int, error) {
 //
 // If the DB contains unknown, gapped, or divergent history, err is returned.
 func Down(ctx context.Context, url, targetName string) (int, error) {
+	return connectURL(url).Down(ctx, targetName)
+}
+
+// Down rolls back migrations on a dedicated session.
+func (connect Connector) Down(ctx context.Context, targetName string) (int, error) {
 	history, err := loadEmbeddedHistory()
 	if err != nil {
 		return 0, err
@@ -228,7 +259,7 @@ func Down(ctx context.Context, url, targetName string) (int, error) {
 		return 0, errors.Errorf("unknown migration target name '%s'", targetName)
 	}
 
-	conn, err := getConn(ctx, url)
+	conn, err := getConn(ctx, connect)
 	if err != nil {
 		return 0, err
 	}

@@ -8,7 +8,6 @@ import (
 	"testing"
 
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/stdlib"
 	"github.com/stretchr/testify/require"
 	"github.com/target/goalert/assignment"
@@ -310,7 +309,7 @@ func TestSRDeleteAuditControlledCommit(t *testing.T) {
 				root := sd6Root(t, h, typ, harness.SmokeOrganizationID)
 				var database string
 				require.NoError(t, h.App().DB().QueryRow(`SELECT current_database()`).Scan(&database))
-				cfg, err := pgx.ParseConfig(harness.DBURL(database))
+				cfg, err := harness.ConnConfig(database)
 				require.NoError(t, err)
 				connector := &serviceAuditFaultConnector{base: stdlib.GetConnector(*cfg), mode: mode}
 				controlled := sql.OpenDB(connector)

@@ -10,7 +10,6 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/stdlib"
 	"github.com/stretchr/testify/require"
 	"github.com/target/goalert/assignment"
@@ -337,7 +336,7 @@ func TestUODeleteAuditControlledCommit(t *testing.T) {
 			id := sd7Root(t, h, s)
 			var database string
 			require.NoError(t, h.App().DB().QueryRow(`SELECT current_database()`).Scan(&database))
-			cfg, err := pgx.ParseConfig(harness.DBURL(database))
+			cfg, err := harness.ConnConfig(database)
 			require.NoError(t, err)
 			connector := &serviceAuditFaultConnector{base: stdlib.GetConnector(*cfg), mode: mode}
 			controlled := sql.OpenDB(connector)

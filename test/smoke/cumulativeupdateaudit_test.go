@@ -18,7 +18,6 @@ import (
 	"testing"
 
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/stdlib"
 	"github.com/stretchr/testify/require"
 	"github.com/target/goalert/app"
@@ -351,7 +350,7 @@ func TestD09C7MixedRootUnknownIsolation(t *testing.T) {
 			h, capture := cumulativeAuditHarness(t)
 			var database string
 			require.NoError(t, h.App().DB().QueryRow(`SELECT current_database()`).Scan(&database))
-			cfg, err := pgx.ParseConfig(harness.DBURL(database))
+			cfg, err := harness.ConnConfig(database)
 			require.NoError(t, err)
 			connector := &cumulativeAckConnector{base: stdlib.GetConnector(*cfg), rollback: rollback}
 			db := sql.OpenDB(connector)

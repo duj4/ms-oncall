@@ -12,7 +12,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/stdlib"
 	"github.com/stretchr/testify/require"
@@ -155,7 +154,7 @@ func rotationAuditCancellationApp(t *testing.T, mode string, max int) (*harness.
 	ikSetAuthority(t, h, "ORG_MEMBER", true)
 	var name string
 	require.NoError(t, h.App().DB().QueryRow(`SELECT current_database()`).Scan(&name))
-	cfg, err := pgx.ParseConfig(harness.DBURL(name))
+	cfg, err := harness.ConnConfig(name)
 	require.NoError(t, err)
 	ctx, cancel := context.WithCancel(servicePlatformAdminContext(t, h))
 	c := &rotationAuditCancelConnector{base: stdlib.GetConnector(*cfg), cancel: cancel, mode: mode, release: make(chan struct{}), started: make(chan struct{}), finished: make(chan struct{})}

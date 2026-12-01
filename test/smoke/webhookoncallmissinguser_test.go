@@ -9,7 +9,6 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"github.com/target/goalert/app"
-	"github.com/target/goalert/devtools/pgmocktime"
 	"github.com/target/goalert/schedule"
 	"github.com/target/goalert/test/smoke/harness"
 )
@@ -49,7 +48,7 @@ func TestWebhookOnCallTempScheduleMissingUser(t *testing.T) {
 	// establishing a checkpoint. Background Engine ticks remain enabled.
 	var database string
 	require.NoError(t, h.App().DB().QueryRow(`SELECT current_database()`).Scan(&database))
-	clock, err := pgmocktime.New(t.Context(), harness.DBURL(database))
+	clock, err := harness.NewMockTime(t.Context(), database)
 	require.NoError(t, err)
 	defer clock.Close()
 	require.NoError(t, clock.SetSpeed(t.Context(), 0))

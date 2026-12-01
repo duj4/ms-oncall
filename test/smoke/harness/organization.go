@@ -4,7 +4,6 @@ import (
 	"context"
 	"time"
 
-	"github.com/jackc/pgx/v5"
 	"github.com/stretchr/testify/require"
 )
 
@@ -28,7 +27,7 @@ func (h *Harness) ensureSmokeOrganization(parent context.Context) {
 	ctx, cancel := context.WithTimeout(parent, 15*time.Second)
 	defer cancel()
 
-	conn, err := pgx.Connect(ctx, h.dbURL)
+	conn, err := connectDatabase(ctx, h.dbURL, h.dbName)
 	requireDBNoError(h.t, err, "connect to install smoke Organization")
 	defer conn.Close(ctx)
 
@@ -101,7 +100,7 @@ func (h *Harness) ensureSmokeUserOrganizationAssignments(parent context.Context)
 	ctx, cancel := context.WithTimeout(parent, 15*time.Second)
 	defer cancel()
 
-	conn, err := pgx.Connect(ctx, h.dbURL)
+	conn, err := connectDatabase(ctx, h.dbURL, h.dbName)
 	requireDBNoError(h.t, err, "connect to install smoke user Organization assignments")
 	defer conn.Close(ctx)
 

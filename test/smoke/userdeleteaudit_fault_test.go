@@ -11,7 +11,6 @@ import (
 	"testing"
 
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/stdlib"
 	"github.com/stretchr/testify/require"
 	"github.com/target/goalert/assignment"
@@ -59,7 +58,7 @@ func TestUserDeleteAuditPageAndTempFaults(t *testing.T) {
 			sd8Exec(t, h, `CREATE SEQUENCE sd8_temp_hits`)
 			t.Cleanup(func() { sd8Exec(t, h, `DROP SEQUENCE sd8_temp_hits`) })
 			sd8Exec(t, h, `INSERT INTO schedule_on_call_users(schedule_id,user_id,start_time,end_time) SELECT $1,$2,'2020-01-01'::timestamptz+g*interval '1 second','2020-01-01'::timestamptz+(g+1)*interval '1 second' FROM generate_series(1,300) g`, s, u)
-			connector, err := sd8PGConnector(harness.DBURL(name))
+			connector, err := sd8PGConnector(name)
 			require.NoError(t, err)
 			controlled := sql.OpenDB(connector)
 			defer controlled.Close()
@@ -170,7 +169,7 @@ func TestUserDeleteAuditCommitUnknownOverPostgres(t *testing.T) {
 				sd8Exec(t, h, `DROP TRIGGER sd8_commit_probe ON user_delete_audit_events; DROP FUNCTION sd8_commit_probe(); DROP SEQUENCE sd8_commit_hits`)
 			})
 			cm, nr := sd8CMNR(t, h, u)
-			cfg, err := pgx.ParseConfig(harness.DBURL(name))
+			cfg, err := harness.ConnConfig(name)
 			require.NoError(t, err)
 			connector := &serviceAuditFaultConnector{base: stdlib.GetConnector(*cfg), mode: mode}
 			controlled := sql.OpenDB(connector)
@@ -211,7 +210,7 @@ func TestUserDeleteAuditRotationStateFaults(t *testing.T) {
 				sd8Exec(t, h, `INSERT INTO rotation_participants(id,rotation_id,user_id,position) VALUES($1,$2,$3,$4)`, parts[i], rot, user, i)
 			}
 			sd8Exec(t, h, `UPDATE rotation_state SET position=2,rotation_participant_id=$2 WHERE rotation_id=$1`, rot, parts[2])
-			connector, err := sd8PGConnector(harness.DBURL(name))
+			connector, err := sd8PGConnector(name)
 			require.NoError(t, err)
 			controlled := sql.OpenDB(connector)
 			defer controlled.Close()

@@ -17,7 +17,6 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/stdlib"
 	"github.com/stretchr/testify/require"
@@ -370,7 +369,7 @@ func TestServiceUpdateAuditAdmissionPersistenceFailure(t *testing.T) {
 	backend := h.App()
 	var database string
 	require.NoError(t, backend.DB().QueryRowContext(t.Context(), `SELECT current_database()`).Scan(&database))
-	cfg, err := pgx.ParseConfig(harness.DBURL(database))
+	cfg, err := harness.ConnConfig(database)
 	require.True(t, err == nil, "parse isolated database configuration")
 	cfg.RuntimeParams["lock_timeout"] = "250ms"
 	lookupDB := stdlib.OpenDB(*cfg)

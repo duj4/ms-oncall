@@ -9,7 +9,6 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/stdlib"
 	"github.com/stretchr/testify/require"
 	"github.com/target/goalert/graphql2"
@@ -98,7 +97,7 @@ func TestScheduleTargetUpdateNativePartialReadBarrier(t *testing.T) {
 	before := u03IDs(t, h, "schedule_rules")
 	var name string
 	require.NoError(t, h.App().DB().QueryRow(`SELECT current_database()`).Scan(&name))
-	cfg, err := pgx.ParseConfig(harness.DBURL(name))
+	cfg, err := harness.ConnConfig(name)
 	require.NoError(t, err)
 	c := &u03ReadConnector{Connector: stdlib.GetConnector(*cfg)}
 	db := sql.OpenDB(c)

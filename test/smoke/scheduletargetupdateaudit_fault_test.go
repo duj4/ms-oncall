@@ -8,7 +8,6 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/stdlib"
 	"github.com/stretchr/testify/require"
 	"github.com/target/goalert/graphql2"
@@ -37,7 +36,7 @@ func TestScheduleTargetUpdateNativeControlledCommit(t *testing.T) {
 			id := u03Rule(t, h, root, target, 0)
 			var name string
 			require.NoError(t, h.App().DB().QueryRow(`SELECT current_database()`).Scan(&name))
-			cfg, err := pgx.ParseConfig(harness.DBURL(name))
+			cfg, err := harness.ConnConfig(name)
 			require.NoError(t, err)
 			c := &serviceAuditFaultConnector{base: stdlib.GetConnector(*cfg), mode: mode}
 			db := sql.OpenDB(c)
@@ -79,7 +78,7 @@ func TestScheduleTargetUpdateNativeReleaseBarrier(t *testing.T) {
 			}
 			var name string
 			require.NoError(t, h.App().DB().QueryRow(`SELECT current_database()`).Scan(&name))
-			cfg, err := pgx.ParseConfig(harness.DBURL(name))
+			cfg, err := harness.ConnConfig(name)
 			require.NoError(t, err)
 			c := &serviceAuditCloseConnector{base: stdlib.GetConnector(*cfg), started: make(chan struct{}), release: make(chan struct{}), finished: make(chan struct{})}
 			db := sql.OpenDB(c)
