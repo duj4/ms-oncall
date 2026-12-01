@@ -41,6 +41,14 @@ type MessageLog struct {
 
 	SentAt     *time.Time
 	RetryCount int
+
+	sortAt *time.Time
+}
+
+// Cursor returns the complete database sort position of this row.
+func (l MessageLog) Cursor() *SearchCursor {
+	pending := l.LastStatus == StatePending
+	return &SearchCursor{ID: l.ID, CreatedAt: &l.CreatedAt, Pending: &pending, SortAt: l.sortAt}
 }
 
 // SearchOptions allow filtering and paginating the list of messages.
@@ -50,8 +58,8 @@ type SearchOptions struct {
 	// trusted/internal compatibility path.
 	OrganizationID uuid.UUID `json:"-"`
 
-	Search string       `json:"s,omitempty"`
-	After  SearchCursor `json:"a,omitempty"`
+	Search string        `json:"s,omitempty"`
+	After  *SearchCursor `json:"a,omitempty"`
 
 	CreatedAfter  time.Time `json:"ca,omitempty"`
 	CreatedBefore time.Time `json:"cb,omitempty"`
@@ -64,8 +72,18 @@ type SearchOptions struct {
 
 // SearchCursor is used to indicate a position in a paginated list.
 type SearchCursor struct {
-	ID        string    `json:"i,omitempty"`
-	CreatedAt time.Time `json:"n,omitempty"`
+	ID        string     `json:"i"`
+	CreatedAt *time.Time `json:"n"`
+	Pending   *bool      `json:"p"`
+	SortAt    *time.Time `json:"t"` // nil represents SQL NULL
+}
+
+// Validate also rejects legacy cursors, which had no pending sort key.
+func (c *SearchCursor) Validate() error {
+	if c != nil && c.Pending != nil && c.CreatedAt != nil && uuid.Validate(c.ID) == nil {
+		return nil
+	}
+	return validation.NewFieldError("Cursor", "invalid MessageLog cursor; restart from the first page")
 }
 
 var searchTemplate = template.Must(template.New("search").Funcs(search.Helpers()).Parse(`
@@ -84,13 +102,18 @@ var searchTemplate = template.Must(template.New("search").Funcs(search.Helpers()
 		{{else}}
 			om.service_id, s.name,
 		{{end}}
-		om.sent_at, om.retry_count
+		om.sent_at, om.retry_count, sort_key.status_at
 	{{end}}
 	FROM outgoing_messages om
 	LEFT JOIN users u ON om.user_id = u.id
 	LEFT JOIN services s ON om.service_id = s.id
 	LEFT JOIN user_contact_methods cm ON om.contact_method_id = cm.id
 	LEFT JOIN notification_channels nc ON om.channel_id = nc.id
+	{{if not .TimeSeries}}
+	CROSS JOIN LATERAL (
+		SELECT om.last_status = 'pending' AS pending, coalesce(om.sent_at, om.last_status_at) AS status_at
+	) sort_key
+	{{end}}
 	WHERE true
 	{{if .Omit}}
 		AND NOT om.id = any(:omit)
@@ -107,8 +130,6 @@ var searchTemplate = template.Must(template.New("search").Funcs(search.Helpers()
 			OR
 			{{orderedPrefixSearch "search" "s.name"}} OR {{contains "search" "s.name"}}
 			OR
-				cm.value ILIKE '%' || :search || '%'
-			OR
 				nc.name ILIKE '%' || :search || '%'
 			OR
 				lower(cm.type::text) = lower(:search)
@@ -116,15 +137,24 @@ var searchTemplate = template.Must(template.New("search").Funcs(search.Helpers()
 				lower(nc.type::text) = lower(:search)
 		)
 	{{end}}
-	{{if .After.ID}}
-		AND om.created_at < :cursorCreatedAt
-		OR (om.created_at = :cursorCreatedAt AND om.id > :afterID)
+	{{if and (not .TimeSeries) .After}}
+		AND (
+			sort_key.pending < :cursorPending
+			OR (sort_key.pending = :cursorPending AND (
+				sort_key.status_at < :cursorSortAt
+				OR (CAST(:cursorSortAt AS timestamptz) IS NULL AND sort_key.status_at IS NOT NULL)
+				OR (sort_key.status_at IS NOT DISTINCT FROM :cursorSortAt AND (
+					om.created_at < :cursorCreatedAt
+					OR (om.created_at = :cursorCreatedAt AND om.id > :cursorID)
+				))
+			))
+		)
 	{{end}}
 		AND om.last_status != 'bundled'
 	{{if .TimeSeries}}
 	GROUP BY bucket
 	{{else}}
-	ORDER BY om.last_status = 'pending' desc, coalesce(om.sent_at, om.last_status_at) desc, om.created_at desc, om.id asc
+	ORDER BY sort_key.pending DESC, sort_key.status_at DESC NULLS FIRST, om.created_at DESC, om.id ASC
 	LIMIT {{.Limit}}
 	{{end}}
 `))
@@ -167,6 +197,8 @@ func (opts renderData) Normalize() (*renderData, error) {
 		minInterval := diff/1000 + 1
 		minInterval = minInterval.Truncate(time.Minute)
 		err = validate.Duration("TimeSeriesInterval", opts.TimeSeriesInterval, minInterval, time.Hour*24*365)
+	} else if opts.After != nil {
+		err = opts.After.Validate()
 	}
 	if err != nil {
 		return nil, err
@@ -176,17 +208,24 @@ func (opts renderData) Normalize() (*renderData, error) {
 }
 
 func (opts renderData) QueryArgs() []sql.NamedArg {
-	return []sql.NamedArg{
+	args := []sql.NamedArg{
 		sql.Named("organizationID", opts.OrganizationID),
 		sql.Named("search", opts.Search),
-		sql.Named("cursorCreatedAt", opts.After.CreatedAt),
 		sql.Named("createdAfter", opts.CreatedAfter),
-		sql.Named("afterID", opts.After.ID),
 		sql.Named("createdBefore", opts.CreatedBefore),
 		sql.Named("omit", sqlutil.UUIDArray(opts.Omit)),
 		sql.Named("timeSeriesOrigin", opts.TimeSeriesOrigin.Unix()),
 		sql.Named("timeSeriesInterval", int(opts.TimeSeriesInterval.Seconds())),
 	}
+	if opts.After != nil && !opts.TimeSeries {
+		args = append(args,
+			sql.Named("cursorPending", opts.After.Pending),
+			sql.Named("cursorSortAt", opts.After.SortAt),
+			sql.Named("cursorCreatedAt", opts.After.CreatedAt),
+			sql.Named("cursorID", opts.After.ID),
+		)
+	}
+	return args
 }
 
 type TimeSeriesOpts struct {
@@ -304,7 +343,7 @@ func (s *Store) Search(ctx context.Context, opts *SearchOptions) ([]MessageLog, 
 		var userID, userName sql.NullString
 		var cmID uuid.NullUUID
 		var providerID sql.NullString
-		var lastStatusAt, sentAt sql.NullTime
+		var lastStatusAt, sentAt, sortAt sql.NullTime
 		var lastStatus gadb.NullEnumOutgoingMessagesStatus
 		err = rows.Scan(
 			&l.ID,
@@ -324,6 +363,7 @@ func (s *Store) Search(ctx context.Context, opts *SearchOptions) ([]MessageLog, 
 			&svcName,
 			&sentAt,
 			&retryCount,
+			&sortAt,
 		)
 		if err != nil {
 			return nil, err
@@ -349,6 +389,9 @@ func (s *Store) Search(ctx context.Context, opts *SearchOptions) ([]MessageLog, 
 		if sentAt.Valid {
 			l.SentAt = &sentAt.Time
 		}
+		if sortAt.Valid {
+			l.sortAt = &sortAt.Time
+		}
 		l.RetryCount = int(retryCount.Int32)
 
 		l.LastStatus, err = messageStateFromStatus(lastStatus.EnumOutgoingMessagesStatus, false)
@@ -359,5 +402,5 @@ func (s *Store) Search(ctx context.Context, opts *SearchOptions) ([]MessageLog, 
 		result = append(result, l)
 	}
 
-	return result, nil
+	return result, rows.Err()
 }

@@ -7,11 +7,14 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/target/goalert/executioncontext"
 	"github.com/target/goalert/gadb"
 	"github.com/target/goalert/graphql2"
 	"github.com/target/goalert/notification"
 	"github.com/target/goalert/notification/nfymsg"
+	"github.com/target/goalert/permission"
 	"github.com/target/goalert/search"
+	"github.com/target/goalert/validation"
 	"github.com/target/goalert/validation/validate"
 )
 
@@ -64,6 +67,9 @@ func (a *TimeSeriesBucket) Count(ctx context.Context, obj *graphql2.TimeSeriesBu
 }
 
 func (q *MessageLogConnectionStats) TimeSeries(ctx context.Context, opts *notification.SearchOptions, input graphql2.TimeSeriesOptions) ([]graphql2.TimeSeriesBucket, error) {
+	if err := authorizeMessageDiagnostics(ctx); err != nil {
+		return nil, err
+	}
 	if opts == nil {
 		opts = &notification.SearchOptions{}
 	}
@@ -122,7 +128,26 @@ func msgTypeFriendlyName(msgType gadb.EnumOutgoingMessagesType) string {
 	return fmt.Sprintf("Unknown: %s", msgType)
 }
 
+func authorizeMessageDiagnostics(ctx context.Context) error {
+	if ctx != nil && permission.System(ctx) {
+		// Apply the same check for conflicting Human identity as GraphQL admission.
+		_, err := humanOperationAdmission(ctx)
+		return err
+	}
+	authority, err := executioncontext.CheckHumanAuthority(ctx)
+	if err != nil {
+		return err
+	}
+	if !authority.Privileges().PlatformAdmin() {
+		return permission.NewAccessDenied("PlatformAdmin authority is required for message diagnostics")
+	}
+	return nil
+}
+
 func (q *Query) MessageLogs(ctx context.Context, opts *graphql2.MessageLogSearchOptions) (conn *graphql2.MessageLogConnection, err error) {
+	if err := authorizeMessageDiagnostics(ctx); err != nil {
+		return nil, err
+	}
 	if opts == nil {
 		opts = &graphql2.MessageLogSearchOptions{}
 	}
@@ -132,8 +157,10 @@ func (q *Query) MessageLogs(ctx context.Context, opts *graphql2.MessageLogSearch
 	}
 	searchOpts.Omit = opts.Omit
 	if opts.After != nil && *opts.After != "" {
-		err = search.ParseCursor(*opts.After, &searchOpts)
-		if err != nil {
+		if err := search.ParseCursor(*opts.After, &searchOpts); err != nil {
+			return nil, validation.NewFieldError("Cursor", "invalid MessageLog cursor; restart from the first page")
+		}
+		if err := searchOpts.After.Validate(); err != nil {
 			return nil, err
 		}
 	}
@@ -153,42 +180,28 @@ func (q *Query) MessageLogs(ctx context.Context, opts *graphql2.MessageLogSearch
 	if searchOpts.Limit == 0 {
 		searchOpts.Limit = 50
 	}
-	organizationID, err := rootStoreOrganizationID(ctx)
-	if err != nil {
-		return nil, err
-	}
-	if organizationID != nil {
-		searchOpts.OrganizationID = *organizationID
-	}
-
-	searchOpts.Limit++
-	logs, err := q.NotificationStore.Search(ctx, &searchOpts)
-	hasNextPage := len(logs) == searchOpts.Limit
-	searchOpts.Limit-- // prevent confusion later
+	// Platform diagnostics use the global live Service projection.
+	pageOpts := searchOpts
+	pageOpts.Limit++
+	logs, err := q.NotificationStore.Search(ctx, &pageOpts)
 	if err != nil {
 		return nil, err
 	}
 
+	hasNextPage := len(logs) > searchOpts.Limit
 	conn = new(graphql2.MessageLogConnection)
 	conn.PageInfo = &graphql2.PageInfo{
 		HasNextPage: hasNextPage,
 	}
 
 	if hasNextPage {
-		last := logs[len(logs)-1]
-		searchOpts.After.CreatedAt = last.CreatedAt
-		searchOpts.After.ID = last.ID
-
-		cur, err := search.Cursor(searchOpts)
+		logs = logs[:searchOpts.Limit]
+		pageOpts.After = logs[len(logs)-1].Cursor()
+		cur, err := search.Cursor(pageOpts)
 		if err != nil {
 			return conn, err
 		}
 		conn.PageInfo.EndCursor = &cur
-	}
-
-	if len(logs) > searchOpts.Limit {
-		// If we have next page, we've fetched MORE than one page, but we only want to return one page.
-		logs = logs[:searchOpts.Limit]
 	}
 
 	for _, _log := range logs {
@@ -246,19 +259,25 @@ func (q *Query) MessageLogs(ctx context.Context, opts *graphql2.MessageLogSearch
 
 		conn.Nodes = append(conn.Nodes, dm)
 	}
+	searchOpts.After = nil // Statistics describe the full filtered time window.
 	conn.Stats = &searchOpts
 
 	return conn, nil
 }
 
 func (q *Query) DebugMessages(ctx context.Context, input *graphql2.DebugMessagesInput) ([]graphql2.DebugMessage, error) {
-	if input.First != nil && *input.First > 100 {
-		*input.First = 100
+	if input == nil {
+		input = &graphql2.DebugMessagesInput{}
+	}
+	first := input.First
+	if first != nil && *first > 100 {
+		limit := 100
+		first = &limit
 	}
 	conn, err := q.MessageLogs(ctx, &graphql2.MessageLogSearchOptions{
 		CreatedBefore: input.CreatedBefore,
 		CreatedAfter:  input.CreatedAfter,
-		First:         input.First,
+		First:         first,
 	})
 	if err != nil {
 		return nil, err

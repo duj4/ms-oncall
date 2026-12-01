@@ -94,6 +94,8 @@ func defaultHumanOperation(ctx context.Context, object, field string, args map[s
 	switch object {
 	case "Query":
 		switch field {
+		case "messageLogs", "debugMessages":
+			return nil // platform diagnostics
 		case "deletionPreview", "previewUpdateService", "previewUpdateEscalationPolicy", "previewUpdateEscalationPolicyStep", "previewUpdateScheduleTarget", "previewSetTemporarySchedule", "previewClearTemporarySchedules":
 			return nil // previews for existing approved Normal-target management mutations
 		case "manageableOrganizations", "service", "services", "escalationPolicy", "escalationPolicies", "schedule", "schedules", "rotation", "rotations", "user", "users", "userOverrides", "integrationKey", "integrationKeyTypes", "destinationTypes", "destinationFieldSearch", "destinationFieldValidate", "destinationFieldValueName", "destinationDisplayInfo", "timeZones", "calcRotationHandoffTimes", "experimentalFlags", "systemLimits":
