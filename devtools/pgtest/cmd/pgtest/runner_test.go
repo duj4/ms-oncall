@@ -38,6 +38,42 @@ func TestStrictSelection(t *testing.T) {
 	}
 }
 
+func TestRotationTemporaryScheduleSelection(t *testing.T) {
+	const suite = "rotation-temporary-schedule"
+	target, pattern, expected, err := resolveSelection(suite, "all")
+	require.NoError(t, err)
+	require.Equal(t, "./test/smoke", target)
+	require.Len(t, strings.Split(pattern, "|"), 19)
+	require.Len(t, expected, 75)
+
+	_, _, expected, err = resolveSelection(suite, "^(TestSRDeleteAuditForeignActions|TestSignedTemporaryScheduleHistoricalCleanup)$")
+	require.NoError(t, err)
+	require.Equal(t, []string{
+		"TestSRDeleteAuditForeignActions",
+		"TestSRDeleteAuditForeignActions/rotation/pa=false",
+		"TestSRDeleteAuditForeignActions/rotation/pa=true",
+		"TestSRDeleteAuditForeignActions/schedule/pa=false",
+		"TestSRDeleteAuditForeignActions/schedule/pa=true",
+		"TestSignedTemporaryScheduleHistoricalCleanup",
+	}, expected)
+
+	_, _, _, err = resolveSelection(suite, "TestSRDeleteAuditForeignActions/rotation")
+	require.Error(t, err)
+	_, _, _, err = resolveSelection(suite, "^(TestDeleteRotation|TestGraphQLAlert)$")
+	require.Error(t, err)
+
+	_, _, expected, err = resolveSelection("smoke", "all")
+	require.NoError(t, err)
+	require.Equal(t, []string{
+		"TestAlertMetadata",
+		"TestGraphQLAlert",
+		"TestGraphQLAlertOrganizationCreateAndDedup",
+		"TestGraphQLScheduleFavorites",
+		"TestMigrations",
+		"TestWebhookDurableRetryAfterRestart",
+	}, expected)
+}
+
 func firstLabel(selection string) string {
 	if selection == "" {
 		return "empty"

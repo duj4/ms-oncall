@@ -276,7 +276,7 @@ func collect(ctx context.Context, tx *sql.Tx, root ds.Resource, purpose Purpose,
 			c.checked[ds.Resource{Kind: kind, ID: id}] = true
 		}
 	}
-	if err := c.validateReferences(); err != nil {
+	if err := c.validateReferences(false); err != nil {
 		return bad, safeError(err)
 	}
 	for object := range c.checked {
@@ -493,11 +493,17 @@ func (c *collector) read(p projection, ids []string, numeric bool) error {
 
 func number(k ds.ResourceKind) string { return strconv.Itoa(int(k)) }
 
-func (c *collector) validateReferences() error {
+func (c *collector) validateReferences(rotationUpdate bool) error {
 	byKind := map[ds.ResourceKind]map[string]bool{}
 	for _, d := range c.result.Collection.Dependencies {
 		references := append([]ds.Resource{d.Target, d.Referencing, d.Parent, d.Owner}, d.Before.References...)
 		for _, r := range references {
+			// A removed participant's User is a before-image of the scoped
+			// Rotation row. Keep that reference in the collected facts while
+			// allowing the Update to remove a historical affiliation.
+			if rotationUpdate && d.Relationship == ds.RelationshipRemovedParticipant && r.Kind == ds.ResourceUser {
+				continue
+			}
 			if r.Kind == ds.ResourceNotificationChannel && !c.global {
 				return unavailable()
 			}

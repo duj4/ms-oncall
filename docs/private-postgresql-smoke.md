@@ -5,7 +5,8 @@ temporary-directory/cache preflight. Use PostgreSQL 17.11 and the Mailpit
 version in `mailpit.version`. Use the existing locked-tool preparation in the
 [isolated workspace guide](isolated-workspace-initialization.md). The runner
 checks `initdb`, `postgres`, `pg_ctl`, `pg_controldata`, the Go toolchain,
-and the Mailpit `version` subcommand. PostgreSQL runs as an unprivileged user.
+and the installed Mailpit version with `version --no-release-check`.
+PostgreSQL runs as an unprivileged user.
 
 ```sh
 go build -buildvcs=false -o "$task_root/pgtest" ./devtools/pgtest/cmd/pgtest
@@ -24,8 +25,9 @@ regular expression, subtest filter or unsupported suite is rejected before
 setup. The smoke suite includes the bounded `TestMigrations` lifecycle,
 both GraphQL Alert tests, Alert Metadata, Schedule Favorites, and Webhook
 Durable Retry After Restart. Use `-suite harness` for the synthetic
-Harness suite. Other smoke cases and independent database packages have
-their own entry points.
+Harness suite. Use `-suite rotation-temporary-schedule` for the Rotation and
+Temporary Schedule business tests and their adjacent regressions. Other smoke
+cases and independent database packages have their own entry points.
 
 A run requires `-receipt` with an absolute path to a new file. The receipt
 contains the effective command, expected selection, per-case results including

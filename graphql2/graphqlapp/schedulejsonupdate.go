@@ -126,6 +126,17 @@ func scheduleJSONPlan(e audit.Event, scope string) (ds.DeletionPlan, error) {
 	return ds.BuildPlan(ds.PlanInput{Operation: op, Targets: targets, Intent: intents, Collection: ds.Collection{Completeness: ds.DependenciesComplete, Checked: targets, Dependencies: dependencies}, ScopeFingerprint: scope}, budget)
 }
 
+func scheduleJSONUserIDs(coverage []audit.Coverage) []string {
+	var ids []string
+	for _, v := range coverage {
+		if v.UserID != "" {
+			ids = append(ids, v.UserID)
+		}
+	}
+	slices.Sort(ids)
+	return slices.Compact(ids)
+}
+
 func (a *App) assessScheduleJSON(ctx context.Context, tx *sql.Tx, id uuid.UUID, requested schedule.TemporaryUpdate, at time.Time, locked bool) (scheduleJSONAssessment, error) {
 	s := scheduleJSONAssessment{root: updateObject(ds.ResourceSchedule, id.String()), requested: requested}
 	var readOnly, isolation string
@@ -183,16 +194,21 @@ func (a *App) assessScheduleJSON(ctx context.Context, tx *sql.Tx, id uuid.UUID, 
 	if err != nil {
 		return s, err
 	}
-	// All before AND after users, including removed references, affect scope and
-	// version validity. The existing writer independently checks final bytes.
-	var users []string
-	for _, v := range append(slices.Clone(b), next...) {
-		if v.UserID != "" && !slices.Contains(users, v.UserID) {
-			users = append(users, v.UserID)
+	// Before and after references both bind the version. A clear can remove all
+	// references to an ineligible user, so only its surviving users must qualify.
+	users := scheduleJSONUserIDs(append(slices.Clone(b), next...))
+	var userState string
+	if s.update.Mode == "clear" {
+		if err := lockStaffingUpdateUsers(ctx, tx, users, locked); err != nil {
+			return s, err
 		}
+		if err := (*Mutation)(a).validateRotationUsers(ctx, tx, actualOrg, scheduleJSONUserIDs(next)); err != nil {
+			return s, safePreviewError(err)
+		}
+		userState, err = staffingUpdateUserState(ctx, tx, users)
+	} else {
+		userState, err = a.rotationUpdateUsers(ctx, tx, actualOrg, users, locked)
 	}
-	slices.Sort(users)
-	userState, err := a.rotationUpdateUsers(ctx, tx, actualOrg, users, locked)
 	if err != nil {
 		return s, err
 	}

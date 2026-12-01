@@ -65,9 +65,10 @@ func CollectUpdate(ctx context.Context, tx *sql.Tx, root ds.Resource, removed []
 	c.global = permission.System(ctx)
 	if root.Kind == ds.ResourceRotation {
 		// This is the surviving Update owner, never a Root Delete selector.
-		// Reuse canonical v2 roster validation, including reverse State FKs.
+		// Verify stored positions and reverse State FKs. The caller checks
+		// eligibility on the explicitly submitted final roster.
 		c.rotationRoot = root.ID
-		if err := c.validateRotation([]string{root.ID}); err != nil {
+		if err := c.validateRotation([]string{root.ID}, false); err != nil {
 			return bad, safeError(err)
 		}
 	}
@@ -106,14 +107,24 @@ func CollectUpdate(ctx context.Context, tx *sql.Tx, root ds.Resource, removed []
 		ids := c.queue[kind]
 		delete(c.queue, kind)
 		slices.Sort(ids)
-		if err := c.collectKind(kind, ids); err != nil {
+		var err error
+		if root.Kind == ds.ResourceRotation && kind == ds.ResourceRotationParticipant {
+			// The removed-row projection already binds the historical User.
+			// Publish the informational User impact only for in-scope users.
+			p := participants(true)
+			p.from += " JOIN user_org u ON u.user_id=p.user_id AND u.organization_id=r.organization_id"
+			err = c.read(p, ids, false)
+		} else {
+			err = c.collectKind(kind, ids)
+		}
+		if err != nil {
 			return bad, safeError(err)
 		}
 		for _, id := range ids {
 			c.checked[ds.Resource{Kind: kind, ID: id}] = true
 		}
 	}
-	if err := c.validateReferences(); err != nil {
+	if err := c.validateReferences(root.Kind == ds.ResourceRotation); err != nil {
 		return bad, safeError(err)
 	}
 	for r := range c.checked {

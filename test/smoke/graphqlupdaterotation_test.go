@@ -67,6 +67,7 @@ func TestGraphQLUpdateRotation(t *testing.T) {
 		mutation {
 			createSchedule(
 				input: {
+					targetOrganizationID: %q
 					name: "default"
 					description: "default testing"
 					timeZone: "America/Chicago"
@@ -97,9 +98,11 @@ func TestGraphQLUpdateRotation(t *testing.T) {
 				}
 			}
 		}
-	`, u1UUID), &sched)
+	`, harness.SmokeOrganizationID, u1UUID), &sched)
 
 	rotationID := sched.CreateSchedule.Targets[0].Target.ID
+	assert.Equal(t, harness.SmokeOrganizationID, epB1Scalar(t, h, `SELECT organization_id::text FROM schedules WHERE id=$1`, sched.CreateSchedule.ID))
+	assert.Equal(t, harness.SmokeOrganizationID, epB1Scalar(t, h, `SELECT organization_id::text FROM rotations WHERE id=$1`, rotationID))
 
 	doQL(fmt.Sprintf(`
 		mutation {
@@ -141,8 +144,8 @@ func TestGraphQLUpdateRotation(t *testing.T) {
 	
 	`, sched.CreateSchedule.ID), &newSched)
 
-	if len(newSched.Schedule.Targets) != 1 {
-		t.Errorf("got %d rotations; want 1", len(newSched.Schedule.Targets))
+	if assert.Len(t, newSched.Schedule.Targets, 1) {
+		assert.Equal(t, rotationID, newSched.Schedule.Targets[0].Target.ID)
 	}
 
 	var updatedRotation struct {

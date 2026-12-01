@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -17,6 +18,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"github.com/target/goalert/auth"
 	"github.com/target/goalert/engine/schedulemanager"
+	"github.com/target/goalert/graphql2"
 	"github.com/target/goalert/permission"
 	"github.com/target/goalert/schedule"
 	"github.com/target/goalert/test/smoke/harness"
@@ -150,26 +152,105 @@ func TestSRB2RotationLists(t *testing.T) {
 		srB2Call(t, h, fmt.Sprintf("B2-09-nil-%d", i), update(fields), nil, false)
 		require.Equal(t, "1", epB1Scalar(t, h, "SELECT count(*)::text FROM rotation_participants WHERE rotation_id=$1 AND user_id=$2", r, f))
 	}
-	srB2Call(t, h, "B2-08-remove-foreign", update(fmt.Sprintf(`userIDs:[%q,%q]`, v, u)), nil, false)
+	participantAt := func(position int) string {
+		t.Helper()
+		return epB1Scalar(t, h, `SELECT id::text FROM rotation_participants WHERE rotation_id=$1 AND position=$2`, r, position)
+	}
+	foreignName := epB1Scalar(t, h, `SELECT name FROM users WHERE id=$1`, f)
+	previewRemoval := func(label, fields string, participantIDs ...string) string {
+		t.Helper()
+		query := fmt.Sprintf(`query{preview:previewUpdateRotation(input:{id:%q,%s}){
+			operation root{...Resource} removed{...Resource}
+			impactVersion policyVersion complete canProceed requiresConfirmation
+			impacts{
+				edgeID target{...Resource} referencingResource{...Resource} parent{...Resource}
+				owner{...Resource} derivedFrom affectedResource{...Resource}
+				relation change policy impact requiredAction canModifyReference isDerived isPlannedCoDeletion
+			}
+			scheduleJSONUpdate{contractVersion} onCallJSONUpdate{contractVersion}
+		}} fragment Resource on DeletionResource {type id name label organization{id name}}`, r, fields)
+		preview := srB2Call(t, h, label+"-preview", query, nil, false)
+		require.NotContains(t, string(preview.Data), f)
+		require.NotContains(t, string(preview.Data), foreignName)
+		require.NotContains(t, string(preview.Data), h.UUID("org-b"))
+		var data struct {
+			Preview graphql2.UpdateDeletionPreview
+		}
+		require.NoError(t, json.Unmarshal(preview.Data, &data))
+		require.NotNil(t, data.Preview.Root)
+		require.Equal(t, r, data.Preview.Root.ID)
+		require.Nil(t, data.Preview.ScheduleJSONUpdate)
+		require.Nil(t, data.Preview.OnCallJSONUpdate)
+		for _, id := range participantIDs {
+			require.True(t, slices.ContainsFunc(data.Preview.Removed, func(removed graphql2.DeletionResource) bool {
+				return removed.ID == id
+			}), "preview must show removed participant %s", id)
+			require.True(t, slices.ContainsFunc(data.Preview.Impacts, func(impact graphql2.DeletionImpact) bool {
+				return impact.Relation == "REMOVED_PARTICIPANT" && impact.Target != nil && impact.Target.ID == id
+			}), "preview must explain removal of participant %s", id)
+		}
+		return requireStaffingPreviewVersion(t, preview.Data, true)
+	}
+	confirmRemoval := func(label, fields string, participantIDs ...string) {
+		t.Helper()
+		version := previewRemoval(label, fields, participantIDs...)
+		srB2Call(t, h, label, update(fields+staffingConfirmationFields(version)), nil, false)
+	}
+	foreignParticipant := participantAt(2)
+	previewRemoval("B2-08-repeat-survivor", fmt.Sprintf(`userIDs:[%q,%q]`, v, v), foreignParticipant)
+	confirmRemoval("B2-08-remove-foreign", fmt.Sprintf(`userIDs:[%q,%q]`, v, u), foreignParticipant)
 	require.Equal(t, "0", epB1Scalar(t, h, "SELECT count(*)::text FROM rotation_participants WHERE rotation_id=$1 AND user_id=$2", r, f))
-	srB2Call(t, h, "B2-09-empty", update(`userIDs:[]`), nil, false)
+	confirmRemoval("B2-09-empty", `userIDs:[]`, participantAt(0), participantAt(1))
 	require.Equal(t, "0", epB1Scalar(t, h, "SELECT count(*)::text FROM rotation_participants WHERE rotation_id=$1", r))
 	require.Equal(t, "0", epB1Scalar(t, h, "SELECT count(*)::text FROM rotation_state WHERE rotation_id=$1", r))
 }
 
+func srB2TempFields(parent, user, clear string) string {
+	return fmt.Sprintf(`scheduleID:%q,start:"2090-01-01T00:00:00Z",end:"2090-01-01T04:00:00Z",shifts:[{userID:%q,start:"2090-01-01T00:00:00Z",end:"2090-01-01T04:00:00Z"}]%s`, parent, user, clear)
+}
+
 func srB2Temp(parent, user, clear string) string {
-	return fmt.Sprintf(`mutation{setTemporarySchedule(input:{scheduleID:%q,start:"2090-01-01T00:00:00Z",end:"2090-01-01T04:00:00Z",shifts:[{userID:%q,start:"2090-01-01T00:00:00Z",end:"2090-01-01T04:00:00Z"}]%s})}`, parent, user, clear)
+	return fmt.Sprintf(`mutation{setTemporarySchedule(input:{%s})}`, srB2TempFields(parent, user, clear))
 }
 
 func TestSRB2TemporarySchedules(t *testing.T) {
 	h := srB2Harness(t)
 	s, u, f := h.UUID("schedule-a"), h.UUID("user-home"), h.UUID("user-other")
-	epB1Exec(t, h, `INSERT INTO schedule_data(schedule_id,data) VALUES($1,'{"FutureVersion":{"sentinel":17},"V1":{"Unknown":"keep"}}')`, s)
-	srB2Call(t, h, "B2-10-home", srB2Temp(s, u, ""), nil, false)
 	raw := func() string { return epB1Scalar(t, h, "SELECT data::text FROM schedule_data WHERE schedule_id=$1", s) }
+	auditCount := func() string {
+		return epB1Scalar(t, h, `SELECT count(*)::text FROM schedule_json_update_audit_events WHERE schedule_id=$1`, s)
+	}
+	confirm := func(label, previewOperation, mutation, fields string) {
+		t.Helper()
+		preview := srB2Call(t, h, label+"-preview", staffingPreviewQuery(previewOperation, fields), nil, false)
+		version := requireStaffingPreviewVersion(t, preview.Data, true)
+		srB2Call(t, h, label, fmt.Sprintf(`mutation{%s(input:{%s%s})}`, mutation, fields, staffingConfirmationFields(version)), nil, false)
+	}
+
+	for _, fixture := range []struct{ name, config string }{
+		{"combined", `{"FutureVersion":{"sentinel":17},"V1":{"Unknown":"keep"}}`},
+		{"unknown-top-level", `{"FutureVersion":{"sentinel":17},"V1":{"TemporarySchedules":null}}`},
+		{"unknown-v1", `{"V1":{"Unknown":"keep","TemporarySchedules":null}}`},
+	} {
+		epB1Exec(t, h, `INSERT INTO schedule_data(schedule_id,data) VALUES($1,$2::jsonb)
+			 ON CONFLICT (schedule_id) DO UPDATE SET data=EXCLUDED.data`, s, fixture.config)
+		before := raw()
+		require.JSONEq(t, fixture.config, before)
+		for _, request := range []struct{ name, query string }{
+			{"preview", staffingPreviewQuery("previewSetTemporarySchedule", srB2TempFields(s, u, ""))},
+			{"set", srB2Temp(s, u, "")},
+		} {
+			result := srB2Call(t, h, "B2-10-"+fixture.name+"-"+request.name, request.query, nil, true)
+			require.Len(t, result.Errors, 1)
+			require.Equal(t, "DELETION_UNAVAILABLE", result.Errors[0].Extensions["code"])
+			require.Equal(t, before, raw())
+			require.Equal(t, "0", auditCount())
+		}
+	}
+
+	epB1Exec(t, h, `UPDATE schedule_data SET data='{"V1":{"TemporarySchedules":null}}' WHERE schedule_id=$1`, s)
+	srB2Call(t, h, "B2-10-home", srB2Temp(s, u, ""), nil, false)
 	require.Contains(t, raw(), u)
-	require.Contains(t, raw(), `"sentinel": 17`)
-	require.Contains(t, raw(), `"Unknown": "keep"`)
 	for i, extra := range []string{"", `,clearStart:"2090-01-01T00:00:00Z",clearEnd:"2090-01-02T00:00:00Z"`} {
 		foreign := srB2Call(t, h, fmt.Sprintf("B2-10-11-foreign-%d", i), srB2Temp(s, f, extra), nil, true)
 		missing := srB2Call(t, h, fmt.Sprintf("B2-10-11-missing-%d", i), srB2Temp(s, h.UUID("missing"), extra), nil, true)
@@ -177,20 +258,25 @@ func TestSRB2TemporarySchedules(t *testing.T) {
 	}
 	for _, target := range []string{f, h.UUID("missing")} {
 		r := srB2Call(t, h, "temp-parent-"+target, srB2Temp(h.UUID("schedule-b"), target, ""), nil, true)
-		require.Equal(t, "schedule does not exist", r.Errors[0].Message)
+		require.Len(t, r.Errors, 1)
+		require.Equal(t, "DELETION_UNAVAILABLE", r.Errors[0].Extensions["code"])
 	}
+	require.Equal(t, "1", auditCount())
 	// Introduce a historical foreign shift without going through Human admission.
 	epB1Exec(t, h, "UPDATE schedule_data SET data=replace(data::text,$2,$3)::jsonb WHERE schedule_id=$1", s, u, f)
-	srB2Call(t, h, "B2-11-clear-only", fmt.Sprintf(`mutation{clearTemporarySchedules(input:{scheduleID:%q,start:"2090-01-01T00:00:00Z",end:"2090-01-02T00:00:00Z"})}`, s), nil, false)
+	confirm("B2-11-clear-only", "previewClearTemporarySchedules", "clearTemporarySchedules",
+		fmt.Sprintf(`scheduleID:%q,start:"2090-01-01T00:00:00Z",end:"2090-01-02T00:00:00Z"`, s))
 	require.NotContains(t, raw(), f)
 	srB2Call(t, h, "B2-11-clear-set-home", srB2Temp(s, u, `,clearStart:"2090-01-01T00:00:00Z",clearEnd:"2090-01-02T00:00:00Z"`), nil, false)
-	srB2Call(t, h, "empty-shifts", fmt.Sprintf(`mutation{setTemporarySchedule(input:{scheduleID:%q,start:"2090-01-01T00:00:00Z",end:"2090-01-01T04:00:00Z",shifts:[]})}`, s), nil, false)
+	confirm("empty-shifts", "previewSetTemporarySchedule", "setTemporarySchedule",
+		fmt.Sprintf(`scheduleID:%q,start:"2090-01-01T00:00:00Z",end:"2090-01-01T04:00:00Z",shifts:[]`, s))
 	require.NotContains(t, raw(), u)
 	// Elapsed foreign shifts disappear during existing Normalize/TrimStart;
 	// they cannot become new persisted relationships and are not reauthorized.
 	pastStart, pastEnd := time.Now().Add(-2*time.Hour).Format(time.RFC3339), time.Now().Add(-time.Hour).Format(time.RFC3339)
 	srB2Call(t, h, "normalized-elapsed-foreign", fmt.Sprintf(`mutation{setTemporarySchedule(input:{scheduleID:%q,start:%q,end:"2090-01-01T04:00:00Z",shifts:[{userID:%q,start:%q,end:%q}]})}`, s, pastStart, f, pastStart, pastEnd), nil, false)
 	require.NotContains(t, raw(), f)
+	require.Equal(t, "5", auditCount())
 }
 
 func TestSRB2MemberOverrides(t *testing.T) {

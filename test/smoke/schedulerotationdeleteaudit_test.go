@@ -226,10 +226,13 @@ func TestSRDeleteAuditRollbackAndProjection(t *testing.T) {
 			h := sd1Harness(t)
 			ikSetAuthority(t, h, "ORG_ADMIN", false)
 			db := h.App().DB()
-			s, r := sd6Root(t, h, sraudit.Schedule, harness.SmokeOrganizationID), sd6Root(t, h, sraudit.Rotation, harness.SmokeOrganizationID)
-			_ = sd6Rule(t, h, s, r)
+			org := harness.SmokeOrganizationID
+			s, r := sd6Root(t, h, sraudit.Schedule, org), sd6Root(t, h, sraudit.Rotation, org)
+			second := sd6Root(t, h, sraudit.Schedule, org)
+			rule := sd6Rule(t, h, s, r)
+			var data string
 			if mode == "invalid_json" || mode == "nested_overflow" || mode == "empty_data" || mode == "unknown_json" {
-				data := `{}`
+				data = `{}`
 				if mode == "unknown_json" {
 					data = `{"V1":{"future":"SYNTHETIC_PRIVATE"}}`
 				}
@@ -247,12 +250,58 @@ func TestSRDeleteAuditRollbackAndProjection(t *testing.T) {
 			if mode == "later_service" {
 				others += fmt.Sprintf(`,{type:service,id:%q}`, h.UUID("service-b"))
 			}
+			assertPreserved := func() {
+				t.Helper()
+				require.Zero(t, sd6Count(t, h))
+				require.Equal(t, 1, serviceManagementCount(t, h, "schedules", s))
+				require.Equal(t, 1, serviceManagementCount(t, h, "schedules", second))
+				require.Equal(t, 1, serviceManagementCount(t, h, "rotations", r))
+				var owner string
+				require.NoError(t, db.QueryRow(`SELECT schedule_id FROM schedule_rules WHERE id=$1`, rule).Scan(&owner))
+				require.Equal(t, s, owner)
+				var effects int
+				require.NoError(t, db.QueryRow(`SELECT count(*) FROM schedule_rotation_delete_audit_events WHERE effects<>'[]' OR before_state<>'null'`).Scan(&effects))
+				require.Zero(t, effects)
+			}
+			rejectBeforeWrite := func(query string) {
+				t.Helper()
+				response := stepOrganizationQuery(t, h, query)
+				require.Len(t, response.Errors, 1)
+				require.Equal(t, "DELETION_UNAVAILABLE", response.Errors[0].Extensions["code"])
+				assertPreserved()
+				require.NotContains(t, sd6Rows(t, h), "SYNTHETIC_")
+			}
+			// The old mixed-family requests remain explicit pre-write controls.
+			rejectBeforeWrite(sd6Query(sraudit.Schedule, []string{s}, others))
+			query := sd6Query(sraudit.Schedule, []string{s, second})
+			if data != "" {
+				rejectBeforeWrite(query)
+				var persisted string
+				require.NoError(t, db.QueryRow(`SELECT data::text FROM schedule_data WHERE schedule_id=$1`, s).Scan(&persisted))
+				require.JSONEq(t, data, persisted)
+				if mode != "empty_data" {
+					return
+				}
+				// An empty V1 envelope is supported. Bare {} was rejected above.
+				sd8Exec(t, h, `UPDATE schedule_data SET data='{"V1":{"TemporarySchedules":[],"OnCallNotificationRules":[]}}' WHERE schedule_id=$1`, s)
+			}
 			if mode == "surviving_child" {
-				other := sd6Root(t, h, sraudit.Schedule, harness.SmokeOrganizationID)
-				_, err := db.Exec(`INSERT INTO schedule_on_call_users(schedule_id,user_id,start_time,end_time) VALUES($1,$2,'2020-01-01','2020-01-02')`, s, h.UUID("user-a"))
-				require.NoError(t, err)
-				_, err = db.Exec(`CREATE FUNCTION sd6_reparent() RETURNS trigger LANGUAGE plpgsql AS $$BEGIN UPDATE schedule_on_call_users SET schedule_id='` + other + `' WHERE schedule_id=OLD.id;RETURN OLD;END;$$;CREATE TRIGGER sd6_reparent BEFORE DELETE ON schedules FOR EACH ROW EXECUTE FUNCTION sd6_reparent()`)
-				require.NoError(t, err)
+				sd8Exec(t, h, `INSERT INTO schedule_on_call_users(schedule_id,user_id,start_time,end_time) VALUES($1,$2,'2020-01-01','2020-01-02')`, s, h.UUID("user-a"))
+				rejectBeforeWrite(query)
+				require.EqualValues(t, 1, sd8Scalar(t, h, `SELECT count(*) FROM schedule_on_call_users WHERE schedule_id=$1`, s))
+				sd8Exec(t, h, `DELETE FROM schedule_on_call_users WHERE schedule_id=$1`, s)
+				other := sd6Root(t, h, sraudit.Schedule, org)
+				sd8Exec(t, h, fmt.Sprintf(`CREATE FUNCTION sd6_reparent() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN UPDATE schedule_rules SET schedule_id='%s' WHERE id='%s' AND schedule_id=OLD.id; RETURN OLD; END; $$;
+CREATE TRIGGER sd6_reparent BEFORE DELETE ON schedules FOR EACH ROW EXECUTE FUNCTION sd6_reparent()`, other, rule))
+			}
+			if mode == "later_service" {
+				// A second same-family deletion reaches the late failure point.
+				// The sequence records completed row visits even after rollback.
+				sd8Exec(t, h, `CREATE SEQUENCE sd6_delete_visits;
+CREATE FUNCTION sd6_fail_second_delete() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN IF nextval('sd6_delete_visits') = 2 THEN RAISE EXCEPTION 'SYNTHETIC_PRIVATE'; END IF; RETURN OLD; END; $$;
+CREATE TRIGGER sd6_fail_second_delete AFTER DELETE ON schedules FOR EACH ROW EXECUTE FUNCTION sd6_fail_second_delete()`)
 			}
 			if mode == "receipt_suppressed" {
 				_, err := db.Exec(`CREATE FUNCTION sd6_suppress() RETURNS trigger LANGUAGE plpgsql AS $$BEGIN RETURN NULL;END;$$;CREATE TRIGGER sd6_suppress BEFORE DELETE ON schedules FOR EACH ROW EXECUTE FUNCTION sd6_suppress()`)
@@ -270,30 +319,33 @@ func TestSRDeleteAuditRollbackAndProjection(t *testing.T) {
 				_, err := db.Exec(`CREATE FUNCTION sd6_fail() RETURNS trigger LANGUAGE plpgsql AS $$BEGIN RAISE EXCEPTION 'SYNTHETIC_PRIVATE';END;$$;CREATE TRIGGER sd6_fail BEFORE ` + event + ` ON ` + table + ` FOR EACH ROW ` + condition + ` EXECUTE FUNCTION sd6_fail()`)
 				require.NoError(t, err)
 			}
-			allowed := mode == "absent_data" || mode == "empty_data" || mode == "unknown_json"
+			query = nativeConfirmedQuery(t, h, h.UUID("user-a"), "SCHEDULE", []string{s, second}, query)
+			allowed := mode == "absent_data" || mode == "empty_data"
 			var expected func()
 			if !allowed {
 				message := "deleteAll transaction failed"
-				if mode == "later_service" || mode == "receipt_suppressed" {
+				if mode == "receipt_suppressed" {
 					message = "sql: no rows in result set"
 				}
 				expected = h.ExpectBackendError(message)
 			}
-			response := stepOrganizationQuery(t, h, sd6Query(sraudit.Schedule, []string{s}, others))
+			response := stepOrganizationQuery(t, h, query)
 			if expected != nil {
 				expected()
 			}
 			if allowed {
 				require.Empty(t, response.Errors)
 				require.Equal(t, 2, sd6Count(t, h))
+				require.Zero(t, serviceManagementCount(t, h, "schedules", s))
+				require.Zero(t, serviceManagementCount(t, h, "schedules", second))
+				require.Equal(t, 1, serviceManagementCount(t, h, "rotations", r))
 			} else {
 				require.NotEmpty(t, response.Errors)
-				require.Zero(t, sd6Count(t, h))
-				require.Equal(t, 1, serviceManagementCount(t, h, "schedules", s))
-				require.Equal(t, 1, serviceManagementCount(t, h, "rotations", r))
-				var effects int
-				require.NoError(t, db.QueryRow(`SELECT count(*) FROM schedule_rotation_delete_audit_events WHERE effects<>'[]' OR before_state<>'null'`).Scan(&effects))
-				require.Zero(t, effects)
+				assertPreserved()
+			}
+			if mode == "later_service" {
+				require.EqualValues(t, 2, sd8Scalar(t, h, `SELECT last_value FROM sd6_delete_visits`))
+				require.Equal(t, 1, serviceManagementCount(t, h, "services", h.UUID("service-b")))
 			}
 			require.NotContains(t, sd6Rows(t, h), "SYNTHETIC_")
 		})

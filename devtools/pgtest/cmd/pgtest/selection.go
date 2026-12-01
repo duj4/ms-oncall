@@ -31,6 +31,44 @@ var suites = map[string]suiteSpec{
 		"TestMigrations":                             nil, // bounded private branch
 		"TestWebhookDurableRetryAfterRestart":        nil,
 	}},
+	"rotation-temporary-schedule": {target: "./test/smoke", tests: map[string][]string{
+		"TestDeleteRotation": nil,
+		"TestEPUpdateDeleteAuditActionSetsPostgres": {
+			"audit_failure", "duplicate_new", "duplicate_retained", "empty", "invalid_target", "nil",
+			"remove_multiple", "remove_one", "reorder", "retain_add_remove", "same",
+		},
+		"TestEPUpdateDeleteAuditStepSetsPostgres": {
+			"audit_failure", "empty", "invalid_owner", "nil", "remove_multiple", "remove_one", "reorder", "same",
+		},
+		"TestGraphQLUpdateRotation":                               nil,
+		"TestRotationUpdateAuditAllFieldsAndParticipantEffects":   nil,
+		"TestRotationUpdateAuditHistoricalForeignUserAndTransfer": nil,
+		"TestRotationUpdateAuditIntermediateWriteFailure":         nil,
+		"TestRotationUpdateAuditSignedSourcePrivacy":              nil,
+		"TestRotationUpdateAuditVisibilityAndLocks":               nil,
+		"TestSRB2RotationLists":                                   nil,
+		"TestSRB2TemporarySchedules":                              nil,
+		"TestSRDeleteAuditDetailedEffectsHTTP":                    {"rotation", "schedule"},
+		"TestSRDeleteAuditForeignActions": {
+			"rotation/pa=false", "rotation/pa=true", "schedule/pa=false", "schedule/pa=true",
+		},
+		"TestSRDeleteAuditRollbackAndProjection": {
+			"absent_data", "append", "deferred_commit", "empty_data", "invalid_json", "later_service",
+			"nested_overflow", "receipt_suppressed", "root_delete", "surviving_child", "unknown_json",
+		},
+		"TestScheduleTargetUpdateBusinessRollback": {"audit_write_failure", "stale_confirmation"},
+		"TestScheduleTargetUpdateBusinessRuleMatrix": {
+			"rotation/add_only", "rotation/clear", "rotation/created_at_tie_id_order",
+			"rotation/delete_multiple", "rotation/delete_one_input_ids_ignored", "rotation/nil_empty_noop",
+			"rotation/nil_existing_legacy_clear", "rotation/same", "rotation/same_count_time_changed",
+			"user/add_only", "user/clear", "user/created_at_tie_id_order",
+			"user/delete_multiple", "user/delete_one_input_ids_ignored", "user/nil_empty_noop",
+			"user/nil_existing_legacy_clear", "user/same", "user/same_count_time_changed",
+		},
+		"TestSignedRotationPreviewHistoricalRosterValidation": nil,
+		"TestSignedTemporaryScheduleConfiguration":            nil,
+		"TestSignedTemporaryScheduleHistoricalCleanup":        nil,
+	}},
 	"harness": {target: "./test/smoke/harness", tests: map[string][]string{
 		"TestBackendLogDrainAfterMalformedInput": nil,
 		"TestDBCredentialDiagnostics": {

@@ -108,7 +108,9 @@ func (a *App) assessRotationUpdate(ctx context.Context, tx *sql.Tx, input graphq
 	for _, p := range before.Participants {
 		users = append(users, p.UserID.String())
 	}
-	userState, err := a.rotationUpdateUsers(ctx, tx, org, users, locked)
+	// Historical references still enter the locks and version fingerprint.
+	// Current eligibility applies only to the roster explicitly submitted.
+	userState, err := a.staffingUpdateUsers(ctx, tx, org, users, input.UserIDs, locked)
 	if err != nil {
 		return s, err
 	}
@@ -162,29 +164,49 @@ func (a *App) assessRotationUpdate(ctx context.Context, tx *sql.Tx, input graphq
 }
 
 func (a *App) rotationUpdateUsers(ctx context.Context, tx *sql.Tx, org uuid.UUID, users []string, locked bool) (string, error) {
+	return a.staffingUpdateUsers(ctx, tx, org, users, users, locked)
+}
+
+func (a *App) staffingUpdateUsers(ctx context.Context, tx *sql.Tx, org uuid.UUID, users, required []string, locked bool) (string, error) {
 	for _, id := range users {
 		if err := validate.UUID("UserIDs", id); err != nil {
 			return "", err
 		}
 	}
-	// Duplicates are legitimate distinct positions; deduplicate only this lock
-	// and scope projection, never the desired roster or persisted identities.
-	ids := slices.Clone(users)
-	slices.Sort(ids)
-	ids = slices.Compact(ids)
-	if locked && len(ids) > 0 {
-		for _, q := range []string{
-			`SELECT id::text FROM users WHERE id=ANY($1::uuid[]) ORDER BY id FOR SHARE NOWAIT`,
-			`SELECT user_id::text FROM user_organization_assignments WHERE user_id=ANY($1::uuid[]) ORDER BY user_id FOR SHARE NOWAIT`,
-		} {
-			if err := lockUpdateRows(ctx, tx, q, pq.Array(ids)); err != nil {
-				return "", err
-			}
-		}
+	// The roster retains duplicate positions. Locks, state and eligibility
+	// queries use identity sets, with eligibility limited to the final roster.
+	ids := distinctStaffingUserIDs(users)
+	if err := lockStaffingUpdateUsers(ctx, tx, ids, locked); err != nil {
+		return "", err
 	}
-	if err := (*Mutation)(a).validateRotationUsers(ctx, tx, org, ids); err != nil {
+	if err := (*Mutation)(a).validateRotationUsers(ctx, tx, org, distinctStaffingUserIDs(required)); err != nil {
 		return "", previewUnavailable()
 	}
+	return staffingUpdateUserState(ctx, tx, ids)
+}
+
+func distinctStaffingUserIDs(users []string) []string {
+	ids := slices.Clone(users)
+	slices.Sort(ids)
+	return slices.Compact(ids)
+}
+
+func lockStaffingUpdateUsers(ctx context.Context, tx *sql.Tx, ids []string, locked bool) error {
+	if !locked || len(ids) == 0 {
+		return nil
+	}
+	for _, q := range []string{
+		`SELECT id::text FROM users WHERE id=ANY($1::uuid[]) ORDER BY id FOR SHARE NOWAIT`,
+		`SELECT user_id::text FROM user_organization_assignments WHERE user_id=ANY($1::uuid[]) ORDER BY user_id FOR SHARE NOWAIT`,
+	} {
+		if err := lockUpdateRows(ctx, tx, q, pq.Array(ids)); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func staffingUpdateUserState(ctx context.Context, tx *sql.Tx, ids []string) (string, error) {
 	var state string
 	err := tx.QueryRowContext(ctx, `SELECT COALESCE(jsonb_agg(jsonb_build_array(u.id,u.role,a.effective_organization_id,a.organization_role,a.mapping_outcome,a.matched_count) ORDER BY u.id),'[]'::jsonb)::text FROM users u LEFT JOIN user_organization_assignments a ON a.user_id=u.id WHERE u.id=ANY($1::uuid[])`, pq.Array(ids)).Scan(&state)
 	if err != nil {
