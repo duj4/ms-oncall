@@ -54,7 +54,18 @@ func rotationEffectUpdate(t *testing.T, h *harness.Harness, fields string, mask 
 	before := rotationActualProjection(t, h, id)
 	n := rotationAuditCount(t, h)
 	h.FastForward(time.Second)
-	r := stepOrganizationQuery(t, h, fmt.Sprintf(`mutation{updateRotation(input:{id:%q,%s})}`, id, fields))
+	input := fmt.Sprintf(`id:%q,%s`, id, fields)
+	var roster struct{ Count int }
+	require.NoError(t, json.Unmarshal([]byte(before), &roster))
+	if users != nil && len(users) < roster.Count {
+		preview := stepOrganizationQuery(t, h, staffingPreviewQuery("previewUpdateRotation", input))
+		require.Empty(t, preview.Errors)
+		version := requireStaffingPreviewVersion(t, preview.Data, true)
+		require.Equal(t, n, rotationAuditCount(t, h))
+		require.JSONEq(t, before, rotationActualProjection(t, h, id))
+		input += staffingConfirmationFields(version)
+	}
+	r := stepOrganizationQuery(t, h, fmt.Sprintf(`mutation{updateRotation(input:{%s})}`, input))
 	require.Empty(t, r.Errors)
 	require.JSONEq(t, `{"updateRotation":true}`, string(r.Data))
 	require.Equal(t, n+1, rotationAuditCount(t, h))

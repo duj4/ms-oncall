@@ -7,7 +7,7 @@ import "github.com/target/goalert/util/sqlutil"
 // Version 1 is a historical engine runtime and has no deletion mapping here.
 // Only a Rotation root admits this closure; other root profiles retain their
 // existing unsupported runtime boundary. The caller owns snapshot/lock safety.
-func (c *collector) validateRotation(ids []string) error {
+func (c *collector) validateRotation(ids []string, requireParticipantOrganization bool) error {
 	var invalid bool
 	err := c.queryRow(userOrganizations+` SELECT
  EXISTS(SELECT FROM public.rotations r WHERE r.id=ANY($1::uuid[]) AND (
@@ -17,7 +17,8 @@ func (c *collector) validateRotation(ids []string) error {
  OR EXISTS(SELECT FROM public.rotation_participants p
    LEFT JOIN public.rotations r ON r.id=p.rotation_id
    LEFT JOIN user_org u ON u.user_id=p.user_id AND u.organization_id=r.organization_id
-   WHERE p.rotation_id=ANY($1::uuid[]) AND (u.user_id IS NULL
+   WHERE p.rotation_id=ANY($1::uuid[]) AND (($2::boolean AND u.user_id IS NULL)
+     OR NOT EXISTS(SELECT FROM public.users actual WHERE actual.id=p.user_id)
      OR p.id='00000000-0000-0000-0000-000000000000' OR p.user_id='00000000-0000-0000-0000-000000000000' OR p.position<0
      OR p.position>=r.participant_count
      OR (SELECT count(*) FROM public.rotation_participants other WHERE other.rotation_id=p.rotation_id AND other.position=p.position)<>1))
@@ -26,7 +27,7 @@ func (c *collector) validateRotation(ids []string) error {
    WHERE (s.rotation_id=ANY($1::uuid[]) OR p.rotation_id=ANY($1::uuid[]))
    AND (s.id<=0 OR p.id IS NULL OR p.rotation_id<>s.rotation_id OR p.position<>s.position
      OR s.version<>2 OR NOT isfinite(s.shift_start)
-     OR s.shift_start<'0001-01-01'::timestamptz OR s.shift_start>='10000-01-01'::timestamptz))`, sqlutil.StringArray(ids)).Scan(&invalid)
+     OR s.shift_start<'0001-01-01'::timestamptz OR s.shift_start>='10000-01-01'::timestamptz))`, sqlutil.StringArray(ids), requireParticipantOrganization).Scan(&invalid)
 	if err != nil {
 		return err
 	}

@@ -101,7 +101,7 @@ func (c *collector) collectKind(kind ds.ResourceKind, ids []string) error {
 		}
 	}
 	if kind == ds.ResourceRotation && c.rotationRoot != "" {
-		if err := c.validateRotation(ids); err != nil {
+		if err := c.validateRotation(ids, true); err != nil {
 			return err
 		}
 	}

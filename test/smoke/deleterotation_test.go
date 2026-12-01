@@ -1,9 +1,9 @@
 package smoke
 
 import (
-	"fmt"
 	"testing"
 
+	"github.com/stretchr/testify/require"
 	"github.com/target/goalert/test/smoke/harness"
 )
 
@@ -30,20 +30,18 @@ func TestDeleteRotation(t *testing.T) {
 	h := harness.NewHarness(t, sql, "ms-oncall-resource-root-organization-ownership-persistence-v1")
 	defer h.Close()
 
-	doQL := func(query string) {
-		g := h.GraphQLQuery2(query)
-		for _, err := range g.Errors {
-			t.Error("GraphQL Error:", err.Message)
-		}
-		if len(g.Errors) > 0 {
-			t.Fatal("errors returned from GraphQL")
-		}
-		t.Log("Response:", string(g.Data))
-	}
+	id := h.UUID("r1")
+	query := nativeDelete("rotation", id)
+	unconfirmed := h.GraphQLQuery2(query)
+	require.Len(t, unconfirmed.Errors, 1)
+	require.Equal(t, "DELETION_CONFIRMATION_REQUIRED", unconfirmed.Errors[0].Extensions.Code)
+	require.Equal(t, 1, serviceManagementCount(t, h, "rotations", id))
+	require.EqualValues(t, 2, sd8Scalar(t, h, `SELECT count(*) FROM rotation_participants WHERE rotation_id=$1`, id))
 
-	doQL(fmt.Sprintf(`
-		mutation {
-			deleteAll(input:{id: "%s", type: rotation})
-		}
-	`, h.UUID("r1")))
+	confirmed := nativeConfirmedQuery(t, h, harness.DefaultGraphQLAdminUserID, "ROTATION", []string{id}, query)
+	result := h.GraphQLQuery2(confirmed)
+	require.Empty(t, result.Errors)
+	require.JSONEq(t, `{"deleteAll":true}`, string(result.Data))
+	require.Zero(t, serviceManagementCount(t, h, "rotations", id))
+	require.Zero(t, sd8Scalar(t, h, `SELECT count(*) FROM rotation_participants WHERE rotation_id=$1`, id))
 }

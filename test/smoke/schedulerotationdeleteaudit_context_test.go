@@ -63,15 +63,23 @@ func TestSRDeleteAuditForeignActions(t *testing.T) {
 				policy := sd5EP(t, h, h.UUID("org-b"))
 				step := sd5Step(t, h, policy)
 				action := sd6Action(t, h, step, typ, root)
-				expected := h.ExpectBackendError("sql: no rows in result set")
-				response := stepOrganizationQuery(t, h, sd6Query(typ, []string{root}, fmt.Sprintf(`{type:service,id:%q}`, h.UUID("service-a"))))
-				expected()
-				require.NotEmpty(t, response.Errors)
+				mixed := stepOrganizationQuery(t, h, sd6Query(typ, []string{root}, fmt.Sprintf(`{type:service,id:%q}`, h.UUID("service-a"))))
+				require.Len(t, mixed.Errors, 1)
+				require.Equal(t, "DELETION_UNAVAILABLE", mixed.Errors[0].Extensions["code"])
+				preview, result := nativePreview(t, h, h.UUID("user-a"), strings.ToUpper(typ), []string{root}, 100, "")
+				require.Nil(t, preview)
+				require.Len(t, result.Errors, 1)
+				require.Equal(t, "DELETION_UNAVAILABLE", result.Errors[0].Extensions.Code)
+				response := stepOrganizationQuery(t, h, sd6Query(typ, []string{root}))
+				require.Len(t, response.Errors, 1)
+				require.Equal(t, "DELETION_UNAVAILABLE", response.Errors[0].Extensions["code"])
 				require.Zero(t, sd6Count(t, h))
 				require.Equal(t, 1, serviceManagementCount(t, h, typ+"s", root))
 				require.Equal(t, 1, serviceManagementCount(t, h, "escalation_policy_actions", action))
 				require.Equal(t, 1, serviceManagementCount(t, h, "services", h.UUID("service-a")))
-				require.NotContains(t, fmt.Sprint(response.Errors), policy)
+				for _, foreign := range []string{policy, step, action, h.UUID("org-b")} {
+					require.NotContains(t, fmt.Sprint(mixed.Errors, result.Errors, response.Errors), foreign)
+				}
 			})
 		}
 	}
