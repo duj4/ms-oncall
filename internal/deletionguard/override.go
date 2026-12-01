@@ -47,7 +47,7 @@ func StabilizeUserOverride(ctx context.Context, tx *sql.Tx, raw []Selector) (con
 	if err = r.charge(schedules); err != nil {
 		return ctx, nil, err
 	}
-	if err = r.lockServiceScope(mergeIDs(column(roots, 2), column(roots, 3)), column(schedules, 1)); err != nil {
+	if err = r.lockScope(nil, mergeIDs(column(roots, 2), column(roots, 3)), column(schedules, 1)); err != nil {
 		return ctx, nil, err
 	}
 	// A new RC statement after every real scope lock. No pre-lock JOIN or

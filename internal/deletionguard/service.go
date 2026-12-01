@@ -205,13 +205,20 @@ func (r *stableReader) lockServiceReferences(alerts, subs [][]string) error {
 // Lock the actor and every scope-producing owner/assignment/organization.
 // Service itself has an Organization, not a synthetic owning User.
 func (r *stableReader) lockServiceScope(users, orgs []string) error {
+	return r.lockScope(users, nil, orgs)
+}
+
+// Removed endpoints still have real User rows. Lock any assignments they
+// have, while requiring an assignment only for the actor and scope owners.
+func (r *stableReader) lockScope(requiredUsers, removedUsers, orgs []string) error {
 	if !permission.System(r.ctx) {
 		actor, err := uuid.Parse(permission.UserID(r.ctx))
 		if err != nil || actor == uuid.Nil {
 			return unavailable()
 		}
-		users = mergeIDs(users, []string{actor.String()})
+		requiredUsers = mergeIDs(requiredUsers, []string{actor.String()})
 	}
+	users := mergeIDs(requiredUsers, removedUsers)
 	locked, err := r.read(`SELECT id::text FROM public.users WHERE id=ANY($1::uuid[]) ORDER BY id LIMIT 10001 FOR SHARE NOWAIT`, pq.Array(users))
 	if err != nil {
 		return err
@@ -223,8 +230,11 @@ func (r *stableReader) lockServiceScope(users, orgs []string) error {
 	if err != nil {
 		return err
 	}
-	if !slices.Equal(column(assignments, 0), users) {
-		return unavailable()
+	assigned := column(assignments, 0)
+	for _, id := range requiredUsers {
+		if _, ok := slices.BinarySearch(assigned, id); !ok {
+			return unavailable()
+		}
 	}
 	orgs = mergeIDs(orgs, column(assignments, 1))
 	organizations, err := r.read(`SELECT id::text FROM public.organizations WHERE id=ANY($1::uuid[]) ORDER BY id LIMIT 10001 FOR SHARE NOWAIT`, pq.Array(orgs))

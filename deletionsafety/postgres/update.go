@@ -79,8 +79,14 @@ func CollectUpdate(ctx context.Context, tx *sql.Tx, root ds.Resource, removed []
 			p = edge(ds.RelationshipStepRouting, r.Kind, root.Kind, `public.escalation_policy_steps s JOIN public.escalation_policies p ON p.id=s.escalation_policy_id`, "s.id", "s.id", "p.id", "p.organization_id")
 		case root.Kind == ds.ResourceEscalationPolicyStep && r.Kind == ds.ResourceEscalationPolicyAction:
 			p = owned(edge(ds.RelationshipRemovedAction, r.Kind, root.Kind, actionFrom, "a.id", "a.id", "st.id", "ep.organization_id"), ds.ResourceEscalationPolicy, ds.ResourceEscalationPolicy, "ep.id", "ep.id")
+			p.referenceKind = "CASE WHEN a.user_id IS NOT NULL THEN " + number(ds.ResourceUser) +
+				" WHEN a.schedule_id IS NOT NULL THEN " + number(ds.ResourceSchedule) +
+				" WHEN a.rotation_id IS NOT NULL THEN " + number(ds.ResourceRotation) + " ELSE 0 END"
+			p.reference = "COALESCE(COALESCE(a.user_id,a.schedule_id,a.rotation_id)::text,'')"
 		case root.Kind == ds.ResourceSchedule && r.Kind == ds.ResourceScheduleRule:
 			p = edge(ds.RelationshipRemovedRule, r.Kind, root.Kind, ruleFrom, "r.id", "r.id", "s.id", "s.organization_id")
+			p.referenceKind = "CASE WHEN r.tgt_user_id IS NOT NULL THEN " + number(ds.ResourceUser) + " ELSE " + number(ds.ResourceRotation) + " END"
+			p.reference = "COALESCE(r.tgt_user_id,r.tgt_rotation_id)"
 		case root.Kind == ds.ResourceRotation && r.Kind == ds.ResourceRotationParticipant:
 			p = edge(ds.RelationshipRemovedParticipant, r.Kind, root.Kind, participantFrom, "p.id", "p.id", "r.id", "r.organization_id")
 			p.position = "p.position"
@@ -108,13 +114,17 @@ func CollectUpdate(ctx context.Context, tx *sql.Tx, root ds.Resource, removed []
 		delete(c.queue, kind)
 		slices.Sort(ids)
 		var err error
-		if root.Kind == ds.ResourceRotation && kind == ds.ResourceRotationParticipant {
+		switch {
+		case root.Kind == ds.ResourceRotation && kind == ds.ResourceRotationParticipant:
 			// The removed-row projection already binds the historical User.
 			// Publish the informational User impact only for in-scope users.
 			p := participants(true)
 			p.from += " JOIN user_org u ON u.user_id=p.user_id AND u.organization_id=r.organization_id"
 			err = c.read(p, ids, false)
-		} else {
+		case root.Kind == ds.ResourceSchedule && kind == ds.ResourceScheduleRule,
+			root.Kind == ds.ResourceEscalationPolicyStep && kind == ds.ResourceEscalationPolicyAction:
+			err = c.collectRemovedTargetImpacts(kind, ids)
+		default:
 			err = c.collectKind(kind, ids)
 		}
 		if err != nil {
@@ -124,7 +134,7 @@ func CollectUpdate(ctx context.Context, tx *sql.Tx, root ds.Resource, removed []
 			c.checked[ds.Resource{Kind: kind, ID: id}] = true
 		}
 	}
-	if err := c.validateReferences(root.Kind == ds.ResourceRotation); err != nil {
+	if err := c.validateReferences(root.Kind); err != nil {
 		return bad, safeError(err)
 	}
 	for r := range c.checked {
@@ -138,6 +148,42 @@ func CollectUpdate(ctx context.Context, tx *sql.Tx, root ds.Resource, removed []
 	c.result.ScopeFingerprint = updateDigest(fingerprint + ":" + refs)
 	c.result.Limits = c.limits
 	return c.result, nil
+}
+
+// The removed row's before-image still binds the target to the plan. Outgoing
+// informational edges may disclose only targets visible from the owning scope.
+func (c *collector) collectRemovedTargetImpacts(kind ds.ResourceKind, ids []string) error {
+	for _, p := range projections(kind) {
+		var err error
+		if p.relation == ds.RelationshipRuleTarget || p.relation == ds.RelationshipActionTarget {
+			err = c.readRemovedTargetImpact(p, ids)
+		} else {
+			err = c.read(p, ids, false)
+		}
+		if err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (c *collector) readRemovedTargetImpact(p projection, ids []string) error {
+	switch p.target {
+	case ds.ResourceUser:
+		p.from += " JOIN user_org removed_target ON removed_target.user_id=" + p.targetID
+	case ds.ResourceSchedule:
+		p.from += " JOIN public.schedules removed_target ON removed_target.id=" + p.targetID
+	case ds.ResourceRotation:
+		p.from += " JOIN public.rotations removed_target ON removed_target.id=" + p.targetID
+	default:
+		return unavailable()
+	}
+	// Explicit Override deletion preserves its former Schedule-scoped impact
+	// projection in trusted System requests as well as Human requests.
+	if !c.global || p.relation == ds.RelationshipOverrideAddUser || p.relation == ds.RelationshipOverrideRemoveUser {
+		p.from += " AND removed_target.organization_id=" + p.organization
+	}
+	return c.read(p, ids, false)
 }
 
 // Re-observe admission in the actual snapshot, independently of wire input.

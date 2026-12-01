@@ -54,7 +54,10 @@ func BatchScopeFingerprint(targets []ds.Resource, fingerprints []string) (string
 			return "", unavailable()
 		}
 	}
-	if !perTargetScope(targets[0].Kind) || !homogeneous(targets) {
+	// An Override contributes its own consent facts while its authorization
+	// remains Schedule- and Home-scoped. Combining hashes grants no new scope.
+	kind := targets[0].Kind
+	if (kind != ds.ResourceUserOverride && !perTargetScope(kind)) || !homogeneous(targets) {
 		for _, fp := range fingerprints {
 			if fp != fingerprints[0] {
 				return "", unavailable()
