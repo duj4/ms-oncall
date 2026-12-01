@@ -134,7 +134,7 @@ var searchTemplate = template.Must(template.New("alert-search").Funcs(search.Hel
 		AND (
 			{{ if eq .Sort 1 }}
 				a.created_at < :afterCreated OR
-				(a.created = :afterCreated AND a.id < :afterID)
+				(a.created_at = :afterCreated AND a.id < :afterID)
 			{{ else if eq .Sort 2}}
 				a.created_at > :afterCreated OR
 				(a.created_at = :afterCreated AND a.id > :afterID)
