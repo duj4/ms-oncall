@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/require"
 	"github.com/target/goalert/test/smoke/harness"
 )
 
@@ -28,10 +29,10 @@ func TestGraphQLAlert(t *testing.T) {
 	t.Parallel()
 
 	const sql = `
-	insert into users (id, name, email)
+	insert into users (id, name, email, role)
 	values
-		({{uuid "u1"}}, 'bob', 'joe'),
-		({{uuid "u2"}}, 'ben', 'josh');
+		({{uuid "u1"}}, 'bob', 'joe', 'user'),
+		({{uuid "u2"}}, 'ben', 'josh', 'user');
 `
 	loc, err := time.LoadLocation("America/Chicago")
 	if err != nil {
@@ -41,8 +42,8 @@ func TestGraphQLAlert(t *testing.T) {
 	h := harness.NewHarness(t, sql, "ids-to-uuids")
 	defer h.Close()
 
-	doQL := func(query string, res interface{}) {
-		g := h.GraphQLQuery2(query)
+	doQLAs := func(userID, query string, res interface{}) {
+		g := h.GraphQLQueryUserT(t, userID, query)
 		for _, err := range g.Errors {
 			t.Error("GraphQL Error:", err.Message)
 		}
@@ -59,7 +60,14 @@ func TestGraphQLAlert(t *testing.T) {
 		}
 	}
 
+	doQL := func(query string, res interface{}) {
+		doQLAs(harness.DefaultGraphQLAdminUserID, query, res)
+	}
+
 	uid1, uid2 := h.UUID("u1"), h.UUID("u2")
+	// The historical fixture schema predates Organization assignments.
+	c9AssignSmokeMember(t, h, uid1)
+	c9AssignSmokeMember(t, h, uid2)
 	phone1, phone2 := h.Phone("u1"), h.Phone("u2")
 
 	var cm1, cm2 struct {
@@ -70,7 +78,7 @@ func TestGraphQLAlert(t *testing.T) {
 
 	createCM := func(userID, phone string, cm interface{}) {
 		t.Helper()
-		doQL(fmt.Sprintf(`
+		doQLAs(userID, fmt.Sprintf(`
 		mutation {
 			createUserContactMethod(input:{
 				userID: "%s",
@@ -87,8 +95,8 @@ func TestGraphQLAlert(t *testing.T) {
 	createCM(uid1, phone1, &cm1)
 	createCM(uid2, phone2, &cm2)
 
-	sendCMVerification := func(cmID string) {
-		doQL(fmt.Sprintf(`
+	sendCMVerification := func(userID, cmID string) {
+		doQLAs(userID, fmt.Sprintf(`
 		mutation {
 			sendContactMethodVerification(input:{
 				contactMethodID: "%s"
@@ -97,8 +105,8 @@ func TestGraphQLAlert(t *testing.T) {
 	`, cmID), nil)
 	}
 
-	sendCMVerification(cm1.CreateUserContactMethod.ID)
-	sendCMVerification(cm2.CreateUserContactMethod.ID)
+	sendCMVerification(uid1, cm1.CreateUserContactMethod.ID)
+	sendCMVerification(uid2, cm2.CreateUserContactMethod.ID)
 
 	msg1 := h.Twilio(t).Device(phone1).ExpectSMS("verification")
 	msg2 := h.Twilio(t).Device(phone2).ExpectSMS("verification")
@@ -116,8 +124,8 @@ func TestGraphQLAlert(t *testing.T) {
 	code1, _ := strconv.Atoi(codeStr1)
 	code2, _ := strconv.Atoi(codeStr2)
 
-	verifyCM := func(cmID string, code int) {
-		doQL(fmt.Sprintf(`
+	verifyCM := func(userID, cmID string, code int) {
+		doQLAs(userID, fmt.Sprintf(`
 		mutation {
 			verifyContactMethod(input:{
 				contactMethodID:  "%s",
@@ -127,11 +135,11 @@ func TestGraphQLAlert(t *testing.T) {
 	`, cmID, code), nil)
 	}
 
-	verifyCM(cm1.CreateUserContactMethod.ID, code1)
-	verifyCM(cm2.CreateUserContactMethod.ID, code2)
+	verifyCM(uid1, cm1.CreateUserContactMethod.ID, code1)
+	verifyCM(uid2, cm2.CreateUserContactMethod.ID, code2)
 
 	createUserNR := func(userID string, cmID string) {
-		doQL(fmt.Sprintf(`
+		doQLAs(userID, fmt.Sprintf(`
 		mutation {
 			createUserNotificationRule(input:{
 				userID: "%s",
@@ -148,6 +156,16 @@ func TestGraphQLAlert(t *testing.T) {
 	createUserNR(uid1, cm1.CreateUserContactMethod.ID)
 	createUserNR(uid2, cm2.CreateUserContactMethod.ID)
 
+	var ready int
+	err = h.App().DB().QueryRowContext(t.Context(), `SELECT count(*)
+		FROM user_contact_methods cm JOIN user_notification_rules nr
+			ON nr.contact_method_id=cm.id AND nr.user_id=cm.user_id
+		WHERE ((cm.user_id=$1 AND cm.id=$2) OR (cm.user_id=$3 AND cm.id=$4))
+			AND NOT cm.disabled AND nr.delay_minutes=0`,
+		uid1, cm1.CreateUserContactMethod.ID, uid2, cm2.CreateUserContactMethod.ID).Scan(&ready)
+	require.NoError(t, err)
+	require.Equal(t, 2, ready, "both owner-verified contact methods and notification rules persisted")
+
 	var sched struct {
 		CreateSchedule struct {
 			ID      string
@@ -163,6 +181,7 @@ func TestGraphQLAlert(t *testing.T) {
 		mutation {
 			createSchedule(
 				input: {
+					targetOrganizationID: %q
 					name: "default"
 					description: "default testing"
 					timeZone: "America/Chicago"
@@ -191,7 +210,7 @@ func TestGraphQLAlert(t *testing.T) {
 				}
 			}
 		}
-	`, time.Now().Add(-time.Hour).In(loc).Format(time.RFC3339)), &sched)
+	`, harness.SmokeOrganizationID, time.Now().Add(-time.Hour).In(loc).Format(time.RFC3339)), &sched)
 
 	if len(sched.CreateSchedule.Targets) != 1 {
 		t.Errorf("got %d schedule targets; want 1", len(sched.CreateSchedule.Targets))
@@ -210,14 +229,15 @@ func TestGraphQLAlert(t *testing.T) {
 	`, rotID, uid1), nil)
 
 	var esc struct{ CreateEscalationPolicy struct{ ID string } }
-	doQL(`
+	doQL(fmt.Sprintf(`
 		mutation {
 			createEscalationPolicy(input:{
+				targetOrganizationID: %q
 				repeat: 0,
 				name: "default"
 			}){id}
 		}
-	`, &esc)
+	`, harness.SmokeOrganizationID), &esc)
 
 	var step struct {
 		CreateEscalationPolicyStep struct{ Step struct{ ID string } }
@@ -237,11 +257,12 @@ func TestGraphQLAlert(t *testing.T) {
 	doQL(fmt.Sprintf(`
 		mutation {
 			createService(input:{
+				targetOrganizationID: %q
 				name: "default",
 				escalationPolicyID: "%s"
 			}){id}
 		}
-	`, esc.CreateEscalationPolicy.ID), &svc)
+	`, harness.SmokeOrganizationID, esc.CreateEscalationPolicy.ID), &svc)
 
 	// finally.. we can create the alert
 	doQL(fmt.Sprintf(`
@@ -252,6 +273,12 @@ func TestGraphQLAlert(t *testing.T) {
 			}){id}
 		}
 	`, svc.CreateService.ID), nil)
+
+	var alerts int
+	require.NoError(t, h.App().DB().QueryRowContext(t.Context(),
+		"SELECT count(*) FROM alerts WHERE service_id=$1 AND summary=$2",
+		svc.CreateService.ID, "brok").Scan(&alerts))
+	require.Equal(t, 1, alerts, "the original Alert mutation persisted the alert")
 
 	h.Twilio(t).Device(phone1).ExpectSMS()
 	h.Twilio(t).Device(phone2).ExpectSMS()

@@ -150,7 +150,7 @@ func supportedRetainedMultiAckHarness(t *testing.T, r *supportedWebhookReceiver)
 
 	var database string
 	require.NoError(t, h.App().DB().QueryRow(`SELECT current_database()`).Scan(&database))
-	clock, err := pgmocktime.New(t.Context(), harness.DBURL(database))
+	clock, err := harness.NewMockTime(t.Context(), database)
 	require.NoError(t, err)
 	t.Cleanup(clock.Close)
 	require.NoError(t, clock.SetSpeed(t.Context(), 0))

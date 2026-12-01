@@ -8,7 +8,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/stdlib"
 	"github.com/stretchr/testify/require"
 	"github.com/target/goalert/graphql2"
@@ -29,7 +28,7 @@ func TestScheduleUpdateAuditAcknowledgedCommitCleanup(t *testing.T) {
 			ikSetAuthority(t, h, "ORG_MEMBER", true)
 			var dbName string
 			require.NoError(t, h.App().DB().QueryRow(`SELECT current_database()`).Scan(&dbName))
-			cfg, err := pgx.ParseConfig(harness.DBURL(dbName))
+			cfg, err := harness.ConnConfig(dbName)
 			require.NoError(t, err)
 			c := &serviceAuditCloseConnector{base: stdlib.GetConnector(*cfg), started: make(chan struct{}), release: make(chan struct{}), finished: make(chan struct{})}
 			db := sql.OpenDB(c)

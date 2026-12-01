@@ -221,7 +221,7 @@ func ack01Traced(t *testing.T, h *harness.Harness, tr *ack01Trace) *alert.Store 
 	t.Helper()
 	var name string
 	require.NoError(t, h.App().DB().QueryRow(`SELECT current_database()`).Scan(&name))
-	cfg, err := pgx.ParseConfig(harness.DBURL(name))
+	cfg, err := harness.ConnConfig(name)
 	require.NoError(t, err)
 	cfg.Tracer = tr
 	db := sql.OpenDB(stdlib.GetConnector(*cfg))

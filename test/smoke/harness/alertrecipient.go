@@ -182,4 +182,4 @@ func recordSinkMatch(dir string, match sinkMatch) error {
 
 // OutboundIsolationDB opens the current synthetic smoke database; it does not
 // discover or query any other database in the cluster.
-func (h *Harness) OutboundIsolationDB() (*sql.DB, error) { return sql.Open("pgx", h.dbURL) }
+func (h *Harness) OutboundIsolationDB() (*sql.DB, error) { return openDatabase(h.dbURL, h.dbName) }

@@ -52,7 +52,7 @@ func smokeUserHeap(t *testing.T, userCount int, refuse bool) {
 	var name string
 	var tempBefore int64
 	require.NoError(t, db.QueryRow(`SELECT current_database(),temp_bytes FROM pg_stat_database WHERE datname=current_database()`).Scan(&name, &tempBefore))
-	connector, err := sd8PGConnector(harness.DBURL(name))
+	connector, err := sd8PGConnector(name)
 	require.NoError(t, err)
 	controlled := sql.OpenDB(connector)
 	defer controlled.Close()

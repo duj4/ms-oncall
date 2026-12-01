@@ -9,8 +9,8 @@ import (
 	"sync"
 	"sync/atomic"
 
-	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/stdlib"
+	"github.com/target/goalert/test/smoke/harness"
 )
 
 // This wrapper observes native PostgreSQL operations. Gates run with no active
@@ -126,8 +126,8 @@ func sd8NativePID(ctx context.Context, c driver.Conn) (int, error) {
 	}
 	return int(pid), nil
 }
-func sd8PGConnector(raw string) (*sd8Connector, error) {
-	cfg, err := pgx.ParseConfig(raw)
+func sd8PGConnector(database string) (*sd8Connector, error) {
+	cfg, err := harness.ConnConfig(database)
 	if err != nil {
 		return nil, err
 	}

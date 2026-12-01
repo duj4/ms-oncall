@@ -277,6 +277,10 @@ func migrateLogCtx() context.Context {
 }
 
 func TestMigrations(t *testing.T) {
+	if harness.Isolated() {
+		testProtectedMigrationLifecycle(t)
+		return
+	}
 	if testing.Short() {
 		t.Skip("skipping migrations tests for short mode")
 	}
@@ -284,7 +288,7 @@ func TestMigrations(t *testing.T) {
 	start := "atomic-escalation-policies"
 	t.Logf("Starting migration testing at %s", start)
 
-	db, err := sql.Open("pgx", harness.DBURL(""))
+	db, err := harness.OpenDB("")
 	if err != nil {
 		t.Fatal("failed to open db:", err)
 	}
@@ -300,6 +304,7 @@ func TestMigrations(t *testing.T) {
 	require.LessOrEqual(t, len(dbName), 63, "database name too long")
 
 	testURL := harness.DBURL(dbName)
+	migrations := harness.Migrations(dbName)
 
 	_, err = db.Exec("create database " + sqlutil.QuoteID(dbName))
 	if err != nil {
@@ -307,7 +312,7 @@ func TestMigrations(t *testing.T) {
 	}
 	defer func() { _, _ = db.Exec("drop database " + sqlutil.QuoteID(dbName)) }()
 
-	n, err := migrate.Up(migrateLogCtx(), testURL, start)
+	n, err := migrations.Up(migrateLogCtx(), start)
 	if err != nil {
 		t.Fatal("failed to apply initial migrations:", err)
 	}
@@ -346,7 +351,7 @@ func TestMigrations(t *testing.T) {
 
 	var idx int
 	for idx = range names {
-		_, err := migrate.Up(migrateLogCtx(), testURL, names[idx])
+		_, err := migrations.Up(migrateLogCtx(), names[idx])
 		if err != nil {
 			t.Fatal("failed to skip migration:", err)
 		}
@@ -358,7 +363,7 @@ func TestMigrations(t *testing.T) {
 
 	names = names[idx:]
 	if skipTo {
-		n, err := migrate.Up(migrateLogCtx(), testURL, start)
+		n, err := migrations.Up(migrateLogCtx(), start)
 		if err != nil {
 			t.Fatal("failed to apply skip migrations:", err)
 		}
@@ -371,7 +376,10 @@ func TestMigrations(t *testing.T) {
 	snapshot := func(t *testing.T, name string) *migratetest.Snapshot {
 		t.Helper()
 
-		snap, err := migratetest.NewSnapshotURL(context.Background(), testURL)
+		pool, err := harness.OpenPool(t.Context(), dbName)
+		require.NoError(t, err)
+		defer pool.Close()
+		snap, err := migratetest.NewSnapshot(t.Context(), pool)
 		require.NoErrorf(t, err, "failed to create snapshot for %s", name)
 		return snap
 	}
@@ -389,7 +397,7 @@ func TestMigrations(t *testing.T) {
 				beforeUpSnap = snapshot(t, migrationName)
 			}
 
-			n, err = migrate.Up(ctx, testURL, migrationName)
+			n, err = migrations.Up(ctx, migrationName)
 			require.NoError(t, err, "failed to apply UP migration")
 			if n == 0 {
 				// no more migrations are left, so end the test
@@ -398,7 +406,7 @@ func TestMigrations(t *testing.T) {
 
 			afterUpSnap1 := snapshot(t, migrationName)
 
-			_, err = migrate.Down(ctx, testURL, lastMigrationName)
+			_, err = migrations.Down(ctx, lastMigrationName)
 			require.NoError(t, err, "failed to apply DOWN migration")
 
 			afterDownSnap := snapshot(t, migrationName)
@@ -409,7 +417,7 @@ func TestMigrations(t *testing.T) {
 				return
 			}
 
-			_, err = migrate.Up(ctx, testURL, migrationName)
+			_, err = migrations.Up(ctx, migrationName)
 			require.NoError(t, err, "failed to apply UP migration (2nd time)")
 
 			afterUpSnap2 := snapshot(t, migrationName)
@@ -426,4 +434,72 @@ func TestMigrations(t *testing.T) {
 			return
 		}
 	}
+}
+
+// The strict Runner exercises the real migration, connector and snapshot paths
+// on an empty private database, with data export limited to one fixture table.
+func testProtectedMigrationLifecycle(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 45*time.Second)
+	defer cancel()
+	db, err := harness.OpenDB("")
+	require.NoError(t, err)
+	defer db.Close()
+	name := "migrate_test_" + strings.ReplaceAll(uuid.NewString(), "-", "")
+	quoted := sqlutil.QuoteID(name)
+	_, err = db.ExecContext(ctx, "CREATE DATABASE "+quoted)
+	require.NoError(t, err)
+	defer func() {
+		cleanup, stop := context.WithTimeout(context.Background(), 10*time.Second)
+		defer stop()
+		_, err := db.ExecContext(cleanup, "DROP DATABASE "+quoted)
+		require.NoError(t, err)
+	}()
+
+	migrations := harness.Migrations(name)
+	const before, target = "users-table", "user-settings"
+	count, err := migrations.Up(ctx, target)
+	require.NoError(t, err)
+	require.Equal(t, 3, count)
+	require.ErrorContains(t, migrations.VerifyAll(ctx), "has not been applied")
+	require.ErrorContains(t, migrations.VerifyIsLatest(ctx), "latest migration in DB")
+
+	pool, err := harness.OpenPool(ctx, name)
+	require.NoError(t, err)
+	defer pool.Close()
+	_, err = pool.Exec(ctx, "CREATE TABLE pgtest_snapshot_fixture (value text); INSERT INTO pgtest_snapshot_fixture VALUES ('fixture')")
+	require.NoError(t, err)
+	snapshot, err := migratetest.NewSnapshotTables(ctx, pool, "pgtest_snapshot_fixture")
+	require.NoError(t, err)
+	require.Equal(t, []migratetest.TableSnapshot{{
+		Name: "pgtest_snapshot_fixture", Columns: []string{"value"}, Rows: [][]string{{"fixture"}},
+	}}, snapshot.TableData)
+	pool.Reset()
+	afterReconnect, err := migratetest.NewSnapshotTables(ctx, pool, "pgtest_snapshot_fixture")
+	require.NoError(t, err)
+	require.Equal(t, snapshot.TableData, afterReconnect.TableData)
+
+	count, err = migrations.Down(ctx, before)
+	require.NoError(t, err)
+	require.Equal(t, 1, count)
+	count, err = migrations.Up(ctx, target)
+	require.NoError(t, err)
+	require.Equal(t, 1, count)
+
+	var current string
+	conn, err := harness.Connect(ctx, name)
+	require.NoError(t, err)
+	defer conn.Close(ctx)
+	require.NoError(t, conn.QueryRow(ctx, "SELECT current_database()").Scan(&current))
+	require.Equal(t, name, current)
+	connector, err := sd8PGConnector(name)
+	require.NoError(t, err)
+	c := sql.OpenDB(connector)
+	defer c.Close()
+	var firstPID, nextPID int
+	c.SetMaxIdleConns(0)
+	require.NoError(t, c.QueryRowContext(ctx, "SELECT pg_backend_pid()").Scan(&firstPID))
+	require.NoError(t, c.QueryRowContext(ctx, "SELECT pg_backend_pid()").Scan(&nextPID))
+	require.NotEqual(t, firstPID, nextPID)
+
+	t.Log("protected Up, Down, version checks, one-table Snapshot, pool reconnect, pgx and database/sql reconnect passed")
 }

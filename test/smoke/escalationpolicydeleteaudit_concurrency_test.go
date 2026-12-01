@@ -8,7 +8,6 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/stdlib"
 	"github.com/stretchr/testify/require"
@@ -21,7 +20,7 @@ func sd5ExternalDB(t *testing.T, h *harness.Harness, isolation string) *sql.DB {
 	t.Helper()
 	var database string
 	require.NoError(t, h.App().DB().QueryRow(`SELECT current_database()`).Scan(&database))
-	cfg, err := pgx.ParseConfig(harness.DBURL(database))
+	cfg, err := harness.ConnConfig(database)
 	require.NoError(t, err)
 	if isolation != "" {
 		cfg.RuntimeParams["default_transaction_isolation"] = isolation

@@ -14,7 +14,7 @@ import (
 func ExecSQL(ctx context.Context, url string, query string) error {
 	queries := sqlutil.SplitQuery(query)
 
-	conn, err := pgx.Connect(ctx, url)
+	conn, err := connectDatabase(ctx, url, "")
 	if err != nil {
 		return err
 	}
@@ -32,9 +32,13 @@ func ExecSQL(ctx context.Context, url string, query string) error {
 
 // ExecSQLBatch will execute all queries in a transaction by sending them all at once.
 func ExecSQLBatch(ctx context.Context, url string, query string) error {
+	return execSQLBatch(ctx, url, "", query)
+}
+
+func execSQLBatch(ctx context.Context, url, database, query string) error {
 	queries := sqlutil.SplitQuery(query)
 
-	conn, err := pgx.Connect(ctx, url)
+	conn, err := connectDatabase(ctx, url, database)
 	if err != nil {
 		return err
 	}

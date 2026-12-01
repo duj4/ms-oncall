@@ -19,3 +19,11 @@ implicit Git before tool preparation. Explicitly admit the expected writes and
 every Git invocation before executing a reviewed command. Prefer a separately
 verified locked-version download for standalone tools. Finish with both formal
 Preservation END and an independent checkout END.
+
+## Private PostgreSQL smoke tests
+
+For Codex private PostgreSQL validation, use the accepted version of
+[the PostgreSQL test runner](docs/private-postgresql-smoke.md). Ordinary
+business tasks use the runner's connection and lifecycle implementation. When
+a new test requires a capability outside the supported suites, submit the
+smallest needed runner extension for review before using it.

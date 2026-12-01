@@ -13,7 +13,6 @@ import (
 	"github.com/target/goalert/assignment"
 	"github.com/target/goalert/auth/authtoken"
 	"github.com/target/goalert/permission"
-	"github.com/target/goalert/test/smoke/harness"
 )
 
 type usFaultRows struct {
@@ -54,7 +53,7 @@ func TestUserSessionAuditRealReceiptFaults(t *testing.T) {
 	for _, mode := range []string{"scan", "rows_error", "close", "attribution_change", "mutation_failed", "panic"} {
 		t.Run(mode, func(t *testing.T) {
 			id, safe := usSession(t, h, owner)
-			connector, err := sd8PGConnector(harness.DBURL(database))
+			connector, err := sd8PGConnector(database)
 			require.NoError(t, err)
 			if mode == "scan" || mode == "rows_error" || mode == "close" {
 				connector.queryHook = func(ctx context.Context, native driver.Conn, q string, v []driver.NamedValue) (driver.Rows, error, bool) {

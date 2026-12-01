@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+	"github.com/target/goalert/devtools/pgtest"
 )
 
 type mailpit struct {
@@ -62,6 +63,10 @@ func newMailpitContext(parent context.Context, t *testing.T) *mailpit {
 	require.True(t, ok, "expected to find caller")
 
 	cmdpath := filepath.Join(filepath.Dir(file), "../../../bin/tools/mailpit")
+	if path := os.Getenv(pgtest.MailpitEnv); path != "" || os.Getenv(pgtest.ModeEnv) == pgtest.Isolated {
+		cmdpath = path
+		require.True(t, filepath.IsAbs(cmdpath), "explicit Mailpit path must be absolute")
+	}
 
 	// Keep SQLite (including WAL/SHM) and any child-created temporary files
 	// together. Unlike t.TempDir, this cleanup can retain storage if the child

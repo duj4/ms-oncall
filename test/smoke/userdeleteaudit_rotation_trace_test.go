@@ -51,7 +51,7 @@ func TestUserDeleteAuditRotationTrace(t *testing.T) {
 				for i := len(shape) - 1; i > curIndex; i-- {
 					expected = append(expected, "delete:"+ids[i])
 				}
-				connector, err := sd8PGConnector(harness.DBURL(name))
+				connector, err := sd8PGConnector(name)
 				require.NoError(t, err)
 				controlled := sql.OpenDB(connector)
 				defer controlled.Close()

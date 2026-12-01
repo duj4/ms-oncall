@@ -1,0 +1,413 @@
+//go:build unix
+
+package main
+
+import (
+	"bufio"
+	"bytes"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"regexp"
+	"slices"
+	"strings"
+	"unicode/utf8"
+)
+
+type suiteSpec struct {
+	target string
+	tests  map[string][]string
+}
+
+// Each entry specifies a reviewed top-level test and its exact subtests.
+// Extend this list when a test is reviewed for the strict runner.
+var suites = map[string]suiteSpec{
+	"smoke": {target: "./test/smoke", tests: map[string][]string{
+		"TestAlertMetadata":                          nil,
+		"TestGraphQLAlert":                           nil,
+		"TestGraphQLAlertOrganizationCreateAndDedup": nil,
+		"TestGraphQLScheduleFavorites":               nil,
+		"TestMigrations":                             nil, // bounded private branch
+		"TestWebhookDurableRetryAfterRestart":        nil,
+	}},
+	"harness": {target: "./test/smoke/harness", tests: map[string][]string{
+		"TestBackendLogDrainAfterMalformedInput": nil,
+		"TestDBCredentialDiagnostics": {
+			"PostgreSQL_SQLSTATE",
+			"URL_without_credentials",
+			"arbitrary_Error_method",
+			"cancellation",
+			"connection_classification",
+			"connection_error_containing_full_DSN",
+			"deadline",
+			"escaped_password_URL",
+			"generic_embedded_credentials",
+			"invalid_SQLSTATE",
+			"lowercase_SQLSTATE",
+			"network_error",
+			"sensitive_query_parameters",
+			"username_and_metadata_without_password",
+			"username_and_password_URL",
+			"wrapped_arbitrary_Error_method",
+			"wrapped_password",
+		},
+		"TestDBURLCredentialCompatibility":  nil,
+		"TestExpectBackendErrorIsSingleUse": nil,
+		"TestFindOpenPorts":                 nil,
+		"TestHarnessBoundedCleanup": {
+			"active-handler",
+			"cleanup-goexit",
+			"debug-db",
+			"multiple-stalls",
+			"panic-with-cleanup-panic",
+			"panic-with-write-failure",
+		},
+		"TestHarnessCloseLifecycle": {
+			"diagnostic-close-error",
+			"diagnostic-write-failure",
+			"goexit",
+			"ordinary-failure",
+			"panic",
+			"panic-with-cleanup-error",
+			"shutdown-error",
+			"success",
+		},
+		"TestHarnessCredentialOutput": {
+			"close-drop",
+			"connect",
+			"debug",
+			"init",
+			"migration",
+			"organization",
+			"query",
+			"rollback",
+			"rollback-conndone",
+			"rollback-success",
+			"rollback-txdone",
+			"rollback-wrapped",
+			"rollback-wrapped-conndone",
+			"rollback-wrapped-txdone",
+			"user-organization",
+			"watch-error",
+			"watch-fatal",
+			"watch-ignored",
+			"watch-info",
+			"watch-invalid-code",
+			"watch-invalid-entry",
+			"watch-invalid-json",
+			"watch-sql",
+			"watch-structured",
+			"watch-unknown",
+			"watch-unknown-fields",
+			"watch-unmatched",
+		},
+		"TestHarnessPGAdmission": {
+			"allocate",
+			"cleanup",
+			"derive",
+			"duplicate-target",
+			"external-credential-source",
+			"external-service-source",
+			"external-tls-source",
+			"fallback",
+			"incident-single-slash",
+			"incomplete-identity",
+			"inherited-address",
+			"inherited-passfile",
+			"inherited-password",
+			"inherited-service",
+			"legacy-single-slash",
+			"migrate",
+			"missing-identity",
+			"missing-mode",
+			"missing-url",
+			"other-transport",
+			"ssl-fallback",
+			"unowned",
+			"wrong-database",
+			"wrong-port",
+			"wrong-socket",
+			"wrong-user",
+		},
+		"TestHarnessPGProtectedConsumers": nil,
+		"TestHarnessParentWithholdsUnsafeChildOutput": {
+			"diagnostic",
+			"exit",
+			"scan",
+		},
+		"TestHarnessProviderDiagnostics": {
+			"email-match",
+			"email-mismatch",
+			"graphql-business",
+			"graphql-decode",
+			"graphql-session",
+			"graphql-session-error",
+			"graphql-status",
+			"graphql-success",
+			"graphql-transport",
+			"mailpit-no-headers",
+			"mailpit-stalled-body",
+			"sink-evidence",
+			"slack-action",
+			"slack-action-missing",
+			"slack-action-transport",
+			"slack-match",
+			"slack-mismatch",
+			"slack-reverse",
+			"smtp-error",
+			"twilio-sms",
+			"twilio-sms-error",
+			"twilio-sms-mismatch",
+			"twilio-voice",
+			"twilio-voice-hangup-timeout",
+			"twilio-voice-mismatch",
+		},
+		"TestHarnessStartupSafety": {
+			"construct",
+			"migration-lock",
+			"restart",
+			"startup",
+			"twilio-join",
+		},
+		"TestNewMailpit": {
+			"owner",
+		},
+		"TestNewMailpitForcedCleanup": {
+			"owner",
+		},
+		"TestNewMailpitParallel": {
+			"owner",
+		},
+		"TestNewMailpitStartupFailure":  nil,
+		"TestTwilioMockCancelsCallback": nil,
+		"TestWatchBackendLogsExpectedStringAndStructuredErrors": {
+			"string_with_quotes",
+			"structured",
+		},
+	}},
+}
+
+var exactTestName = regexp.MustCompile("^Test[A-Za-z0-9_]+$")
+
+func resolveSelection(suite, selection string) (target, pattern string, expected []string, err error) {
+	spec, ok := suites[suite]
+	if !ok {
+		return "", "", nil, errors.New("unsupported test suite")
+	}
+	exact := selection
+	if strings.HasPrefix(exact, "^") && strings.HasSuffix(exact, "$") {
+		exact = exact[1 : len(exact)-1]
+		if strings.HasPrefix(exact, "(") && strings.HasSuffix(exact, ")") {
+			exact = exact[1 : len(exact)-1]
+		} else if strings.Contains(exact, "|") {
+			return "", "", nil, errors.New("anchor the entire list of test names")
+		}
+	}
+	var selected []string
+	if selection == "all" {
+		for name := range spec.tests {
+			selected = append(selected, name)
+		}
+	} else if strings.HasPrefix(selection, "^(") {
+		selected = strings.Split(exact, "|")
+	} else {
+		selected = []string{exact}
+	}
+	seen := make(map[string]bool, len(selected))
+	for _, name := range selected {
+		children, supported := spec.tests[name]
+		if !exactTestName.MatchString(name) || !supported || seen[name] {
+			return "", "", nil, errors.New("selection must name distinct, supported top-level tests")
+		}
+		seen[name] = true
+		expected = append(expected, name)
+		for _, child := range children {
+			expected = append(expected, name+"/"+child)
+		}
+	}
+	slices.Sort(selected)
+	slices.Sort(expected)
+	return spec.target, "^(" + strings.Join(selected, "|") + ")$", expected, nil
+}
+
+type testEvent struct {
+	Action  string
+	Package string
+	Test    string
+}
+
+// Decode the fields that affect the result before acting on any of them.
+func decodeTestEvent(raw []byte) (testEvent, bool) {
+	if !utf8.Valid(raw) {
+		return testEvent{}, false
+	}
+	decoder := json.NewDecoder(bytes.NewReader(raw))
+	if token, err := decoder.Token(); err != nil || token != json.Delim('{') {
+		return testEvent{}, false
+	}
+
+	var action, pkg, test *string
+	for decoder.More() {
+		token, err := decoder.Token()
+		key, ok := token.(string)
+		if err != nil || !ok {
+			return testEvent{}, false
+		}
+
+		// EqualFold matches encoding/json's case-insensitive field matching,
+		// including Unicode characters that fold to ASCII.
+		var field **string
+		switch {
+		case strings.EqualFold(key, "Action"):
+			field = &action
+		case strings.EqualFold(key, "Package"):
+			field = &pkg
+		case strings.EqualFold(key, "Test"):
+			field = &test
+		default:
+			var ignored json.RawMessage
+			if err := decoder.Decode(&ignored); err != nil {
+				return testEvent{}, false
+			}
+			continue
+		}
+		if *field != nil {
+			return testEvent{}, false
+		}
+		if err := decoder.Decode(field); err != nil || *field == nil {
+			return testEvent{}, false
+		}
+	}
+
+	if token, err := decoder.Token(); err != nil || token != json.Delim('}') {
+		return testEvent{}, false
+	}
+	if _, err := decoder.Token(); err != io.EOF || action == nil || pkg == nil {
+		return testEvent{}, false
+	}
+	event := testEvent{Action: *action, Package: *pkg}
+	if test != nil {
+		event.Test = *test
+	}
+	return event, true
+}
+
+type testState uint8
+
+const (
+	testNotStarted testState = iota
+	testRunning
+	testPaused
+	testResumed
+	testCompleted
+)
+
+func parseTestResults(raw []byte, packageName string, report *receipt) error {
+	states := make(map[string]testState, len(report.ExpectedTests))
+	extra := make(map[string]bool)
+	started := false
+	var failures []string
+	add := func(problem string) {
+		if len(failures) < 32 {
+			failures = append(failures, problem)
+		}
+	}
+	scanner := bufio.NewScanner(bytes.NewReader(raw))
+	scanner.Buffer(make([]byte, 64*1024), 4*1024*1024)
+	for line := 1; scanner.Scan(); line++ {
+		event, ok := decodeTestEvent(scanner.Bytes())
+		if !ok || event.Package != packageName {
+			add(fmt.Sprintf("unrecognized test output at line %d", line))
+			continue
+		}
+		if report.PackageResult != "NOT RUN" {
+			add(fmt.Sprintf("event after package result at line %d", line))
+			continue
+		}
+		if event.Test == "" {
+			switch event.Action {
+			case "start":
+				if started {
+					add("duplicate package start")
+				}
+				started = true
+			case "output":
+			case "pass", "fail", "skip":
+				report.PackageResult = strings.ToUpper(event.Action)
+			default:
+				add(fmt.Sprintf("unknown package action at line %d", line))
+			}
+			continue
+		}
+		if !started {
+			add(fmt.Sprintf("test event before package start at line %d", line))
+		}
+		_, expected := report.TestEvents[event.Test]
+		if !expected {
+			if !extra[event.Test] && len(report.UnexpectedTests) < 32 {
+				report.UnexpectedTests = append(report.UnexpectedTests, event.Test)
+			}
+			extra[event.Test] = true
+			add(fmt.Sprintf("unexpected test at line %d", line))
+			if event.Action == "pass" || event.Action == "fail" || event.Action == "skip" {
+				if report.UnexpectedResults == nil {
+					report.UnexpectedResults = make(map[string]string)
+				}
+				if len(report.UnexpectedResults) < 32 {
+					report.UnexpectedResults[event.Test] = strings.ToUpper(event.Action)
+				}
+			}
+			continue
+		}
+		state := states[event.Test]
+		switch event.Action {
+		case "run":
+			if state != testNotStarted {
+				add(fmt.Sprintf("duplicate test start at line %d", line))
+				continue
+			}
+			states[event.Test] = testRunning
+		case "pause":
+			if state != testRunning {
+				add(fmt.Sprintf("unexpected test pause at line %d", line))
+				continue
+			}
+			states[event.Test] = testPaused
+		case "cont":
+			if state != testPaused {
+				add(fmt.Sprintf("unexpected test resume at line %d", line))
+				continue
+			}
+			// Go permits a single t.Parallel call for each test.
+			states[event.Test] = testResumed
+		case "pass", "fail", "skip":
+			if state != testRunning && state != testResumed {
+				add(fmt.Sprintf("unexpected test completion at line %d", line))
+				continue
+			}
+			states[event.Test] = testCompleted
+			report.TestEvents[event.Test] = strings.ToUpper(event.Action)
+		case "output":
+			// Output may be interleaved with lifecycle events.
+		default:
+			add(fmt.Sprintf("unknown test action at line %d", line))
+		}
+	}
+	if scanner.Err() != nil || len(raw) == 0 || raw[len(raw)-1] != '\n' {
+		add("incomplete test output")
+	}
+	if !started || report.PackageResult != "PASS" {
+		add("package did not report PASS")
+	}
+	for _, name := range report.ExpectedTests {
+		if report.TestEvents[name] != "PASS" {
+			add(name + ": " + report.TestEvents[name])
+		}
+	}
+	report.ResultProblems = failures
+	if len(failures) != 0 {
+		return errors.New("test output did not satisfy the exact selection")
+	}
+	return nil
+}

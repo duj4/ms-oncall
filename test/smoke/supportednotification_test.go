@@ -10,7 +10,6 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
-	"github.com/target/goalert/devtools/pgmocktime"
 	"github.com/target/goalert/test/smoke/harness"
 )
 
@@ -177,7 +176,7 @@ func TestSupportedNotificationRulesAndEscalation(t *testing.T) {
 		// exactly the selected database time, including background ticks.
 		var database string
 		require.NoError(t, h.App().DB().QueryRow(`SELECT current_database()`).Scan(&database))
-		clock, err := pgmocktime.New(t.Context(), harness.DBURL(database))
+		clock, err := harness.NewMockTime(t.Context(), database)
 		require.NoError(t, err)
 		defer clock.Close()
 		require.NoError(t, clock.SetSpeed(t.Context(), 0))

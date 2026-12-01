@@ -543,7 +543,7 @@ func TestServiceCascadePG18MissingSchemaFailsClosed(t *testing.T) {
 	// SELECT, after Guard certification. PostgreSQL performs and rolls back DDL.
 	confirmation, err := smokeDeletionConfirmation(t, h, sd3System(), input)
 	require.NoError(t, err)
-	connector, err := sd8PGConnector(harness.DBURL(name))
+	connector, err := sd8PGConnector(name)
 	require.NoError(t, err)
 	controlled := sql.OpenDB(connector)
 	defer controlled.Close()

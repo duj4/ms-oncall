@@ -15,7 +15,6 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/stdlib"
 	"github.com/stretchr/testify/require"
 	"github.com/target/goalert/assignment"
@@ -450,7 +449,7 @@ CREATE TRIGGER contract4_append_probe BEFORE INSERT ON service_delete_audit_even
 			}
 			var database string
 			require.NoError(t, h.App().DB().QueryRow(`SELECT current_database()`).Scan(&database))
-			cfg, err := pgx.ParseConfig(harness.DBURL(database))
+			cfg, err := harness.ConnConfig(database)
 			require.NoError(t, err)
 			connector := &serviceAuditFaultConnector{base: stdlib.GetConnector(*cfg), mode: mode}
 			db := sql.OpenDB(connector)

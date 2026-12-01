@@ -8,7 +8,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/stdlib"
 	"github.com/stretchr/testify/require"
 	"github.com/target/goalert/assignment"
@@ -60,7 +59,7 @@ func TestUserSessionAuditRealCommitUnknown(t *testing.T) {
 				require.NoError(t, err)
 				ctx = executioncontext.WithExecutionContext(ctx, ec)
 			}
-			cfg, err := pgx.ParseConfig(harness.DBURL(database))
+			cfg, err := harness.ConnConfig(database)
 			require.NoError(t, err)
 			gate := &asSocketGate{entered: make(chan struct{}), release: make(chan struct{}), finalized: make(chan struct{})}
 			dial := cfg.DialFunc

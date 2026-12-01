@@ -11,7 +11,7 @@ import (
 	"net/http/httptest"
 	"time"
 
-	"github.com/jackc/pgx/v5"
+	"github.com/target/goalert/devtools/pgtest"
 	"github.com/target/goalert/util/sqlutil"
 )
 
@@ -289,7 +289,10 @@ func (h *Harness) closeBackendLogs(budget time.Duration) {
 }
 
 func (h *Harness) dropSmokeDatabase(ctx context.Context) error {
-	conn, err := pgx.Connect(ctx, DBURL(""))
+	if privateDB != nil && (h.allocatedDatabase == "" || h.allocatedDatabase != h.dbName) {
+		return cleanupDiagnostic("drop database: " + pgtest.ErrTarget.Error())
+	}
+	conn, err := connectMaintenanceDB(ctx)
 	if err != nil {
 		return cleanupDiagnostic("connect to drop database: " + safeDBError(err))
 	}

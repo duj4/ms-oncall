@@ -18,6 +18,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgconn"
 	pkgerrors "github.com/pkg/errors"
+	"github.com/target/goalert/devtools/pgtest"
 )
 
 type dbDiagnosticRecorder struct {
@@ -124,8 +125,9 @@ func TestDBCredentialDiagnostics(t *testing.T) {
 }
 
 func TestDBURLCredentialCompatibility(t *testing.T) {
-	originalString, originalURL := dbURLStr, dbURL
-	t.Cleanup(func() { dbURLStr, dbURL = originalString, originalURL })
+	originalString, originalURL, originalPrivate := dbURLStr, dbURL, privateDB
+	privateDB = nil
+	t.Cleanup(func() { dbURLStr, dbURL, privateDB = originalString, originalURL, originalPrivate })
 	for _, raw := range []string{
 		"postgres://r02_url_user:r02_url_password@127.0.0.1/original?sslmode=verify-full",
 		"postgres://r02_escaped_user:r02%40escaped%3Apassword%2F%25@127.0.0.1/original?sslmode=verify-full",
@@ -267,7 +269,9 @@ func TestHarnessCredentialOutput(t *testing.T) {
 			cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestHarnessCredentialOutput$", "-test.v", "-test.timeout=12s")
 			cmd.Dir = t.TempDir()
 			for _, entry := range os.Environ() {
-				if !strings.HasPrefix(entry, "DB_URL=") && !strings.HasPrefix(entry, marker+"=") && !strings.HasPrefix(entry, "PG") {
+				if !strings.HasPrefix(entry, "DB_URL=") && !strings.HasPrefix(entry, marker+"=") &&
+					!strings.HasPrefix(entry, "PG") && !strings.HasPrefix(entry, pgtest.ModeEnv+"=") &&
+					!strings.HasPrefix(entry, pgtest.IdentityEnv+"=") {
 					cmd.Env = append(cmd.Env, entry)
 				}
 			}

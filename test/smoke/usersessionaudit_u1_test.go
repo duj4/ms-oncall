@@ -12,7 +12,6 @@ import (
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 	"github.com/target/goalert/assignment"
-	"github.com/target/goalert/test/smoke/harness"
 )
 
 // Exercise both the original prepared statement and the audited HTTP entry.
@@ -178,9 +177,9 @@ func TestUserSessionAuditU1ConcurrentUserBatch(t *testing.T) {
 	one, s1 := usSession(t, h, h.UUID("om"))
 	two, s2 := usSession(t, h, h.UUID("om"))
 	foreign, sf := usSession(t, h, h.UUID("b"))
-	c1, err := sd8PGConnector(harness.DBURL(database))
+	c1, err := sd8PGConnector(database)
 	require.NoError(t, err)
-	c2, err := sd8PGConnector(harness.DBURL(database))
+	c2, err := sd8PGConnector(database)
 	require.NoError(t, err)
 	d1, d2 := sql.OpenDB(c1), sql.OpenDB(c2)
 	defer d1.Close()
