@@ -74,6 +74,47 @@ func TestRotationTemporaryScheduleSelection(t *testing.T) {
 	}, expected)
 }
 
+func TestS2RelationshipSelection(t *testing.T) {
+	const suite = "s2-relations-transactions"
+	target, _, expected, err := resolveSelection(suite, "all")
+	require.NoError(t, err)
+	require.Equal(t, "./test/smoke", target)
+	require.Equal(t, []string{
+		"TestS2HistoricalActionCleanup",
+		"TestS2HistoricalActionCleanup/rotation",
+		"TestS2HistoricalActionCleanup/schedule",
+		"TestS2HistoricalActionCleanup/user",
+		"TestS2HistoricalOverrideCleanup",
+		"TestS2HistoricalOverrideCleanup/foreign_add",
+		"TestS2HistoricalOverrideCleanup/unassigned_remove",
+		"TestS2OnCallRuleRelationships",
+		"TestS2OverrideUpdateAtomicity",
+		"TestS2RelationshipAfterLockWait",
+		"TestS2RelationshipAfterLockWait/admitted_schedule_actor",
+		"TestS2RelationshipAfterLockWait/override_update",
+		"TestS2RelationshipAfterLockWait/schedule_rule",
+		"TestS2RelationshipAfterLockWait/step_action",
+		"TestS2ScheduleTargetRelationships",
+		"TestS2ScheduleTargetRelationships/rotation",
+		"TestS2ScheduleTargetRelationships/user",
+		"TestUODeleteAuditHTTPRolesAndCompleteSet",
+		"TestUODeleteAuditHTTPRolesAndCompleteSet/default_pa",
+		"TestUODeleteAuditHTTPRolesAndCompleteSet/foreign_admin",
+		"TestUODeleteAuditHTTPRolesAndCompleteSet/foreign_member",
+		"TestUODeleteAuditHTTPRolesAndCompleteSet/foreign_pa",
+		"TestUODeleteAuditHTTPRolesAndCompleteSet/home_pa",
+		"TestUODeleteAuditHTTPRolesAndCompleteSet/member",
+		"TestUODeleteAuditHTTPRolesAndCompleteSet/missing",
+		"TestUODeleteAuditHTTPRolesAndCompleteSet/org_admin",
+		"TestUODeleteAuditHTTPRolesAndCompleteSet/partial_foreign",
+		"TestUODeleteAuditSignedHTTPBefore",
+	}, expected)
+	_, _, _, err = resolveSelection(suite, "^(TestS2OverrideUpdateAtomicity|TestDeleteRotation)$")
+	require.Error(t, err)
+	_, _, _, err = resolveSelection(suite, "TestS2RelationshipAfterLockWait/schedule_rule")
+	require.Error(t, err)
+}
+
 func firstLabel(selection string) string {
 	if selection == "" {
 		return "empty"

@@ -69,6 +69,19 @@ var suites = map[string]suiteSpec{
 		"TestSignedTemporaryScheduleConfiguration":            nil,
 		"TestSignedTemporaryScheduleHistoricalCleanup":        nil,
 	}},
+	"s2-relations-transactions": {target: "./test/smoke", tests: map[string][]string{
+		"TestS2HistoricalActionCleanup":     {"rotation", "schedule", "user"},
+		"TestS2HistoricalOverrideCleanup":   {"foreign_add", "unassigned_remove"},
+		"TestS2OnCallRuleRelationships":     nil,
+		"TestS2OverrideUpdateAtomicity":     nil,
+		"TestS2RelationshipAfterLockWait":   {"admitted_schedule_actor", "override_update", "schedule_rule", "step_action"},
+		"TestS2ScheduleTargetRelationships": {"rotation", "user"},
+		"TestUODeleteAuditSignedHTTPBefore": nil,
+		"TestUODeleteAuditHTTPRolesAndCompleteSet": {
+			"default_pa", "foreign_admin", "foreign_member", "foreign_pa", "home_pa", "member",
+			"missing", "org_admin", "partial_foreign",
+		},
+	}},
 	"harness": {target: "./test/smoke/harness", tests: map[string][]string{
 		"TestBackendLogDrainAfterMalformedInput": nil,
 		"TestDBCredentialDiagnostics": {

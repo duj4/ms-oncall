@@ -265,7 +265,13 @@ func collect(ctx context.Context, tx *sql.Tx, root ds.Resource, purpose Purpose,
 		ids := c.queue[kind]
 		delete(c.queue, kind)
 		slices.Sort(ids)
-		if err := c.collectKind(kind, ids); err != nil {
+		var err error
+		if root.Kind == ds.ResourceUserOverride && kind == ds.ResourceUserOverride {
+			err = c.collectOverrideRemoval(ids)
+		} else {
+			err = c.collectKind(kind, ids)
+		}
+		if err != nil {
 			if err == errUnsupported {
 				bad.Collection.Completeness = ds.DependenciesUnsupported
 				return bad, unavailable()
@@ -276,8 +282,19 @@ func collect(ctx context.Context, tx *sql.Tx, root ds.Resource, purpose Purpose,
 			c.checked[ds.Resource{Kind: kind, ID: id}] = true
 		}
 	}
-	if err := c.validateReferences(false); err != nil {
+	removalOwner := ds.ResourceUnknown
+	if root.Kind == ds.ResourceUserOverride {
+		removalOwner = root.Kind
+	}
+	if err := c.validateReferences(removalOwner); err != nil {
 		return bad, safeError(err)
+	}
+	if removalOwner == ds.ResourceUserOverride {
+		state, err := c.updateReferenceState()
+		if err != nil {
+			return bad, err
+		}
+		fingerprint += ":override-removal:" + root.ID + ":" + state
 	}
 	for object := range c.checked {
 		c.result.Collection.Checked = append(c.result.Collection.Checked, object)
@@ -493,17 +510,21 @@ func (c *collector) read(p projection, ids []string, numeric bool) error {
 
 func number(k ds.ResourceKind) string { return strconv.Itoa(int(k)) }
 
-func (c *collector) validateReferences(rotationUpdate bool) error {
+func (c *collector) validateReferences(removalOwner ds.ResourceKind) error {
 	byKind := map[ds.ResourceKind]map[string]bool{}
 	for _, d := range c.result.Collection.Dependencies {
-		references := append([]ds.Resource{d.Target, d.Referencing, d.Parent, d.Owner}, d.Before.References...)
+		references := []ds.Resource{d.Target, d.Referencing, d.Parent, d.Owner}
+		switch {
+		case removalOwner == ds.ResourceRotation && d.Relationship == ds.RelationshipRemovedParticipant,
+			removalOwner == ds.ResourceSchedule && d.Relationship == ds.RelationshipRemovedRule,
+			removalOwner == ds.ResourceEscalationPolicyStep && d.Relationship == ds.RelationshipRemovedAction,
+			removalOwner == ds.ResourceUserOverride && d.Relationship == ds.RelationshipOverrideCoverage:
+			// The removed row binds its historical endpoint before-images.
+			// Only endpoints exposed by the plan must pass its scope check.
+		default:
+			references = append(references, d.Before.References...)
+		}
 		for _, r := range references {
-			// A removed participant's User is a before-image of the scoped
-			// Rotation row. Keep that reference in the collected facts while
-			// allowing the Update to remove a historical affiliation.
-			if rotationUpdate && d.Relationship == ds.RelationshipRemovedParticipant && r.Kind == ds.ResourceUser {
-				continue
-			}
 			if r.Kind == ds.ResourceNotificationChannel && !c.global {
 				return unavailable()
 			}
