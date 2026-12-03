@@ -49,21 +49,7 @@ func NewDB(ctx context.Context, db *sql.DB, log *alertlog.Store) (*DB, error) {
 		lockStmt: p.P(`lock escalation_policy_steps in share mode`),
 
 		updateOnCall: p.P(`
-			with on_call as (
-				select
-					step.id step_id,
-					coalesce(act.user_id, part.user_id, sched.user_id) user_id
-				from escalation_policy_steps step
-				join escalation_policies ep on ep.id = step.escalation_policy_id
-				join escalation_policy_actions act on act.escalation_policy_step_id = step.id
-				left join rotation_state rState on rState.rotation_id = act.rotation_id
-				left join rotation_participants part on part.id = rState.rotation_participant_id
-				left join schedule_on_call_users sched on sched.schedule_id = act.schedule_id and sched.end_time isnull
-				join (` + organization.CurrentUserOrganizationsQuery + `) affiliation on
-					affiliation.id = coalesce(act.user_id, part.user_id, sched.user_id) and
-					affiliation.effective_organization_id = ep.organization_id
-				where coalesce(act.user_id, part.user_id, sched.user_id) notnull
-			), ended as (
+			with on_call as (` + organization.CurrentEscalationStepStaffingQuery + `), ended as (
 				select
 				ep_step_id step_id,
 					user_id
@@ -125,8 +111,8 @@ func NewDB(ctx context.Context, db *sql.DB, log *alertlog.Store) (*DB, error) {
 				-- a prior on-call transaction is not current authority.
 				join escalation_policies ep on ep.id = esc.escalation_policy_id
 				join services svc on svc.id = esc.service_id and svc.organization_id = ep.organization_id
-				join (` + organization.CurrentUserOrganizationsQuery + `) affiliation on
-					affiliation.id = on_call.user_id and affiliation.effective_organization_id = ep.organization_id
+				join (` + organization.CurrentEscalationStepStaffingQuery + `) current_staffing on
+					current_staffing.step_id = esc.ep_step_id and current_staffing.user_id = on_call.user_id
 			), _cycles as (
 				insert into notification_policy_cycles (alert_id, user_id, multi_ack)
 				select alert_id, user_id, multi_ack from _step_cycles
@@ -139,6 +125,8 @@ func NewDB(ctx context.Context, db *sql.DB, log *alertlog.Store) (*DB, error) {
 					act.channel_id,
 					esc.ep_step_id
 				from to_escalate esc
+				join escalation_policies ep on ep.id = esc.escalation_policy_id
+				join services svc on svc.id = esc.service_id and svc.organization_id = ep.organization_id
 				join escalation_policy_actions act on
 					act.channel_id notnull and
 					act.escalation_policy_step_id = esc.ep_step_id
@@ -205,8 +193,8 @@ func NewDB(ctx context.Context, db *sql.DB, log *alertlog.Store) (*DB, error) {
 				-- a prior on-call transaction is not current authority.
 				join escalation_policies ep on ep.id = esc.escalation_policy_id
 				join services svc on svc.id = esc.service_id and svc.organization_id = ep.organization_id
-				join (` + organization.CurrentUserOrganizationsQuery + `) affiliation on
-					affiliation.id = on_call.user_id and affiliation.effective_organization_id = ep.organization_id
+				join (` + organization.CurrentEscalationStepStaffingQuery + `) current_staffing on
+					current_staffing.step_id = esc.ep_step_id and current_staffing.user_id = on_call.user_id
 			), _cycles as (
 				insert into notification_policy_cycles (alert_id, user_id, multi_ack)
 				select alert_id, user_id, multi_ack
@@ -220,6 +208,8 @@ func NewDB(ctx context.Context, db *sql.DB, log *alertlog.Store) (*DB, error) {
 					act.channel_id,
 					esc.ep_step_id
 				from to_escalate esc
+				join escalation_policies ep on ep.id = esc.escalation_policy_id
+				join services svc on svc.id = esc.service_id and svc.organization_id = ep.organization_id
 				join escalation_policy_actions act on
 					act.channel_id notnull and
 					act.escalation_policy_step_id = esc.ep_step_id
@@ -294,8 +284,8 @@ func NewDB(ctx context.Context, db *sql.DB, log *alertlog.Store) (*DB, error) {
 				-- a prior on-call transaction is not current authority.
 				join escalation_policies ep on ep.id = esc.escalation_policy_id
 				join services svc on svc.id = esc.service_id and svc.organization_id = ep.organization_id
-				join (` + organization.CurrentUserOrganizationsQuery + `) affiliation on
-					affiliation.id = on_call.user_id and affiliation.effective_organization_id = ep.organization_id
+				join (` + organization.CurrentEscalationStepStaffingQuery + `) current_staffing on
+					current_staffing.step_id = esc.ep_step_id and current_staffing.user_id = on_call.user_id
 			), _cycles as (
 				insert into notification_policy_cycles (alert_id, user_id, multi_ack)
 				select alert_id, user_id, multi_ack
@@ -309,6 +299,8 @@ func NewDB(ctx context.Context, db *sql.DB, log *alertlog.Store) (*DB, error) {
 					act.channel_id,
 					esc.ep_step_id
 				from to_escalate esc
+				join escalation_policies ep on ep.id = esc.escalation_policy_id
+				join services svc on svc.id = esc.service_id and svc.organization_id = ep.organization_id
 				join escalation_policy_actions act on
 					act.channel_id notnull and
 					act.escalation_policy_step_id = esc.ep_step_id

@@ -39,13 +39,16 @@ SELECT
     coalesce(rule.tgt_user_id, part.user_id) AS resolved_user_id
 FROM
     schedule_rules rule
-    LEFT JOIN rotation_state rState ON rState.rotation_id = rule.tgt_rotation_id
-    LEFT JOIN rotation_participants part ON part.id = rState.rotation_participant_id
+    JOIN schedules sched ON sched.id = rule.schedule_id
+    LEFT JOIN rotations rot ON rot.id = rule.tgt_rotation_id AND rot.organization_id = sched.organization_id
+    LEFT JOIN rotation_state rState ON rState.rotation_id = rot.id
+    LEFT JOIN rotation_participants part ON part.id = rState.rotation_participant_id AND part.rotation_id = rot.id
 WHERE
-    coalesce(rule.tgt_user_id, part.user_id)
-    NOTNULL;
+    (sqlc.narg(schedule_ids)::uuid[] IS NULL OR rule.schedule_id = ANY(sqlc.narg(schedule_ids)::uuid[]))
+    AND coalesce(rule.tgt_user_id, part.user_id) NOTNULL;
 
 -- name: SchedMgrOverrides :many
+-- Match the half-open intervals used to reject conflicting overrides.
 SELECT
     add_user_id,
     remove_user_id,
@@ -53,7 +56,15 @@ SELECT
 FROM
     user_overrides
 WHERE
-    now() BETWEEN start_time AND end_time;
+    (sqlc.narg(schedule_ids)::uuid[] IS NULL OR tgt_schedule_id = ANY(sqlc.narg(schedule_ids)::uuid[]))
+    AND start_time <= now() AND end_time > now();
+
+-- name: SchedMgrRosterSources :many
+SELECT sched.id, sched.time_zone,
+    coalesce(data.data, '{"V1":{"TemporarySchedules":null,"OnCallNotificationRules":null}}'::jsonb)::jsonb AS schedule_data
+FROM schedules sched
+LEFT JOIN schedule_data data ON data.schedule_id = sched.id
+WHERE sched.id = ANY(sqlc.arg(schedule_ids)::uuid[]);
 
 -- name: SchedMgrDataForUpdate :many
 SELECT

@@ -211,15 +211,6 @@ func (db *alertStatusTestDB) rows(query string) (driver.Rows, error) {
 			int64(101), int64(42), now, string(db.logType), "", nil, nil, nil,
 			nil, nil, nil, nil, nil, nil, "", nil,
 		}
-	case strings.Contains(strings.ToLower(query), "from alerts a"):
-		values = []driver.Value{
-			int64(42), "Synthetic summary", "Synthetic details",
-			"aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee", "manual", "active", now, nil,
-		}
-	case strings.Contains(strings.ToLower(query), "from services"):
-		values = []driver.Value{"Synthetic service", int64(1)}
-	case strings.Contains(strings.ToLower(query), "-- name: alert_getalertmetadata"):
-		values = []driver.Value{nil}
 	case strings.Contains(strings.ToLower(query), "-- name: nfyoriginalmessagestatus"):
 		values = []driver.Value{
 			int64(42), nil, nil, nil, now, nil, nil, nil,
@@ -230,6 +221,15 @@ func (db *alertStatusTestDB) rows(query string) (driver.Rows, error) {
 		if db.originalStatusMissing {
 			return &alertStatusTestRows{columns: make([]string, len(values))}, nil
 		}
+	case strings.Contains(strings.ToLower(query), "from alerts a"):
+		values = []driver.Value{
+			int64(42), "Synthetic summary", "Synthetic details",
+			"aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee", "manual", "active", now, nil,
+		}
+	case strings.Contains(strings.ToLower(query), "from services"):
+		values = []driver.Value{"Synthetic service", int64(1)}
+	case strings.Contains(strings.ToLower(query), "-- name: alert_getalertmetadata"):
+		values = []driver.Value{nil}
 	default:
 		return nil, errors.New("unexpected query in alert status test database")
 	}

@@ -149,7 +149,7 @@ func (db *DB) update(ctx context.Context) error {
 		info.ScheduleData = sData
 	}
 
-	overrides, err := q.SchedMgrOverrides(ctx)
+	overrides, err := q.SchedMgrOverrides(ctx, nil)
 	if err != nil {
 		return errors.Wrap(err, "get active overrides")
 	}
@@ -158,7 +158,7 @@ func (db *DB) update(ctx context.Context) error {
 		info.ActiveOverrides = append(info.ActiveOverrides, o)
 	}
 
-	rules, err := q.SchedMgrRules(ctx)
+	rules, err := q.SchedMgrRules(ctx, nil)
 	if err != nil {
 		return errors.Wrap(err, "get rules")
 	}

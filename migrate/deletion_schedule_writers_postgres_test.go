@@ -263,7 +263,7 @@ func TestPostgresDeletionEnforcementScheduleRetainedRuntime(t *testing.T) {
 		}
 	}
 	// Ordinary read-only generated queries still resolve retained targets.
-	_, err = gadb.New(db).SchedMgrRules(ctx)
+	_, err = gadb.New(db).SchedMgrRules(ctx, nil)
 	require.NoError(t, err)
 }
 

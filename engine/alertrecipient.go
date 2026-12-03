@@ -19,17 +19,20 @@ import (
 // UNION terminates even a malformed cycle. Every bundle must have children and
 // every alert must independently resolve to the same actual Service. A legacy
 // bundle whose source evidence has disappeared is deliberately rejected.
-const alertRecipientQuery = `
+const relatedAlertMessages = `
 WITH RECURSIVE related AS (
-    SELECT m.id, m.message_type, m.contact_method_id, m.channel_id, m.user_id,
+    SELECT m.id, m.message_type, m.contact_method_id, m.channel_id, m.user_id, m.escalation_policy_id,
         m.service_id, m.alert_id, m.alert_log_id, m.last_status, m.status_details
     FROM outgoing_messages m WHERE m.id = $1
     UNION
-    SELECT c.id, c.message_type, c.contact_method_id, c.channel_id, c.user_id,
+    SELECT c.id, c.message_type, c.contact_method_id, c.channel_id, c.user_id, c.escalation_policy_id,
         c.service_id, c.alert_id, c.alert_log_id, c.last_status, c.status_details
     FROM outgoing_messages c
     JOIN related p ON c.last_status = 'bundled' AND c.status_details = p.id::text
 )
+`
+
+const alertRecipientQuery = relatedAlertMessages + `
 SELECT cm.user_id, s.organization_id, coalesce(
     m.last_status = 'sending'
     AND m.message_type = $2
@@ -71,6 +74,44 @@ JOIN services s ON s.id = coalesce(m.service_id, root_alert.service_id)
 WHERE m.id = $1
 `
 
+// Channels have no Organization owner. Authorize the alert's persisted
+// Service and escalation-policy relationship on every attempt, including
+// intents queued before the escalation manager began enforcing this relation.
+// Queue aggregation can attach stale intents to a valid message, or the other
+// way around. Discard stale children and return eligible children of a rejected
+// alert to the queue. An eligible bundle still represents the same Service.
+const escalationChannelQuery = relatedAlertMessages + `
+, root AS (
+    SELECT id, message_type FROM related
+    WHERE id = $1 AND message_type = $2 AND channel_id = $3 AND service_id = $4 AND last_status = 'sending'
+), leaves AS (
+    SELECT r.id, coalesce(r.channel_id = $3 AND r.service_id = $4
+        AND a.service_id = s.id AND ep.organization_id = s.organization_id, false) AS allowed
+    FROM related r
+    LEFT JOIN alerts a ON a.id = r.alert_id
+    LEFT JOIN services s ON s.id = r.service_id
+    LEFT JOIN escalation_policies ep ON ep.id = r.escalation_policy_id
+    WHERE r.message_type = 'alert_notification'
+), decision AS (
+    SELECT EXISTS (SELECT 1 FROM leaves l WHERE l.allowed
+        AND (l.id = root.id OR root.message_type = 'alert_notification_bundle')) AS allowed
+    FROM root
+), rejected AS (
+    UPDATE outgoing_messages m
+    SET last_status = 'failed', last_status_at = now(), status_details = 'notification_recipient_org_denied',
+        cycle_id = NULL, next_retry_at = NULL
+    FROM leaves l, decision
+    WHERE m.id = l.id AND m.id <> $1 AND m.last_status = 'bundled' AND NOT l.allowed
+), orphaned AS (
+    UPDATE outgoing_messages m
+    SET last_status = 'pending', last_status_at = now(), status_details = '', next_retry_at = NULL,
+        fired_at = NULL, sent_at = NULL, sending_deadline = NULL, provider_msg_id = NULL, provider_seq = 0
+    FROM leaves l, decision
+    WHERE m.id = l.id AND m.id <> $1 AND m.last_status = 'bundled' AND l.allowed AND NOT decision.allowed
+)
+SELECT coalesce((SELECT allowed FROM decision), false)
+`
+
 // Keep the underlying database error out of formatting/logging while retaining
 // cancellation and the existing temporary-error classification for retries.
 type recipientAuthorityError struct{ cause error }
@@ -84,7 +125,7 @@ func (e recipientAuthorityError) Temporary() bool      { return retry.IsTemporar
 
 func (p *Engine) guardAlertRecipient(ctx context.Context, msg *message.Message) (*notification.SendResult, error) {
 	if !msg.DestID.IsUserCM() {
-		return nil, nil
+		return p.guardEscalationChannel(ctx, msg)
 	}
 	switch msg.Type {
 	case notification.MessageTypeAlert, notification.MessageTypeAlertStatus, notification.MessageTypeAlertBundle:
@@ -139,4 +180,23 @@ func (p *Engine) guardAlertRecipient(ctx context.Context, msg *message.Message) 
 		return nil, recipientAuthorityError{cause: err}
 	}
 	return nil, nil
+}
+
+func (p *Engine) guardEscalationChannel(ctx context.Context, msg *message.Message) (*notification.SendResult, error) {
+	if !msg.DestID.NCID.Valid || (msg.Type != notification.MessageTypeAlert && msg.Type != notification.MessageTypeAlertBundle) {
+		return nil, nil
+	}
+	var allowed bool
+	err := p.b.db.QueryRowContext(ctx, escalationChannelQuery, msg.ID, msg.Type, msg.DestID.NCID, msg.ServiceID).Scan(&allowed)
+	if err != nil {
+		return nil, recipientAuthorityError{cause: err}
+	}
+	if allowed {
+		return nil, nil
+	}
+	const reason = "notification_recipient_org_denied"
+	log.Logf(log.WithField(ctx, "Reason", reason), "escalation channel rejected")
+	return &notification.SendResult{ID: msg.ID, Status: notification.Status{
+		State: notification.StateFailedPerm, Details: reason,
+	}}, nil
 }

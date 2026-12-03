@@ -9,6 +9,8 @@ import (
 	"github.com/google/uuid"
 	"github.com/pkg/errors"
 	"github.com/target/goalert/assignment"
+	"github.com/target/goalert/engine/schedulemanager"
+	"github.com/target/goalert/organization"
 	"github.com/target/goalert/override"
 	"github.com/target/goalert/permission"
 	"github.com/target/goalert/schedule"
@@ -89,17 +91,22 @@ func NewStore(ctx context.Context, db *sql.DB, ruleStore *rule.Store, schedStore
 		onCallUsersSvc: p.P(`
 			select step.step_number, oc.user_id, u.name as user_name
 			from services svc
-			join escalation_policy_steps step on step.escalation_policy_id = svc.escalation_policy_id
+			join escalation_policies ep on ep.id = svc.escalation_policy_id and ep.organization_id = svc.organization_id
+			join escalation_policy_steps step on step.escalation_policy_id = ep.id
 			join ep_step_on_call_users oc on oc.ep_step_id = step.id and oc.end_time isnull
 			join users u on oc.user_id = u.id
-			where svc.id = $1
+			join (` + organization.CurrentEscalationStepStaffingQuery + `) current_staffing on
+				current_staffing.step_id = step.id and current_staffing.user_id = oc.user_id
+			where svc.id = $2
 			order by step.step_number, oc.start_time
 		`),
 		onCallUsersSchedule: p.P(`
-			SELECT s.user_id, u.name
-			FROM schedule_on_call_users s
-			JOIN users u ON u.id = s.user_id
-			WHERE s.schedule_id = $1 AND s.end_time IS NULL
+			SELECT u.id, u.name
+			FROM schedules sched
+			JOIN (` + organization.CurrentUserOrganizationsQuery + `) affiliation ON
+				affiliation.effective_organization_id = sched.organization_id
+			JOIN users u ON u.id = affiliation.id
+			WHERE sched.id = $1 AND u.id = ANY($2::uuid[])
 		`),
 		schedOnCall: p.P(`
 			select
@@ -123,7 +130,8 @@ func NewStore(ctx context.Context, db *sql.DB, ruleStore *rule.Store, schedStore
 				state.position,
 				state.shift_start
 			from schedule_rules rule
-			join rotations rot on rot.id = rule.tgt_rotation_id
+			join schedules sched on sched.id = rule.schedule_id
+			join rotations rot on rot.id = rule.tgt_rotation_id and rot.organization_id = sched.organization_id
 			join rotation_state state on state.rotation_id = rule.tgt_rotation_id
 			where rule.schedule_id = $1 and rule.tgt_rotation_id notnull
 		`),
@@ -146,11 +154,22 @@ func (s *Store) OnCallUsersByService(ctx context.Context, serviceID string) ([]S
 	if err != nil {
 		return nil, err
 	}
-	err = validate.UUID("ServiceID", serviceID)
+	id, err := validate.ParseUUID("ServiceID", serviceID)
 	if err != nil {
 		return nil, err
 	}
-	rows, err := s.onCallUsersSvc.QueryContext(ctx, serviceID)
+	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true})
+	if err != nil {
+		return nil, err
+	}
+	defer sqlutil.Rollback(ctx, "service on-call roster", tx)
+	rosters, err := schedulemanager.ResolveEscalationScheduleRosters(ctx, tx, schedulemanager.EscalationRosterScope{
+		ServiceID: uuid.NullUUID{UUID: id, Valid: true},
+	})
+	if err != nil {
+		return nil, fmt.Errorf("resolve current escalation schedule rosters: %w", err)
+	}
+	rows, err := tx.StmtContext(ctx, s.onCallUsersSvc).QueryContext(ctx, rosters, id)
 	if err != nil {
 		return nil, err
 	}
@@ -164,7 +183,13 @@ func (s *Store) OnCallUsersByService(ctx context.Context, serviceID string) ([]S
 		}
 		onCall = append(onCall, u)
 	}
-	return onCall, nil
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	return onCall, tx.Commit()
 }
 
 func (s *Store) OnCallUsersBySchedule(ctx context.Context, scheduleID string) ([]ScheduleOnCallUser, error) {
@@ -172,11 +197,22 @@ func (s *Store) OnCallUsersBySchedule(ctx context.Context, scheduleID string) ([
 	if err != nil {
 		return nil, err
 	}
-	err = validate.UUID("ScheduleID", scheduleID)
+	id, err := validate.ParseUUID("ScheduleID", scheduleID)
 	if err != nil {
 		return nil, err
 	}
-	rows, err := s.onCallUsersSchedule.QueryContext(ctx, scheduleID)
+	// Materialization can lag behind committed staffing and relationship changes.
+	// Resolve the current sources and affiliation before exposing names to a sender.
+	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true})
+	if err != nil {
+		return nil, err
+	}
+	defer sqlutil.Rollback(ctx, "schedule notification roster", tx)
+	userIDs, err := schedulemanager.ResolveRoster(ctx, tx, id)
+	if err != nil {
+		return nil, fmt.Errorf("resolve current on-call roster: %w", err)
+	}
+	rows, err := tx.StmtContext(ctx, s.onCallUsersSchedule).QueryContext(ctx, id, sqlutil.UUIDArray(userIDs))
 	if err != nil {
 		return nil, fmt.Errorf("fetch on-call users for schedule '%s': %w", scheduleID, err)
 	}
@@ -193,7 +229,13 @@ func (s *Store) OnCallUsersBySchedule(ctx context.Context, scheduleID string) ([
 		result = append(result, u)
 	}
 
-	return result, nil
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	return result, tx.Commit()
 }
 
 // HistoryBySchedule will return the list of shifts that overlap the start and end time for the given schedule.
@@ -278,9 +320,13 @@ func (s *Store) HistoryBySchedule(ctx context.Context, scheduleID string, start,
 	var rules []ResolvedRule
 	for _, r := range rawRules {
 		if r.Target.TargetType() == assignment.TargetTypeRotation {
+			rotation := rots[r.Target.TargetID()]
+			if rotation == nil {
+				continue
+			}
 			rules = append(rules, ResolvedRule{
 				Rule:     r,
-				Rotation: rots[r.Target.TargetID()],
+				Rotation: rotation,
 			})
 		} else {
 			rules = append(rules, ResolvedRule{Rule: r})
