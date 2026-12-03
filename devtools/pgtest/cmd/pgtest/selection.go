@@ -82,6 +82,26 @@ var suites = map[string]suiteSpec{
 			"missing", "org_admin", "partial_foreign",
 		},
 	}},
+	"s3-internal-background": {target: "./test/smoke", tests: map[string][]string{
+		"TestHumanAuthoritySystemAndIntegrationCompatibility": nil,
+		"TestS3ScheduleRotationRuntime":                       nil,
+		"TestS3ScheduleRosterAfterRuleCleanup":                nil,
+		"TestS3ScheduleRosterAtOverrideHandoff":               nil,
+		"TestS3QueuedScheduleCurrentRoster":                   {"affiliation", "rotation"},
+		"TestS3EscalationMixedQueue":                          nil,
+		"TestS3EscalationActionDomains":                       {"malformed-schedule", "rotation", "schedule", "schedule-rotation"},
+		"TestS3EscalationChannelDomains":                      {"deleted", "initial", "normal"},
+		"TestS3EscalationQueuedChannel":                       {"alert", "bundle"},
+		"TestS3PlatformConfigReload":                          nil,
+		"TestS3ServiceOnCallAuthority":                        nil,
+		"TestStaffingAlternateScheduleSources": {
+			"override-add", "override-remove", "replace-foreign", "replace-from-foreign",
+			"replace-nonmatch", "rule", "temporary",
+		},
+		"TestStaffingCycleCreationBranches":       {"deleted", "initial", "normal"},
+		"TestStaffingNoRecipientAndChannel":       {"false", "true"},
+		"TestStaffingScheduleNotificationChannel": nil,
+	}},
 	"harness": {target: "./test/smoke/harness", tests: map[string][]string{
 		"TestBackendLogDrainAfterMalformedInput": nil,
 		"TestDBCredentialDiagnostics": {

@@ -105,6 +105,11 @@ func (p *Engine) sendMessage(ctx context.Context, msg *message.Message) (*notifi
 			return nil, fmt.Errorf("lookup original message: %w", err)
 		}
 		if stat == nil {
+			if msg.DestID.NCID.Valid {
+				return &notification.SendResult{ID: msg.ID, Status: notification.Status{
+					State: notification.StateFailedPerm, Details: "notification_recipient_invalid",
+				}}, nil
+			}
 			return nil, missingOriginalNotificationError(msg)
 		}
 		name, _, err := p.a.ServiceInfo(ctx, a.ServiceID)

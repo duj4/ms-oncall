@@ -4518,8 +4518,15 @@ FROM
 WHERE
     message_type = 'alert_notification'
     AND alert_id = $1
+    AND sent_at IS NOT NULL
     AND (contact_method_id = $2
-        OR channel_id = $3)
+        OR (channel_id = $3 AND EXISTS (
+            SELECT 1
+            FROM alerts a
+            JOIN services svc ON svc.id = a.service_id AND svc.id = om.service_id
+            JOIN escalation_policies ep ON ep.id = om.escalation_policy_id AND ep.organization_id = svc.organization_id
+            WHERE a.id = om.alert_id
+        )))
 ORDER BY
     sent_at
 LIMIT 1
@@ -5770,7 +5777,8 @@ SELECT
 FROM
     user_overrides
 WHERE
-    now() BETWEEN start_time AND end_time
+    ($1::uuid[] IS NULL OR tgt_schedule_id = ANY($1::uuid[]))
+    AND start_time <= now() AND end_time > now()
 `
 
 type SchedMgrOverridesRow struct {
@@ -5779,8 +5787,9 @@ type SchedMgrOverridesRow struct {
 	TgtScheduleID uuid.UUID
 }
 
-func (q *Queries) SchedMgrOverrides(ctx context.Context) ([]SchedMgrOverridesRow, error) {
-	rows, err := q.db.QueryContext(ctx, schedMgrOverrides)
+// Match the half-open intervals used to reject conflicting overrides.
+func (q *Queries) SchedMgrOverrides(ctx context.Context, scheduleIds []uuid.UUID) ([]SchedMgrOverridesRow, error) {
+	rows, err := q.db.QueryContext(ctx, schedMgrOverrides, pq.Array(scheduleIds))
 	if err != nil {
 		return nil, err
 	}
@@ -5802,17 +5811,56 @@ func (q *Queries) SchedMgrOverrides(ctx context.Context) ([]SchedMgrOverridesRow
 	return items, nil
 }
 
+const schedMgrRosterSources = `-- name: SchedMgrRosterSources :many
+SELECT sched.id, sched.time_zone,
+    coalesce(data.data, '{"V1":{"TemporarySchedules":null,"OnCallNotificationRules":null}}'::jsonb)::jsonb AS schedule_data
+FROM schedules sched
+LEFT JOIN schedule_data data ON data.schedule_id = sched.id
+WHERE sched.id = ANY($1::uuid[])
+`
+
+type SchedMgrRosterSourcesRow struct {
+	ID           uuid.UUID
+	TimeZone     string
+	ScheduleData json.RawMessage
+}
+
+func (q *Queries) SchedMgrRosterSources(ctx context.Context, scheduleIds []uuid.UUID) ([]SchedMgrRosterSourcesRow, error) {
+	rows, err := q.db.QueryContext(ctx, schedMgrRosterSources, pq.Array(scheduleIds))
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []SchedMgrRosterSourcesRow
+	for rows.Next() {
+		var i SchedMgrRosterSourcesRow
+		if err := rows.Scan(&i.ID, &i.TimeZone, &i.ScheduleData); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const schedMgrRules = `-- name: SchedMgrRules :many
 SELECT
     rule.created_at, rule.end_time, rule.friday, rule.id, rule.is_active, rule.monday, rule.saturday, rule.schedule_id, rule.start_time, rule.sunday, rule.tgt_rotation_id, rule.tgt_user_id, rule.thursday, rule.tuesday, rule.wednesday,
     coalesce(rule.tgt_user_id, part.user_id) AS resolved_user_id
 FROM
     schedule_rules rule
-    LEFT JOIN rotation_state rState ON rState.rotation_id = rule.tgt_rotation_id
-    LEFT JOIN rotation_participants part ON part.id = rState.rotation_participant_id
+    JOIN schedules sched ON sched.id = rule.schedule_id
+    LEFT JOIN rotations rot ON rot.id = rule.tgt_rotation_id AND rot.organization_id = sched.organization_id
+    LEFT JOIN rotation_state rState ON rState.rotation_id = rot.id
+    LEFT JOIN rotation_participants part ON part.id = rState.rotation_participant_id AND part.rotation_id = rot.id
 WHERE
-    coalesce(rule.tgt_user_id, part.user_id)
-    NOTNULL
+    ($1::uuid[] IS NULL OR rule.schedule_id = ANY($1::uuid[]))
+    AND coalesce(rule.tgt_user_id, part.user_id) NOTNULL
 `
 
 type SchedMgrRulesRow struct {
@@ -5834,8 +5882,8 @@ type SchedMgrRulesRow struct {
 	ResolvedUserID uuid.UUID
 }
 
-func (q *Queries) SchedMgrRules(ctx context.Context) ([]SchedMgrRulesRow, error) {
-	rows, err := q.db.QueryContext(ctx, schedMgrRules)
+func (q *Queries) SchedMgrRules(ctx context.Context, scheduleIds []uuid.UUID) ([]SchedMgrRulesRow, error) {
+	rows, err := q.db.QueryContext(ctx, schedMgrRules, pq.Array(scheduleIds))
 	if err != nil {
 		return nil, err
 	}

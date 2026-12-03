@@ -5,6 +5,7 @@ import (
 	"database/sql"
 
 	"github.com/target/goalert/alert/alertlog"
+	"github.com/target/goalert/engine/schedulemanager"
 	"github.com/target/goalert/permission"
 	"github.com/target/goalert/util/log"
 	"github.com/target/goalert/util/sqlutil"
@@ -25,7 +26,7 @@ func (db *DB) update(ctx context.Context, all bool, alertID *int) error {
 	}
 	log.Debugf(ctx, "Updating alert escalations.")
 
-	tx, err := db.lock.BeginTx(ctx, nil)
+	tx, err := db.lock.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelRepeatableRead})
 	if err != nil {
 		return errors.Wrap(err, "begin tx")
 	}
@@ -35,7 +36,11 @@ func (db *DB) update(ctx context.Context, all bool, alertID *int) error {
 	if err != nil {
 		return errors.Wrap(err, "lock ep step table")
 	}
-	_, err = tx.StmtContext(ctx, db.updateOnCall).ExecContext(ctx)
+	rosters, err := schedulemanager.ResolveEscalationScheduleRosters(ctx, tx, schedulemanager.EscalationRosterScope{})
+	if err != nil {
+		return errors.Wrap(err, "resolve current escalation schedule rosters")
+	}
+	_, err = tx.StmtContext(ctx, db.updateOnCall).ExecContext(ctx, rosters)
 	if err != nil {
 		return errors.Wrap(err, "update ep step on-call")
 	}
@@ -88,13 +93,17 @@ func (db *DB) update(ctx context.Context, all bool, alertID *int) error {
 }
 
 func (db *DB) processEscalations(ctx context.Context, stmt *sql.Stmt, scan func(*sql.Rows) (int, *alertlog.EscalationMetaData, error)) error {
-	tx, err := db.lock.BeginTx(ctx, nil)
+	tx, err := db.lock.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelRepeatableRead})
 	if err != nil {
 		return err
 	}
 	defer sqlutil.Rollback(ctx, "escalation manager: process", tx)
 
-	rows, err := tx.StmtContext(ctx, stmt).QueryContext(ctx)
+	rosters, err := schedulemanager.ResolveEscalationScheduleRosters(ctx, tx, schedulemanager.EscalationRosterScope{DueOnly: true})
+	if err != nil {
+		return errors.Wrap(err, "resolve current escalation schedule rosters")
+	}
+	rows, err := tx.StmtContext(ctx, stmt).QueryContext(ctx, rosters)
 	if err != nil {
 		return err
 	}

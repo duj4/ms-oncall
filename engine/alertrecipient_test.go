@@ -146,6 +146,7 @@ func TestAlertRecipientUnrelatedTypes(t *testing.T) {
 	}
 	msg := recipientTestMessage()
 	msg.DestID = notification.DestID{NCID: uuid.NullUUID{UUID: uuid.New(), Valid: true}}
+	msg.Type = notification.MessageTypeAlertStatus
 	result, err := (&Engine{}).guardAlertRecipient(context.Background(), msg)
 	require.Nil(t, result)
 	require.NoError(t, err)

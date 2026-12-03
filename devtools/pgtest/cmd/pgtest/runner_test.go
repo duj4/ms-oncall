@@ -38,6 +38,33 @@ func TestStrictSelection(t *testing.T) {
 	}
 }
 
+func TestS3InternalBackgroundSelection(t *testing.T) {
+	const suite = "s3-internal-background"
+	target, pattern, expected, err := resolveSelection(suite, "^(TestS3EscalationChannelDomains|TestS3EscalationQueuedChannel)$")
+	require.NoError(t, err)
+	require.Equal(t, "./test/smoke", target)
+	require.Equal(t, "^(TestS3EscalationChannelDomains|TestS3EscalationQueuedChannel)$", pattern)
+	require.Equal(t, []string{
+		"TestS3EscalationChannelDomains",
+		"TestS3EscalationChannelDomains/deleted",
+		"TestS3EscalationChannelDomains/initial",
+		"TestS3EscalationChannelDomains/normal",
+		"TestS3EscalationQueuedChannel",
+		"TestS3EscalationQueuedChannel/alert",
+		"TestS3EscalationQueuedChannel/bundle",
+	}, expected)
+	_, _, _, err = resolveSelection(suite, "TestS3EscalationQueuedChannel/bundle")
+	require.Error(t, err)
+	_, _, _, err = resolveSelection(suite, "^(TestS3EscalationQueuedChannel|TestMigrations)$")
+	require.Error(t, err)
+	const rosterChecks = "^(TestS3ScheduleRosterAfterRuleCleanup|TestS3ScheduleRosterAtOverrideHandoff)$"
+	target, pattern, expected, err = resolveSelection(suite, rosterChecks)
+	require.NoError(t, err)
+	require.Equal(t, "./test/smoke", target)
+	require.Equal(t, rosterChecks, pattern)
+	require.Equal(t, []string{"TestS3ScheduleRosterAfterRuleCleanup", "TestS3ScheduleRosterAtOverrideHandoff"}, expected)
+}
+
 func TestRotationTemporaryScheduleSelection(t *testing.T) {
 	const suite = "rotation-temporary-schedule"
 	target, pattern, expected, err := resolveSelection(suite, "all")
