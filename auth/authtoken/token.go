@@ -15,4 +15,6 @@ type Token struct {
 	Type      Type
 	ID        uuid.UUID
 	CreatedAt time.Time
+	// SessionSecret is used only by version 4 Human Session tokens.
+	SessionSecret [32]byte
 }

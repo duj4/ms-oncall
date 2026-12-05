@@ -73,6 +73,19 @@ func Parse(s string, verifyFn VerifyFunc) (*Token, bool, error) {
 	}
 
 	switch data[1] {
+	case 4:
+		t := &Token{Version: 4, Type: TypeSession}
+		size := 19 + len(t.SessionSecret)
+		if len(data) < size || Type(data[2]) != TypeSession {
+			return nil, false, validation.NewGenericError("invalid session token")
+		}
+		valid, old := verifyFn(TypeSession, data[:size], data[size:])
+		if !valid {
+			return nil, false, validation.NewGenericError("invalid signature")
+		}
+		copy(t.ID[:], data[3:19])
+		copy(t.SessionSecret[:], data[19:size])
+		return t, old, nil
 	case 3:
 		if len(data) < 19 {
 			return nil, false, validation.NewGenericError("invalid length")

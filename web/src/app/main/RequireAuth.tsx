@@ -1,34 +1,29 @@
-import React from 'react'
-import { gql, useQuery } from 'urql'
+import React, { useEffect, useSyncExternalStore } from 'react'
 import { GenericError } from '../error-pages'
-
-const checkAuthQuery = gql`
-  {
-    currentOrganizationContext {
-      userID
-    }
-  }
-`
+import Spinner from '../loading/components/Spinner'
+import {
+  sessionState,
+  startSessionLifecycle,
+  subscribeSession,
+} from '../sessionLifecycle'
 
 type RequireAuthProps = {
   children: React.ReactNode
   fallback: React.ReactNode
 }
+
 export default function RequireAuth(props: RequireAuthProps): React.ReactNode {
-  const [{ error }] = useQuery({
-    query: checkAuthQuery,
-  })
+  const state = useSyncExternalStore(subscribeSession, sessionState)
+  useEffect(startSessionLifecycle, [])
 
-  // if network/unauthorized display fallback
-  if (error?.networkError) {
-    return props.fallback
+  switch (state) {
+    case 'ready':
+      return props.children
+    case 'signed-out':
+      return props.fallback
+    case 'blocked':
+      return <GenericError error='Session verification could not complete.' />
+    default:
+      return <Spinner />
   }
-
-  // if other error display generic
-  if (error) {
-    return <GenericError error={error.message} />
-  }
-
-  // otherwise display children
-  return props.children
 }

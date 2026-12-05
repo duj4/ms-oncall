@@ -102,6 +102,15 @@ var suites = map[string]suiteSpec{
 		"TestStaffingNoRecipientAndChannel":       {"false", "true"},
 		"TestStaffingScheduleNotificationChannel": nil,
 	}},
+	"human-session-lifecycle": {target: "./test/smoke", tests: map[string][]string{
+		"TestHumanSessionLifecycleMigration":                     nil,
+		"TestHumanSessionLifecycleHTTP":                          {"clock_boundaries", "rotation_and_absolute", "legacy_transition", "protected_routes"},
+		"TestHumanSessionLifecycleCompetition":                   {"multi_instance_response_order", "waited_expiry_cleanup", "logout", "self_revoke", "end_other", "platform_revoke", "user_cascade"},
+		"TestHumanSessionLifecycleCommitFailures":                nil,
+		"TestUserSessionAuditRecreationAndNonCredentialIdentity": nil,
+		"TestAuthSubjectDeleteSystemRealBigintAndRollback":       nil,
+		"TestHumanAuthoritySystemAndIntegrationCompatibility":    nil,
+	}},
 	"harness": {target: "./test/smoke/harness", tests: map[string][]string{
 		"TestBackendLogDrainAfterMalformedInput": nil,
 		"TestDBCredentialDiagnostics": {

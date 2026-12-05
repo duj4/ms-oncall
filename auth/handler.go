@@ -29,8 +29,9 @@ import (
 
 // CookieName is the name of the auth session cookie.
 const (
-	CookieName   = "goalert_session.2"
-	v1CookieName = "goalert_session"
+	CookieName            = "goalert_session.2"
+	v1CookieName          = "goalert_session"
+	sessionIdentityCookie = "goalert_session.id"
 )
 
 // ErrCurrentUserSessionNotFound indicates that a session is not present in
@@ -56,7 +57,6 @@ type Handler struct {
 	db         *sql.DB
 	userLookup *sql.Stmt
 	addSubject *sql.Stmt
-	updateUA   *sql.Stmt
 	updateUser *sql.Stmt
 
 	startSession *sql.Stmt
@@ -101,34 +101,20 @@ func NewHandler(ctx context.Context, db *sql.DB, cfg HandlerConfig) (*Handler, e
 			values ($1, $2, $3)
 		`),
 		startSession: p.P(`
-			insert into auth_user_sessions (id, user_agent, user_id)
-			values ($1, $2, $3)
+			insert into auth_user_sessions
+				(id, user_agent, user_id, credential_hash, created_at, last_access_at)
+			select $1, $2, $3, $4, at, at
+			from (select public.human_session_clock() as at) decision
 		`),
 		endSession: p.P(`
 			delete from auth_user_sessions
 			where id = any($1)
 		`),
 
-		updateUA: p.P(`
-			update auth_user_sessions
-			set user_agent = $2
-			where id = $1
-		`),
-
-		fetchSession: p.P(`
-			with update as (
-				update auth_user_sessions
-				set last_access_at = now()
-				where id = $1 AND (last_access_at isnull OR last_access_at < now() - '1 minute'::interval)
-			)
-			select sess.user_id, u.role
-			from auth_user_sessions sess
-			join users u on u.id = sess.user_id
-			where sess.id = $1
-		`),
+		fetchSession: p.P(currentHumanSessionSQL),
 
 		userSessions: p.P(`
-			select id, user_agent, created_at, last_access_at
+			select id, user_agent, created_at, coalesce(last_rotated_at, last_access_at)
 			from auth_user_sessions
 			where user_id = $1
 		`),
@@ -163,28 +149,6 @@ type CurrentUserSession struct {
 	ID       uuid.UUID
 	UserID   uuid.UUID
 	UserRole permission.Role
-}
-
-// FindCurrentUserSession reads the existing canonical session-validity state.
-// A session is current only while its row exists and still joins to its global
-// User. The existing bounded last-access update remains part of this lookup.
-func (h *Handler) FindCurrentUserSession(ctx context.Context, sessionID uuid.UUID) (*CurrentUserSession, error) {
-	if h == nil || h.fetchSession == nil || sessionID == uuid.Nil {
-		return nil, ErrCurrentUserSessionNotFound
-	}
-
-	session := &CurrentUserSession{ID: sessionID}
-	err := h.fetchSession.QueryRowContext(ctx, sessionID.String()).Scan(&session.UserID, &session.UserRole)
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil, ErrCurrentUserSessionNotFound
-	}
-	if err != nil {
-		return nil, errors.Wrap(err, "read current user session")
-	}
-	if session.UserID == uuid.Nil {
-		return nil, errors.New("current user session has invalid user identity")
-	}
-	return session, nil
 }
 
 func (h *Handler) EndUserSessionTx(ctx context.Context, tx *sql.Tx, id ...string) error {
@@ -244,41 +208,6 @@ func (h *Handler) FindAllUserSessions(ctx context.Context, userID string) ([]Use
 	}
 
 	return sessions, nil
-}
-
-// ServeLogout will clear the current session cookie and end the session(s) (if any).
-func (h *Handler) ServeLogout(w http.ResponseWriter, req *http.Request) {
-	ClearCookie(w, req, CookieName, true)
-	var sessionIDs []string
-	for _, c := range req.Cookies() {
-		switch c.Name {
-		case CookieName, v1CookieName:
-		default:
-			// only interested in cookies with one of the names above
-			continue
-		}
-
-		tok, _, _ := authtoken.Parse(c.Value, nil)
-		if tok == nil {
-			continue
-		}
-		sessionIDs = append(sessionIDs, tok.ID.String())
-	}
-	ctx := req.Context()
-	src := permission.Source(ctx)
-	if src != nil && src.Type == permission.SourceTypeAuthProvider {
-		sessionIDs = append(sessionIDs, src.ID)
-	}
-
-	if len(sessionIDs) == 0 {
-		// no session to end
-		return
-	}
-
-	_, err := h.endSession.ExecContext(log.FromContext(ctx).BackgroundContext(), sqlutil.UUIDArray(sessionIDs))
-	if err != nil {
-		log.Log(ctx, errors.Wrap(err, "end session(s)"))
-	}
 }
 
 // ServeProviders will return a list of the currently enabled identity providers.
@@ -548,7 +477,8 @@ func (h *Handler) handleProvider(id string, p IdentityProvider, refU *url.URL, w
 		return
 	}
 
-	h.setSessionCookie(w, req, tokStr)
+	h.setSessionCookie(w, req, tokStr, sessionAbsoluteLifetime)
+	SetCookieAge(w, req, sessionIdentityCookie, tok.ID.String(), sessionAbsoluteLifetime, true)
 
 	if newUser {
 		q := refU.Query()
@@ -561,21 +491,19 @@ func (h *Handler) handleProvider(id string, p IdentityProvider, refU *url.URL, w
 
 // CreateSession will start a new session for the given UserID, returning a newly signed token.
 func (h *Handler) CreateSession(ctx context.Context, userAgent, userID string) (*authtoken.Token, error) {
-	tok := &authtoken.Token{
-		Version: 1,
-		Type:    authtoken.TypeSession,
-		ID:      uuid.New(),
-	}
-	_, err := h.startSession.ExecContext(ctx, tok.ID.String(), userAgent, userID)
+	tok := newHumanSessionToken(uuid.New())
+	_, err := h.startSession.ExecContext(ctx, tok.ID.String(), userAgent, userID, sessionDigest(tok))
 	if err != nil {
 		return nil, err
 	}
-
 	return tok, nil
 }
 
-func (h *Handler) setSessionCookie(w http.ResponseWriter, req *http.Request, val string) {
-	SetCookieAge(w, req, CookieName, val, 30*24*time.Hour, true)
+func (h *Handler) setSessionCookie(w http.ResponseWriter, req *http.Request, val string, age time.Duration) {
+	if age < time.Second {
+		age = -time.Second
+	}
+	SetCookieAge(w, req, CookieName, val, age, true)
 }
 
 func (h *Handler) authWithToken(w http.ResponseWriter, req *http.Request, next http.Handler) bool {
@@ -645,12 +573,16 @@ func (h *Handler) authWithToken(w http.ResponseWriter, req *http.Request, next h
 }
 
 type humanSessionCredential struct {
-	token            *authtoken.Token
-	signedWithOldKey bool
+	token *authtoken.Token
+}
+
+func (c humanSessionCredential) matchesBrowser(req *http.Request) bool {
+	expected := req.Header.Get(SessionIdentityHeader)
+	return expected == "" || expected == c.token.ID.String()
 }
 
 func (h *Handler) parseHumanSessionCredential(tokenStr string) (humanSessionCredential, error) {
-	tok, isOld, err := authtoken.Parse(tokenStr, func(t authtoken.Type, p, sig []byte) (bool, bool) {
+	tok, _, err := authtoken.Parse(tokenStr, func(t authtoken.Type, p, sig []byte) (bool, bool) {
 		// only Session tokens are supported by the human authentication path
 		if t != authtoken.TypeSession {
 			return false, false
@@ -663,7 +595,7 @@ func (h *Handler) parseHumanSessionCredential(tokenStr string) (humanSessionCred
 	if tok.Type != authtoken.TypeSession {
 		return humanSessionCredential{}, validation.NewGenericError("invalid human authentication token type")
 	}
-	return humanSessionCredential{token: tok, signedWithOldKey: isOld}, nil
+	return humanSessionCredential{token: tok}, nil
 }
 
 func (h *Handler) selectHumanSessionCookie(req *http.Request) (humanSessionCredential, bool) {
@@ -693,15 +625,22 @@ func (h *Handler) selectHumanSessionCookie(req *http.Request) (humanSessionCrede
 		}
 	}
 
-	if hasCurrent {
-		return current, true
+	if !hasCurrent {
+		current, hasCurrent = legacy, hasLegacy
 	}
-	return legacy, hasLegacy
+	if hasCurrent {
+		// Only a login sets this cookie. A delayed credential response for
+		// another Session cannot change the browser's authenticated identity.
+		if identity, err := req.Cookie(sessionIdentityCookie); err == nil && identity.Value != current.token.ID.String() {
+			return humanSessionCredential{}, false
+		}
+	}
+	return current, hasCurrent
 }
 
-func (h *Handler) authUserWithCredential(ctx context.Context, w http.ResponseWriter, req *http.Request, credential humanSessionCredential, isCookie bool) (context.Context, error) {
+func (h *Handler) authUserWithCredential(ctx context.Context, credential humanSessionCredential) (context.Context, error) {
 	tok := credential.token
-	session, err := h.FindCurrentUserSession(ctx, tok.ID)
+	session, err := h.findCurrentUserSession(ctx, tok.ID, tok)
 	if err != nil {
 		return nil, err
 	}
@@ -711,20 +650,6 @@ func (h *Handler) authUserWithCredential(ctx context.Context, w http.ResponseWri
 	requester, err := NewRequester(session.UserID.String(), session.ID.String())
 	if err != nil {
 		return nil, err
-	}
-
-	if isCookie && credential.signedWithOldKey {
-		// send new signature back if it was signed with an old key
-		newSignedToken, err := tok.Encode(h.cfg.SessionKeyring.Sign)
-		if err != nil {
-			log.Log(ctx, errors.Wrap(err, "failed to sign/issue new session token"))
-		} else {
-			h.setSessionCookie(w, req, newSignedToken)
-			_, err = h.updateUA.ExecContext(ctx, tok.ID.String(), req.UserAgent())
-			if err != nil {
-				log.Log(ctx, errors.Wrap(err, "update user agent (session key refresh)"))
-			}
-		}
 	}
 
 	ctx = permission.UserSourceContext(
@@ -739,18 +664,17 @@ func (h *Handler) authUserWithCredential(ctx context.Context, w http.ResponseWri
 	return WithRequester(ctx, requester), nil
 }
 
-func (h *Handler) tryAuthUser(ctx context.Context, w http.ResponseWriter, req *http.Request, tokenStr string, isCookie bool) (context.Context, error) {
+func (h *Handler) tryAuthUser(ctx context.Context, tokenStr string) (context.Context, error) {
 	credential, err := h.parseHumanSessionCredential(tokenStr)
 	if err != nil {
 		return nil, err
 	}
-	return h.authUserWithCredential(ctx, w, req, credential, isCookie)
+	return h.authUserWithCredential(ctx, credential)
 }
 
 // WrapHandler will wrap an existing http.Handler so the Context of the request
 // includes authentication information (if the request is authorized).
-//
-// Updating and clearing the session cookie is automatically handled.
+
 func (h *Handler) WrapHandler(wrapped http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 		// Treat inherited human identity as untrusted input. Every authentication
@@ -778,9 +702,9 @@ func (h *Handler) WrapHandler(wrapped http.Handler) http.Handler {
 		tokStr := GetToken(req)
 		// explicit token always takes precedence
 		if tokStr != "" {
-			ctx, err := h.tryAuthUser(req.Context(), w, req, tokStr, false)
+			ctx, err := h.tryAuthUser(req.Context(), tokStr)
 			if err != nil {
-				wrapped.ServeHTTP(w, req)
+				wrapped.ServeHTTP(w, req.WithContext(withSessionLookupError(req.Context(), err)))
 				return
 			}
 
@@ -789,12 +713,13 @@ func (h *Handler) WrapHandler(wrapped http.Handler) http.Handler {
 		}
 
 		credential, ok := h.selectHumanSessionCookie(req)
-		if ok {
-			ctx, err := h.authUserWithCredential(req.Context(), w, req, credential, true)
+		if ok && credential.matchesBrowser(req) {
+			ctx, err := h.authUserWithCredential(req.Context(), credential)
 			if err == nil {
 				wrapped.ServeHTTP(w, req.WithContext(ctx))
 				return
 			}
+			req = req.WithContext(withSessionLookupError(req.Context(), err))
 		}
 
 		wrapped.ServeHTTP(w, req)
