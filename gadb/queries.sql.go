@@ -1376,22 +1376,27 @@ func (q *Queries) CleanupMgrDeleteOldScheduleShifts(ctx context.Context, history
 }
 
 const cleanupMgrDeleteOldSessions = `-- name: CleanupMgrDeleteOldSessions :execrows
+WITH decision AS MATERIALIZED (
+    SELECT public.human_session_clock() AS at
+)
 DELETE FROM auth_user_sessions
 WHERE id = ANY (
         SELECT
             id
         FROM
-            auth_user_sessions
+            auth_user_sessions CROSS JOIN decision
         WHERE
-            last_access_at <(now() - '1 day'::interval * $1::int)
+            expired_at IS NOT NULL OR NOT coalesce(at < public.human_session_deadline(
+                created_at, last_access_at, last_rotated_at,
+                legacy_session_cutoff, credential_hash IS NOT NULL, at), FALSE)
         LIMIT 100
-        FOR UPDATE
+        FOR UPDATE OF auth_user_sessions
             SKIP LOCKED)
 `
 
-// CleanupMgrDeleteOldSessions will delete old sessions from the auth_user_sessions table that are older than the given number of days before now.
-func (q *Queries) CleanupMgrDeleteOldSessions(ctx context.Context, maxSessionAgeDays int32) (int64, error) {
-	result, err := q.db.ExecContext(ctx, cleanupMgrDeleteOldSessions, maxSessionAgeDays)
+// CleanupMgrDeleteOldSessions deletes expired Human Sessions in bounded batches.
+func (q *Queries) CleanupMgrDeleteOldSessions(ctx context.Context) (int64, error) {
+	result, err := q.db.ExecContext(ctx, cleanupMgrDeleteOldSessions)
 	if err != nil {
 		return 0, err
 	}

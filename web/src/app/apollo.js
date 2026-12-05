@@ -5,14 +5,14 @@ import {
   createHttpLink,
 } from '@apollo/client'
 import { RetryLink } from '@apollo/client/link/retry'
-import { authLogout } from './actions'
-
-import reduxStore from './reduxStore'
 import { POLL_INTERVAL } from './config'
 import promiseBatch from './util/promiseBatch'
 import { pathPrefix } from './env'
 import { refetchAll } from './urql'
-import { containsRootCreate } from './util/rootCreatePolicy'
+import {
+  sessionRequestHeaders,
+  verifySessionAfterUnauthorized,
+} from './sessionLifecycle'
 
 let pendingMutations = 0
 window.onbeforeunload = function (e) {
@@ -38,6 +38,7 @@ export function doFetch(body, url = pathPrefix + '/api/graphql') {
     credentials: 'same-origin',
     method: 'POST',
     headers: {
+      ...sessionRequestHeaders(),
       Accept: 'application/json',
       'Content-Type': 'application/json',
     },
@@ -53,7 +54,7 @@ export function doFetch(body, url = pathPrefix + '/api/graphql') {
     }
 
     if (res.status === 401) {
-      reduxStore.dispatch(authLogout())
+      verifySessionAfterUnauthorized()
     }
 
     throw new Error('HTTP Response ' + res.status + ': ' + res.statusText)
@@ -69,7 +70,13 @@ const retryLink = new RetryLink({
   attempts: {
     max: 5,
     retryIf: (error, operation) => {
-      if (containsRootCreate(operation.query)) return false
+      if (
+        operation.query.definitions.some(
+          (def) =>
+            def.kind === 'OperationDefinition' && def.operation === 'mutation',
+        )
+      )
+        return false
       // Retry on any error except HTTP Response errors with the
       // exception of 502-504 response codes (e.g. no retry on 401/auth etc..).
       return (

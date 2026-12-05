@@ -16,7 +16,10 @@ import {
   refetchOrganizationQueries,
 } from './apollo'
 import { pathPrefix, isCypress } from './env'
-import { containsRootCreate } from './util/rootCreatePolicy'
+import {
+  sessionRequestHeaders,
+  verifySessionAfterUnauthorized,
+} from './sessionLifecycle'
 import {
   containsDeleteAll,
   deletionResponseAllowsRefresh,
@@ -147,17 +150,19 @@ export function newClient(url: string): Client {
   return createClient({
     url,
     suspense: true,
+    fetchOptions: () => ({ headers: sessionRequestHeaders() }),
     exchanges: [
       refetchExchange(),
       cacheExchange,
       apolloRefetchExchange,
       retryExchange({
-        retryIf: (error, operation) =>
-          !containsRootCreate(operation.query) &&
-          !(
-            operation.kind === 'mutation' && containsDeleteAll(operation.query)
-          ) &&
-          !!error.networkError,
+        retryIf: (error, operation) => {
+          if (error.response?.status === 401) {
+            verifySessionAfterUnauthorized()
+            return false
+          }
+          return operation.kind === 'query' && !!error.networkError
+        },
       }) as Exchange,
       fetchExchange,
     ],

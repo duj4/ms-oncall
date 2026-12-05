@@ -10,6 +10,7 @@ import (
 	"github.com/pkg/errors"
 	"github.com/prometheus/client_golang/prometheus/promhttp"
 	"github.com/target/goalert/app/csp"
+	"github.com/target/goalert/auth"
 	"github.com/target/goalert/config"
 	"github.com/target/goalert/executioncontext"
 	"github.com/target/goalert/expflag"
@@ -139,6 +140,42 @@ func (app *App) initHTTP(ctx context.Context) error {
 
 	mux.HandleFunc("GET /api/v2/identity/providers", app.AuthHandler.ServeProviders)
 	mux.HandleFunc("POST /api/v2/identity/logout", app.AuthHandler.ServeLogout)
+
+	mux.HandleFunc("GET /api/v2/identity/session", func(w http.ResponseWriter, req *http.Request) {
+		w.Header().Set("Cache-Control", "no-store")
+		requester := auth.RequesterFromContext(req.Context())
+		switch {
+		case !auth.BrowserSessionRequest(req) || auth.GetToken(req) != "":
+			w.WriteHeader(http.StatusForbidden)
+		case auth.SessionLookupFailed(req.Context()):
+			w.WriteHeader(http.StatusServiceUnavailable)
+		case requester == nil || executioncontext.HumanAuthorityMissing(req.Context()):
+			w.WriteHeader(http.StatusUnauthorized)
+		case executioncontext.ExecutionContextFromContext(req.Context()) == nil:
+			w.WriteHeader(http.StatusServiceUnavailable)
+		default:
+			w.Header().Set(auth.SessionIdentityHeader, requester.SessionID().String())
+			w.WriteHeader(http.StatusNoContent)
+		}
+	})
+	mux.HandleFunc("POST /api/v2/identity/session/rotate", func(w http.ResponseWriter, req *http.Request) {
+		w.Header().Set("Cache-Control", "no-store")
+		// A previous credential may receive a bounded conflict response. A
+		// current credential may rotate only after current Human admission.
+		if auth.RequesterFromContext(req.Context()) != nil && executioncontext.ExecutionContextFromContext(req.Context()) == nil {
+			if executioncontext.HumanAuthorityMissing(req.Context()) {
+				w.WriteHeader(http.StatusUnauthorized)
+			} else {
+				w.WriteHeader(http.StatusServiceUnavailable)
+			}
+			return
+		}
+		if auth.SessionLookupFailed(req.Context()) {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
+		app.AuthHandler.ServeRotateSession(w, req)
+	})
 
 	basicAuth := app.AuthHandler.IdentityProviderHandler("basic")
 	mux.HandleFunc("POST /api/v2/identity/providers/basic", basicAuth)

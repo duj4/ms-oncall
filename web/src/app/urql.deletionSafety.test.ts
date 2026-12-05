@@ -563,7 +563,7 @@ test.each([
 ])('existing %s create protection remains', async (name) => {
   expect(await failures(gql(`mutation { result: ${name} { id } }`))).toBe(1)
 })
-test('unrelated query and mutation retain their actual two-attempt network policy', async () => {
+test('a query can retry but a mutation with an unknown outcome is attempted once', async () => {
   expect(
     await failures(
       gql`
@@ -586,7 +586,7 @@ test('unrelated query and mutation retain their actual two-attempt network polic
         }
       }
     `),
-  ).toBe(2)
+  ).toBe(1)
 })
 test.each([true, false, null])(
   'Apollo bridge refreshes exactly once only for deleteAll=true (%s)',

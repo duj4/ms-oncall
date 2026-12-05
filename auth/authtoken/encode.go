@@ -40,6 +40,14 @@ func (t Token) Encode(signFn SignFunc) (string, error) {
 		b[1] = 3
 		b[2] = byte(t.Type)
 		copy(b[3:], t.ID[:])
+	case 4:
+		if t.Type != TypeSession {
+			return "", validation.NewFieldError("Type", "version 4 only supports session tokens")
+		}
+		b = make([]byte, 19+len(t.SessionSecret))
+		b[0], b[1], b[2] = 'V', 4, byte(TypeSession)
+		copy(b[3:19], t.ID[:])
+		copy(b[19:], t.SessionSecret[:])
 	default:
 		return "", validation.NewFieldError("Type", "unsupported version")
 	}

@@ -1,4 +1,4 @@
-import { pathPrefix } from '../env'
+import { endBrowserSession } from '../sessionLifecycle'
 
 export const AUTH_LOGOUT = 'AUTH_LOGOUT'
 
@@ -14,11 +14,7 @@ export function authLogout(
   const payload = { type: AUTH_LOGOUT }
   if (!performFetch) return payload
   return () =>
-    fetch(pathPrefix + '/api/v2/identity/logout', {
-      credentials: 'same-origin',
-      method: 'POST',
-    }).then(() => {
-      // just reload
+    endBrowserSession().then(() => {
       window.location.reload()
     })
 }

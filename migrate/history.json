@@ -2281,6 +2281,35 @@
           "sha256": "b0b056ae987cb14b8fa02cc6b36ba255b0d13b34bd429a6a5dcc4b6a83b55945"
         }
       ]
+    },
+    {
+      "id": "ms-oncall-human-session-lifecycle",
+      "first_position": 311,
+      "provenance": "MS_ONCALL",
+      "source": {
+        "kind": "MS_ONCALL_CHECKPOINT_BASE",
+        "repository": "https://github.com/duj4/ms-oncall",
+        "checkpoint": "HUMAN-SESSION-LIFECYCLE",
+        "base_commit": "026fe65fbc2a71b581c183354cb109b7247dd358",
+        "base_tree": "4c2930e0a6261705c3e50b33e21d3ed8d8e0f975",
+        "authorization_repository": "https://github.com/duj4/ms-oncall-project",
+        "authorization_commit": "6c5f9df0b8efc330f66a80028030a0afe626debe",
+        "authorization_tree": "51f2d43700a67cb505a10c6ad29081292820febd"
+      },
+      "depends_on": {
+        "bundle_id": "ms-oncall-d09-t2-product-audit-impl1",
+        "migration_id": "20261129115415-product-audit-v1.sql",
+        "sha256": "b0b056ae987cb14b8fa02cc6b36ba255b0d13b34bd429a6a5dcc4b6a83b55945",
+        "evidence": "DIRECT_OWNER_HUMAN_SESSION_LIFECYCLE_APPEND_AFTER_EXACT_POSITION_310"
+      },
+      "adaptation_evidence": "OWNER_APPROVED_HUMAN_SESSION_IDLE_ABSOLUTE_AND_CREDENTIAL_ROTATION",
+      "entries": [
+        {
+          "id": "20261204120702-human-session-lifecycle.sql",
+          "original_id": "20261204120702-human-session-lifecycle.sql",
+          "sha256": "130babadf6d701657a88465429eebda20cdd3a3b2bf5689f23f9fdb8aeb22e03"
+        }
+      ]
     }
   ]
 }

@@ -13,6 +13,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/google/uuid"
@@ -31,7 +32,6 @@ type requesterSessionState struct {
 	sessions             map[uuid.UUID]requesterSessionResult
 	lookups              int
 	lookupSessionIDs     []uuid.UUID
-	userAgentUpdates     int
 	integrationPresent   bool
 	integrationServiceID uuid.UUID
 	integrationLookups   int
@@ -65,18 +65,6 @@ func (s *requesterSessionState) sessionLookupIDs() []uuid.UUID {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return append([]uuid.UUID(nil), s.lookupSessionIDs...)
-}
-
-func (s *requesterSessionState) recordUserAgentUpdate() {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.userAgentUpdates++
-}
-
-func (s *requesterSessionState) userAgentUpdateCount() int {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.userAgentUpdates
 }
 
 func (s *requesterSessionState) integrationResult() (bool, uuid.UUID) {
@@ -131,7 +119,6 @@ func (*requesterSessionStmt) Close() error  { return nil }
 func (*requesterSessionStmt) NumInput() int { return -1 }
 
 func (s *requesterSessionStmt) Exec([]driver.Value) (driver.Result, error) {
-	s.recordExec()
 	return driver.RowsAffected(1), nil
 }
 
@@ -140,7 +127,6 @@ func (s *requesterSessionStmt) Query(args []driver.Value) (driver.Rows, error) {
 }
 
 func (s *requesterSessionStmt) ExecContext(context.Context, []driver.NamedValue) (driver.Result, error) {
-	s.recordExec()
 	return driver.RowsAffected(1), nil
 }
 
@@ -150,13 +136,6 @@ func (s *requesterSessionStmt) QueryContext(_ context.Context, args []driver.Nam
 		values[i] = args[i].Value
 	}
 	return s.queryRows(values)
-}
-
-func (s *requesterSessionStmt) recordExec() {
-	normalizedQuery := strings.ToLower(s.query)
-	if strings.Contains(normalizedQuery, "update auth_user_sessions") && strings.Contains(normalizedQuery, "set user_agent") {
-		s.state.recordUserAgentUpdate()
-	}
 }
 
 func (s *requesterSessionStmt) queryRows(args []driver.Value) (driver.Rows, error) {
@@ -174,9 +153,9 @@ func (s *requesterSessionStmt) queryRows(args []driver.Value) (driver.Rows, erro
 			return nil, err
 		}
 		present, userID, role := s.state.sessionResult(sessionID)
-		rows := &requesterSessionRows{columns: []string{"user_id", "role"}}
+		rows := &requesterSessionRows{columns: []string{"user_id", "role", "at", "expired", "active"}}
 		if present {
-			rows.values = [][]driver.Value{{userID.String(), string(role)}}
+			rows.values = [][]driver.Value{{userID.String(), string(role), time.Now(), false, true}}
 		}
 		return rows, nil
 	}
@@ -474,7 +453,7 @@ func TestWrapHandlerSelectsOneSessionCookieBeforeLookup(t *testing.T) {
 	}
 }
 
-func TestWrapHandlerPreservesSessionCookieKeyRotation(t *testing.T) {
+func TestWrapHandlerAcceptsOldSigningKeyWithoutReissuingCookie(t *testing.T) {
 	userID := uuid.MustParse("48563777-fd21-48c0-b74e-b6913ee7556b")
 	sessionID := uuid.MustParse("dc33707d-e803-42fb-945b-2e976850c227")
 	oldKey := []byte("old-session-cookie-signing-key")
@@ -504,31 +483,8 @@ func TestWrapHandlerPreservesSessionCookieKeyRotation(t *testing.T) {
 	if len(lookupIDs) != 1 || lookupIDs[0] != sessionID {
 		t.Fatalf("FindCurrentUserSession lookup IDs = %v, want exactly [%s]", lookupIDs, sessionID)
 	}
-	if state.userAgentUpdateCount() != 1 {
-		t.Fatalf("session user-agent updates = %d, want 1 for old-key refresh", state.userAgentUpdateCount())
-	}
-
-	var refreshedCookie *http.Cookie
-	for _, cookie := range recorder.Result().Cookies() {
-		if cookie.Name == CookieName {
-			refreshedCookie = cookie
-			break
-		}
-	}
-	if refreshedCookie == nil {
-		t.Fatal("current session cookie was not refreshed after old-key authentication")
-	}
-	refreshedToken, isOld, err := authtoken.Parse(refreshedCookie.Value, func(tokenType authtoken.Type, payload, signature []byte) (bool, bool) {
-		if tokenType != authtoken.TypeSession {
-			return false, false
-		}
-		return rotatingKeyring.Verify(payload, signature)
-	})
-	if err != nil {
-		t.Fatalf("parse refreshed cookie: %v", err)
-	}
-	if isOld || refreshedToken.Type != authtoken.TypeSession || refreshedToken.ID != sessionID {
-		t.Fatalf("refreshed token = %#v, old key = %t; want current-key Session %s", refreshedToken, isOld, sessionID)
+	if len(recorder.Result().Cookies()) != 0 {
+		t.Fatal("an ordinary request reissued the session cookie")
 	}
 }
 

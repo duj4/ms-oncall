@@ -81,7 +81,7 @@ func main() {
 	flag.StringVar(&opts.pgBin, "pg-bin", "", "absolute path to the PostgreSQL 17.11 bin directory")
 	flag.StringVar(&opts.mailpit, "mailpit", "", "absolute path to the verified Mailpit binary")
 	flag.StringVar(&opts.selection, "run", "", "required exact test name, anchored list of names, or all")
-	flag.StringVar(&opts.suite, "suite", "smoke", "test suite: smoke, harness, or rotation-temporary-schedule")
+	flag.StringVar(&opts.suite, "suite", "smoke", "name of the versioned test suite")
 	flag.StringVar(&opts.receipt, "receipt", "", "required absolute path to a new JSON receipt")
 	flag.BoolVar(&opts.race, "race", false, "run the Go race detector")
 	flag.DurationVar(&opts.timeout, "timeout", 10*time.Minute, "test timeout, including compilation")

@@ -1027,11 +1027,17 @@ type AuthSubject struct {
 }
 
 type AuthUserSession struct {
-	CreatedAt    time.Time
-	ID           uuid.UUID
-	LastAccessAt time.Time
-	UserAgent    string
-	UserID       uuid.NullUUID
+	AuditResourceID        uuid.UUID
+	CreatedAt              time.Time
+	CredentialHash         []byte
+	ExpiredAt              sql.NullTime
+	ID                     uuid.UUID
+	LastAccessAt           time.Time
+	LastRotatedAt          sql.NullTime
+	LegacySessionCutoff    sql.NullTime
+	PreviousCredentialHash []byte
+	UserAgent              string
+	UserID                 uuid.NullUUID
 }
 
 type ChangeLog struct {
