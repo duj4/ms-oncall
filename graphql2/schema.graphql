@@ -1168,6 +1168,9 @@ input CreateIntegrationKeyInput {
   type: IntegrationKeyType!
   name: String!
 
+  """Whole 24-hour days, from 1 to 180. Defaults to 90."""
+  lifetimeDays: Int
+
   """
   Name of the external system this key is managed by.
   """

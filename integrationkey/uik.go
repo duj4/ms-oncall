@@ -11,7 +11,6 @@ import (
 	"github.com/target/goalert/expflag"
 	"github.com/target/goalert/gadb"
 	"github.com/target/goalert/permission"
-	"github.com/target/goalert/util/log"
 
 	"github.com/target/goalert/validation"
 	"github.com/target/goalert/validation/validate"
@@ -48,12 +47,10 @@ func (s *Store) AuthorizeUIK(ctx context.Context, tokStr string) (context.Contex
 
 	keyID, err := uuid.Parse(claims.Subject)
 	if err != nil {
-		log.Logf(ctx, "apikey: invalid subject: %v", err)
 		return ctx, permission.Unauthorized()
 	}
 	tokID, err := uuid.Parse(claims.ID)
 	if err != nil {
-		log.Logf(ctx, "apikey: invalid token ID: %v", err)
 		return ctx, permission.Unauthorized()
 	}
 
@@ -82,7 +79,7 @@ func (s *Store) TokenHints(ctx context.Context, db gadb.DBTX, id uuid.UUID) (pri
 		return "", "", err
 	}
 
-	row, err := gadb.New(s.db).IntKeyTokenHints(ctx, id)
+	row, err := gadb.New(db).IntKeyTokenHints(ctx, id)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", "", nil
 	}
@@ -99,14 +96,8 @@ func (s *Store) GenerateToken(ctx context.Context, db gadb.DBTX, id uuid.UUID) (
 		return "", err
 	}
 
-	key, err := gadb.New(db).IntKeyFindOne(ctx, gadb.IntKeyFindOneParams{ID: id})
-	if err != nil {
-		return "", err
-	}
-	if key.Type != gadb.EnumIntegrationKeysType(TypeUniversal) {
-		return "", validation.NewFieldError("ID", "key is not a universal key")
-	}
-
+	// Both slots share the database-owned expiry of the parent Key. Reading
+	// and changing token slots never gives either slot an independent lifetime.
 	tokID := uuid.New()
 	tokStr, err := s.keys.SignJWT(newClaims(id, tokID))
 	if err != nil {
@@ -134,31 +125,15 @@ func (s *Store) setToken(ctx context.Context, db gadb.DBTX, keyID, tokenID uuid.
 		return errors.New("invalid token hint")
 	}
 
-	gdb := gadb.New(db)
-
-	_, err = gdb.IntKeySetSecondaryToken(ctx, gadb.IntKeySetSecondaryTokenParams{
-		ID:                 keyID,
-		SecondaryToken:     uuid.NullUUID{UUID: tokenID, Valid: true},
-		SecondaryTokenHint: sql.NullString{String: tokenHint, Valid: true},
+	_, err = gadb.New(db).IntKeySetToken(ctx, gadb.IntKeySetTokenParams{
+		KeyID:     keyID,
+		TokenID:   uuid.NullUUID{UUID: tokenID, Valid: true},
+		TokenHint: sql.NullString{String: tokenHint, Valid: true},
 	})
 	if errors.Is(err, sql.ErrNoRows) {
-		// it's possible there was never a primary token set
-		_, err = gdb.IntKeySetPrimaryToken(ctx, gadb.IntKeySetPrimaryTokenParams{
-			ID:               keyID,
-			PrimaryToken:     uuid.NullUUID{UUID: tokenID, Valid: true},
-			PrimaryTokenHint: sql.NullString{String: tokenHint, Valid: true},
-		})
-		if errors.Is(err, sql.ErrNoRows) {
-			return validation.NewGenericError("key not found, or already has primary and secondary tokens")
-		}
-
-		// Note: A possible race condition here is if multiple requests are made to set the primary token at the same time. In that case, the first request will win and the others will fail with a unique constraint violation. This is acceptable because the primary token is only set once, and only rotated thereafter.
+		return validation.NewGenericError("active universal key with a free token slot required")
 	}
-	if err != nil {
-		return err
-	}
-
-	return nil
+	return err
 }
 
 func (s *Store) PromoteSecondaryToken(ctx context.Context, db gadb.DBTX, id uuid.UUID) error {
@@ -167,16 +142,11 @@ func (s *Store) PromoteSecondaryToken(ctx context.Context, db gadb.DBTX, id uuid
 		return err
 	}
 
-	hint, err := gadb.New(db).IntKeyPromoteSecondary(ctx, id)
-	if err != nil {
-		return err
+	_, err = gadb.New(db).IntKeyPromoteSecondary(ctx, id)
+	if errors.Is(err, sql.ErrNoRows) {
+		return validation.NewGenericError("active universal key with a secondary token required")
 	}
-
-	if !hint.Valid {
-		return validation.NewGenericError("no secondary token to promote")
-	}
-
-	return nil
+	return err
 }
 
 func (s *Store) DeleteSecondaryToken(ctx context.Context, db gadb.DBTX, id uuid.UUID) error {

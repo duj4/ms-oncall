@@ -5,11 +5,32 @@ FROM
     integration_keys
 WHERE
     id = $1
-    AND type = $2;
+    AND type = $2
+    AND revoked_at IS NULL
+    AND expires_at > integration_key_clock();
 
 -- name: IntKeyCreate :exec
-INSERT INTO integration_keys(id, name, type, service_id, external_system_name)
-    VALUES ($1, $2, $3, $4, $5);
+WITH issue AS MATERIALIZED (SELECT integration_key_clock() AS issued_at)
+INSERT INTO integration_keys(id, name, type, service_id, external_system_name, created_at, expires_at)
+SELECT @id, @name, @type, @service_id, @external_system_name, issued_at,
+    issued_at + sqlc.arg(lifetime_days)::integer * interval '24 hours'
+FROM issue;
+
+-- name: IntKeyLifecycle :one
+WITH decision AS MATERIALIZED (SELECT integration_key_clock()::timestamptz AS observed_at)
+SELECT k.created_at, k.expires_at, k.revoked_at, decision.observed_at
+FROM integration_keys k JOIN services s ON s.id = k.service_id
+CROSS JOIN decision
+WHERE k.id = @id
+    AND (sqlc.narg(organization_id)::uuid IS NULL OR s.organization_id = sqlc.narg(organization_id));
+
+-- name: IntKeyRevoke :one
+UPDATE integration_keys k
+SET revoked_at = greatest(integration_key_clock(), k.created_at)
+FROM services s
+WHERE k.id = @id AND s.id = k.service_id AND k.revoked_at IS NULL
+    AND (sqlc.narg(organization_id)::uuid IS NULL OR s.organization_id = sqlc.narg(organization_id))
+RETURNING k.audit_resource_id, k.service_id, s.organization_id;
 
 -- name: IntKeyFindOne :one
 SELECT
@@ -94,17 +115,16 @@ WHERE
     id = $1;
 
 -- name: IntKeyPromoteSecondary :one
-UPDATE
-    uik_config
-SET
-    primary_token = secondary_token,
-    primary_token_hint = secondary_token_hint,
+UPDATE uik_config c
+SET primary_token = c.secondary_token,
+    primary_token_hint = c.secondary_token_hint,
     secondary_token = NULL,
     secondary_token_hint = NULL
-WHERE
-    id = $1
-RETURNING
-    primary_token_hint;
+FROM integration_keys k
+WHERE c.id = $1 AND k.id = c.id AND k.type = 'universal'
+    AND c.secondary_token IS NOT NULL
+    AND k.revoked_at IS NULL AND k.expires_at > integration_key_clock()
+RETURNING c.id;
 
 -- name: IntKeyTokenHints :one
 SELECT
@@ -115,30 +135,17 @@ FROM
 WHERE
     id = $1;
 
--- name: IntKeySetPrimaryToken :one
-UPDATE
-    uik_config
-SET
-    primary_token = $2,
-    primary_token_hint = $3
-WHERE
-    id = $1
-    AND primary_token IS NULL
-RETURNING
-    id;
-
--- name: IntKeySetSecondaryToken :one
-UPDATE
-    uik_config
-SET
-    secondary_token = $2,
-    secondary_token_hint = $3
-WHERE
-    id = $1
-    AND secondary_token IS NULL
-    AND primary_token IS NOT NULL
-RETURNING
-    id;
+-- name: IntKeySetToken :one
+UPDATE uik_config c
+SET primary_token = CASE WHEN c.primary_token IS NULL THEN @token_id ELSE c.primary_token END,
+    primary_token_hint = CASE WHEN c.primary_token IS NULL THEN @token_hint ELSE c.primary_token_hint END,
+    secondary_token = CASE WHEN c.primary_token IS NOT NULL THEN @token_id ELSE c.secondary_token END,
+    secondary_token_hint = CASE WHEN c.primary_token IS NOT NULL THEN @token_hint ELSE c.secondary_token_hint END
+FROM integration_keys k
+WHERE c.id = @key_id AND k.id = c.id AND k.type = 'universal'
+    AND c.secondary_token IS NULL
+    AND k.revoked_at IS NULL AND k.expires_at > integration_key_clock()
+RETURNING c.id;
 
 -- name: IntKeyUIKValidateService :one
 SELECT
@@ -149,6 +156,8 @@ FROM
 WHERE
     c.id = sqlc.arg(key_id)
     AND k.type = 'universal'
+    AND k.revoked_at IS NULL
+    AND k.expires_at > integration_key_clock()
     AND (c.primary_token = sqlc.arg(token_id)
         OR c.secondary_token = sqlc.arg(token_id));
 

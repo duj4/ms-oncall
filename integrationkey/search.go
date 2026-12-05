@@ -28,7 +28,7 @@ type InKeySearchOptions struct {
 
 var intKeySearchTemplate = template.Must(template.New("integration-key-search").Parse(`
 	SELECT
-		key.id, key.name, key.type, key.service_id
+		key.id, key.name, key.type, key.service_id, key.audit_resource_id
 	FROM integration_keys key
 	WHERE true
 	{{if .PlatformAdminHome.Valid}}
@@ -52,12 +52,12 @@ var intKeySearchTemplate = template.Must(template.New("integration-key-search").
 	{{end}}
 	{{if .After}}
 		{{if .AfterID}}
-			AND (lower(key.name), key.id) > (lower(:after), :afterID)
+			AND (lower(key.name), key.audit_resource_id) > (lower(:after), :afterID)
 		{{else}}
 			AND lower(key.name) > lower(:after)
 		{{end}}
 	{{end}}
-	ORDER BY lower(key.name), key.id
+	ORDER BY lower(key.name), key.audit_resource_id
 	LIMIT {{.Limit}}
 `))
 
@@ -196,6 +196,8 @@ func scanIntegrationKeys(rows *sql.Rows, includeExternalSystemName bool) ([]Inte
 		values := []any{&intKey.ID, &intKey.Name, &intKey.Type, &intKey.ServiceID}
 		if includeExternalSystemName {
 			values = append(values, &externalSystemName)
+		} else {
+			values = append(values, &intKey.SearchCursorID)
 		}
 		err := rows.Scan(values...)
 		if err != nil {

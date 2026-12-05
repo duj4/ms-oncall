@@ -111,6 +111,23 @@ func (a *integrationKeyAuthority) keyTarget(ctx context.Context, dbtx gadb.DBTX,
 	return scope, kind, err
 }
 
+// lockKeyTarget checks authority before acquiring a row lock, then repeats
+// it after a possible wait. A stale type or owner never authorizes a write.
+func (a *integrationKeyAuthority) lockKeyTarget(ctx context.Context, tx *sql.Tx, id string) (*uuid.UUID, integrationkey.Type, error) {
+	if _, _, err := a.keyTarget(ctx, tx, id); err != nil {
+		return nil, "", err
+	}
+	var locked uuid.UUID
+	err := tx.QueryRowContext(ctx, "SELECT id FROM integration_keys WHERE id = $1 FOR UPDATE", id).Scan(&locked)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, "", integrationKeyAccessDenied()
+	}
+	if err != nil {
+		return nil, "", err
+	}
+	return a.keyTarget(ctx, tx, id)
+}
+
 // serviceTarget uses the caller's transaction so a newly created parent is
 // visible before Key generation, while the existing FK/transaction semantics
 // remain authoritative for persistence.

@@ -1,9 +1,11 @@
 package graphqlapp
 
 import (
-	context "context"
+	"context"
 	"database/sql"
+	"errors"
 	"net/url"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/target/goalert/config"
@@ -55,59 +57,72 @@ func (q *Query) ActionInputValidate(ctx context.Context, input gadb.UIKActionV1)
 	return true, nil
 }
 
-// authorizeIntegrationKey must run before token or configuration access, including
-// field resolvers invoked with a raw parent. Ownership checks never lock Service.
-func (a *App) authorizeIntegrationKey(ctx context.Context, dbtx gadb.DBTX, id uuid.UUID) error {
-	organizationID, err := rootStoreOrganizationID(ctx)
+// authorizeUIK also covers direct operations and raw/cached GraphQL parents.
+func authorizeUIK(ctx context.Context, dbtx gadb.DBTX, id uuid.UUID) error {
+	authority, err := integrationKeyManagementAuthority(ctx)
 	if err != nil {
 		return err
 	}
-	return a.IntKeyStore.CheckOrganization(ctx, dbtx, id, organizationID)
+	var kind integrationkey.Type
+	if tx, ok := dbtx.(*sql.Tx); ok {
+		_, kind, err = authority.lockKeyTarget(ctx, tx, id.String())
+	} else {
+		_, kind, err = authority.keyTarget(ctx, dbtx, id.String())
+	}
+	if err != nil {
+		return err
+	}
+	if kind != integrationkey.TypeUniversal {
+		return integrationKeyAccessDenied()
+	}
+	return nil
 }
 
 func (m *Mutation) GenerateKeyToken(ctx context.Context, keyID string) (string, error) {
+	if _, err := integrationKeyManagementAuthority(ctx); err != nil {
+		return "", err
+	}
 	id, err := validate.ParseUUID("ID", keyID)
 	if err != nil {
 		return "", err
 	}
-	if err := (*App)(m).authorizeIntegrationKey(ctx, m.DB, id); err != nil {
+	var token string
+	err = withContextTx(ctx, m.DB, func(ctx context.Context, tx *sql.Tx) error {
+		if err := authorizeUIK(ctx, tx, id); err != nil {
+			return err
+		}
+		token, err = m.IntKeyStore.GenerateToken(ctx, tx, id)
+		return err
+	})
+	if err != nil {
 		return "", err
 	}
-	return m.IntKeyStore.GenerateToken(ctx, m.DB, id)
+	return token, nil
 }
 
 func (m *Mutation) DeleteSecondaryToken(ctx context.Context, keyID string) (bool, error) {
-	id, err := validate.ParseUUID("ID", keyID)
-	if err != nil {
-		return false, err
-	}
-
-	if err := (*App)(m).authorizeIntegrationKey(ctx, m.DB, id); err != nil {
-		return false, err
-	}
-	err = m.IntKeyStore.DeleteSecondaryToken(ctx, m.DB, id)
-	if err != nil {
-		return false, err
-	}
-
-	return true, nil
+	return m.updateIntegrationKeyToken(ctx, keyID, m.IntKeyStore.DeleteSecondaryToken)
 }
 
 func (m *Mutation) PromoteSecondaryToken(ctx context.Context, keyID string) (bool, error) {
+	return m.updateIntegrationKeyToken(ctx, keyID, m.IntKeyStore.PromoteSecondaryToken)
+}
+
+func (m *Mutation) updateIntegrationKeyToken(ctx context.Context, keyID string, update func(context.Context, gadb.DBTX, uuid.UUID) error) (bool, error) {
+	if _, err := integrationKeyManagementAuthority(ctx); err != nil {
+		return false, err
+	}
 	id, err := validate.ParseUUID("ID", keyID)
 	if err != nil {
 		return false, err
 	}
-
-	if err := (*App)(m).authorizeIntegrationKey(ctx, m.DB, id); err != nil {
-		return false, err
-	}
-	err = m.IntKeyStore.PromoteSecondaryToken(ctx, m.DB, id)
-	if err != nil {
-		return false, err
-	}
-
-	return true, nil
+	err = withContextTx(ctx, m.DB, func(ctx context.Context, tx *sql.Tx) error {
+		if err := authorizeUIK(ctx, tx, id); err != nil {
+			return err
+		}
+		return update(ctx, tx, id)
+	})
+	return err == nil, err
 }
 
 func (key *IntegrationKey) TokenInfo(ctx context.Context, raw *integrationkey.IntegrationKey) (*graphql2.TokenInfo, error) {
@@ -116,7 +131,7 @@ func (key *IntegrationKey) TokenInfo(ctx context.Context, raw *integrationkey.In
 		return nil, err
 	}
 
-	if err := (*App)(key).authorizeIntegrationKey(ctx, key.DB, id); err != nil {
+	if err := authorizeUIK(ctx, key.DB, id); err != nil {
 		return nil, err
 	}
 	prim, sec, err := key.IntKeyStore.TokenHints(ctx, key.DB, id)
@@ -131,13 +146,16 @@ func (key *IntegrationKey) TokenInfo(ctx context.Context, raw *integrationkey.In
 }
 
 func (m *Mutation) UpdateKeyConfig(ctx context.Context, input graphql2.UpdateKeyConfigInput) (bool, error) {
+	if _, err := integrationKeyManagementAuthority(ctx); err != nil {
+		return false, err
+	}
 	err := withContextTx(ctx, m.DB, func(ctx context.Context, tx *sql.Tx) error {
 		id, err := validate.ParseUUID("IntegrationKey.ID", input.KeyID)
 		if err != nil {
 			return err
 		}
 
-		if err := (*App)(m).authorizeIntegrationKey(ctx, tx, id); err != nil {
+		if err := authorizeUIK(ctx, tx, id); err != nil {
 			return err
 		}
 		cfg, err := m.IntKeyStore.Config(ctx, tx, id)
@@ -229,9 +247,10 @@ func (m *Mutation) CreateIntegrationKey(ctx context.Context, input graphql2.Crea
 	}
 	err = withProductAuditTx(ctx, m.DB, productaudit.IntegrationKeyCreate, func(ctx context.Context, tx *sql.Tx, target *productAuditTarget) error {
 		key = &integrationkey.IntegrationKey{
-			ServiceID: serviceID,
-			Name:      input.Name,
-			Type:      integrationkey.Type(input.Type),
+			ServiceID:    serviceID,
+			Name:         input.Name,
+			Type:         integrationkey.Type(input.Type),
+			LifetimeDays: input.LifetimeDays,
 		}
 		if input.ExternalSystemName != nil {
 			key.ExternalSystemName = *input.ExternalSystemName
@@ -266,13 +285,81 @@ func (m *Mutation) CreateIntegrationKey(ctx context.Context, input graphql2.Crea
 	return key, err
 }
 
+func (m *Mutation) RevokeIntegrationKey(ctx context.Context, keyID string) (bool, error) {
+	authority, err := integrationKeyManagementAuthority(ctx)
+	if err != nil {
+		return false, err
+	}
+	err = withProductAuditTx(ctx, m.DB, productaudit.IntegrationKeyRevoke, func(ctx context.Context, tx *sql.Tx, target *productAuditTarget) error {
+		scope, _, err := authority.lockKeyTarget(ctx, tx, keyID)
+		if err != nil {
+			return err
+		}
+		row, err := gadb.New(tx).IntKeyRevoke(ctx, gadb.IntKeyRevokeParams{
+			ID: uuid.MustParse(keyID), OrganizationID: nullableIntegrationKeyOrganization(scope),
+		})
+		if errors.Is(err, sql.ErrNoRows) {
+			target.NoChange = true
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		target.existing(productaudit.Target{ID: row.AuditResourceID, ParentID: row.ServiceID, OrganizationID: row.OrganizationID})
+		return nil
+	})
+	return err == nil, err
+}
+
+func nullableIntegrationKeyOrganization(scope *uuid.UUID) uuid.NullUUID {
+	if scope == nil {
+		return uuid.NullUUID{}
+	}
+	return uuid.NullUUID{UUID: *scope, Valid: true}
+}
+
+func (key *IntegrationKey) Lifecycle(ctx context.Context, raw *integrationkey.IntegrationKey) (*graphql2.IntegrationKeyLifecycle, error) {
+	authority, err := integrationKeyManagementAuthority(ctx)
+	if err != nil || raw == nil {
+		return nil, integrationKeyAccessDenied()
+	}
+	scope, _, err := authority.keyTarget(ctx, key.DB, raw.ID)
+	if err != nil {
+		return nil, err
+	}
+	row, err := gadb.New(key.DB).IntKeyLifecycle(ctx, gadb.IntKeyLifecycleParams{
+		ID: uuid.MustParse(raw.ID), OrganizationID: nullableIntegrationKeyOrganization(scope),
+	})
+	if err != nil {
+		return nil, err
+	}
+	result := &graphql2.IntegrationKeyLifecycle{CreatedAt: row.CreatedAt, ExpiresAt: row.ExpiresAt}
+	remaining := row.ExpiresAt.Sub(row.ObservedAt)
+	switch {
+	case row.RevokedAt.Valid:
+		result.Status = graphql2.IntegrationKeyLifecycleStatusRevoked
+		result.RevokedAt = &row.RevokedAt.Time
+	case remaining <= 0:
+		result.Status = graphql2.IntegrationKeyLifecycleStatusExpired
+	case remaining <= 14*24*time.Hour:
+		result.Status = graphql2.IntegrationKeyLifecycleStatusExpiring
+	default:
+		result.Status = graphql2.IntegrationKeyLifecycleStatusActive
+	}
+	if result.Status == graphql2.IntegrationKeyLifecycleStatusActive || result.Status == graphql2.IntegrationKeyLifecycleStatusExpiring {
+		// Round up so a still-valid key does not report zero seconds left.
+		result.RemainingSeconds = int((remaining + time.Second - 1) / time.Second)
+	}
+	return result, nil
+}
+
 func (key *IntegrationKey) Config(ctx context.Context, raw *integrationkey.IntegrationKey) (*gadb.UIKConfigV1, error) {
 	id, err := validate.ParseUUID("IntegrationKey.ID", raw.ID)
 	if err != nil {
 		return nil, err
 	}
 
-	if err := (*App)(key).authorizeIntegrationKey(ctx, key.DB, id); err != nil {
+	if err := authorizeUIK(ctx, key.DB, id); err != nil {
 		return nil, err
 	}
 	return key.IntKeyStore.Config(ctx, key.DB, id)
@@ -418,7 +505,7 @@ func (q *Query) IntegrationKeys(ctx context.Context, input *graphql2.Integration
 	if len(intKeys) > 0 {
 		lastKey := intKeys[len(intKeys)-1]
 		opts.After = lastKey.Name
-		opts.AfterID = lastKey.ID
+		opts.AfterID = lastKey.SearchCursorID
 
 		cur, err := search.Cursor(opts)
 		if err != nil {

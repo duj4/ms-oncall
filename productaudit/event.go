@@ -52,6 +52,7 @@ const (
 	BasicAuthCreate               Operation = "basic_auth.create"
 	BasicAuthUpdate               Operation = "basic_auth.update"
 	IntegrationKeyCreate          Operation = "integration_key.create"
+	IntegrationKeyRevoke          Operation = "integration_key.revoke"
 	FavoriteSet                   Operation = "favorite.set"
 	FavoriteUnset                 Operation = "favorite.unset"
 	PlatformConfigUpdate          Operation = "platform_config.update"

@@ -3037,8 +3037,11 @@ func (q *Queries) IntKeyCheckServiceOrganization(ctx context.Context, arg IntKey
 }
 
 const intKeyCreate = `-- name: IntKeyCreate :exec
-INSERT INTO integration_keys(id, name, type, service_id, external_system_name)
-    VALUES ($1, $2, $3, $4, $5)
+WITH issue AS MATERIALIZED (SELECT integration_key_clock() AS issued_at)
+INSERT INTO integration_keys(id, name, type, service_id, external_system_name, created_at, expires_at)
+SELECT $1, $2, $3, $4, $5, issued_at,
+    issued_at + $6::integer * interval '24 hours'
+FROM issue
 `
 
 type IntKeyCreateParams struct {
@@ -3047,6 +3050,7 @@ type IntKeyCreateParams struct {
 	Type               EnumIntegrationKeysType
 	ServiceID          uuid.UUID
 	ExternalSystemName sql.NullString
+	LifetimeDays       int32
 }
 
 func (q *Queries) IntKeyCreate(ctx context.Context, arg IntKeyCreateParams) error {
@@ -3056,6 +3060,7 @@ func (q *Queries) IntKeyCreate(ctx context.Context, arg IntKeyCreateParams) erro
 		arg.Type,
 		arg.ServiceID,
 		arg.ExternalSystemName,
+		arg.LifetimeDays,
 	)
 	return err
 }
@@ -3245,6 +3250,8 @@ FROM
 WHERE
     id = $1
     AND type = $2
+    AND revoked_at IS NULL
+    AND expires_at > integration_key_clock()
 `
 
 type IntKeyGetServiceIDParams struct {
@@ -3291,25 +3298,84 @@ func (q *Queries) IntKeyInsertSignalMessage(ctx context.Context, arg IntKeyInser
 	return err
 }
 
-const intKeyPromoteSecondary = `-- name: IntKeyPromoteSecondary :one
-UPDATE
-    uik_config
-SET
-    primary_token = secondary_token,
-    primary_token_hint = secondary_token_hint,
-    secondary_token = NULL,
-    secondary_token_hint = NULL
-WHERE
-    id = $1
-RETURNING
-    primary_token_hint
+const intKeyLifecycle = `-- name: IntKeyLifecycle :one
+WITH decision AS MATERIALIZED (SELECT integration_key_clock()::timestamptz AS observed_at)
+SELECT k.created_at, k.expires_at, k.revoked_at, decision.observed_at
+FROM integration_keys k JOIN services s ON s.id = k.service_id
+CROSS JOIN decision
+WHERE k.id = $1
+    AND ($2::uuid IS NULL OR s.organization_id = $2)
 `
 
-func (q *Queries) IntKeyPromoteSecondary(ctx context.Context, id uuid.UUID) (sql.NullString, error) {
+type IntKeyLifecycleParams struct {
+	ID             uuid.UUID
+	OrganizationID uuid.NullUUID
+}
+
+type IntKeyLifecycleRow struct {
+	CreatedAt  time.Time
+	ExpiresAt  time.Time
+	RevokedAt  sql.NullTime
+	ObservedAt time.Time
+}
+
+func (q *Queries) IntKeyLifecycle(ctx context.Context, arg IntKeyLifecycleParams) (IntKeyLifecycleRow, error) {
+	row := q.db.QueryRowContext(ctx, intKeyLifecycle, arg.ID, arg.OrganizationID)
+	var i IntKeyLifecycleRow
+	err := row.Scan(
+		&i.CreatedAt,
+		&i.ExpiresAt,
+		&i.RevokedAt,
+		&i.ObservedAt,
+	)
+	return i, err
+}
+
+const intKeyPromoteSecondary = `-- name: IntKeyPromoteSecondary :one
+UPDATE uik_config c
+SET primary_token = c.secondary_token,
+    primary_token_hint = c.secondary_token_hint,
+    secondary_token = NULL,
+    secondary_token_hint = NULL
+FROM integration_keys k
+WHERE c.id = $1 AND k.id = c.id AND k.type = 'universal'
+    AND c.secondary_token IS NOT NULL
+    AND k.revoked_at IS NULL AND k.expires_at > integration_key_clock()
+RETURNING c.id
+`
+
+func (q *Queries) IntKeyPromoteSecondary(ctx context.Context, id uuid.UUID) (uuid.UUID, error) {
 	row := q.db.QueryRowContext(ctx, intKeyPromoteSecondary, id)
-	var primary_token_hint sql.NullString
-	err := row.Scan(&primary_token_hint)
-	return primary_token_hint, err
+	var id_2 uuid.UUID
+	err := row.Scan(&id_2)
+	return id_2, err
+}
+
+const intKeyRevoke = `-- name: IntKeyRevoke :one
+UPDATE integration_keys k
+SET revoked_at = greatest(integration_key_clock(), k.created_at)
+FROM services s
+WHERE k.id = $1 AND s.id = k.service_id AND k.revoked_at IS NULL
+    AND ($2::uuid IS NULL OR s.organization_id = $2)
+RETURNING k.audit_resource_id, k.service_id, s.organization_id
+`
+
+type IntKeyRevokeParams struct {
+	ID             uuid.UUID
+	OrganizationID uuid.NullUUID
+}
+
+type IntKeyRevokeRow struct {
+	AuditResourceID uuid.UUID
+	ServiceID       uuid.UUID
+	OrganizationID  uuid.UUID
+}
+
+func (q *Queries) IntKeyRevoke(ctx context.Context, arg IntKeyRevokeParams) (IntKeyRevokeRow, error) {
+	row := q.db.QueryRowContext(ctx, intKeyRevoke, arg.ID, arg.OrganizationID)
+	var i IntKeyRevokeRow
+	err := row.Scan(&i.AuditResourceID, &i.ServiceID, &i.OrganizationID)
+	return i, err
 }
 
 const intKeySetConfig = `-- name: IntKeySetConfig :exec
@@ -3330,54 +3396,27 @@ func (q *Queries) IntKeySetConfig(ctx context.Context, arg IntKeySetConfigParams
 	return err
 }
 
-const intKeySetPrimaryToken = `-- name: IntKeySetPrimaryToken :one
-UPDATE
-    uik_config
-SET
-    primary_token = $2,
-    primary_token_hint = $3
-WHERE
-    id = $1
-    AND primary_token IS NULL
-RETURNING
-    id
+const intKeySetToken = `-- name: IntKeySetToken :one
+UPDATE uik_config c
+SET primary_token = CASE WHEN c.primary_token IS NULL THEN $1 ELSE c.primary_token END,
+    primary_token_hint = CASE WHEN c.primary_token IS NULL THEN $2 ELSE c.primary_token_hint END,
+    secondary_token = CASE WHEN c.primary_token IS NOT NULL THEN $1 ELSE c.secondary_token END,
+    secondary_token_hint = CASE WHEN c.primary_token IS NOT NULL THEN $2 ELSE c.secondary_token_hint END
+FROM integration_keys k
+WHERE c.id = $3 AND k.id = c.id AND k.type = 'universal'
+    AND c.secondary_token IS NULL
+    AND k.revoked_at IS NULL AND k.expires_at > integration_key_clock()
+RETURNING c.id
 `
 
-type IntKeySetPrimaryTokenParams struct {
-	ID               uuid.UUID
-	PrimaryToken     uuid.NullUUID
-	PrimaryTokenHint sql.NullString
+type IntKeySetTokenParams struct {
+	TokenID   uuid.NullUUID
+	TokenHint sql.NullString
+	KeyID     uuid.UUID
 }
 
-func (q *Queries) IntKeySetPrimaryToken(ctx context.Context, arg IntKeySetPrimaryTokenParams) (uuid.UUID, error) {
-	row := q.db.QueryRowContext(ctx, intKeySetPrimaryToken, arg.ID, arg.PrimaryToken, arg.PrimaryTokenHint)
-	var id uuid.UUID
-	err := row.Scan(&id)
-	return id, err
-}
-
-const intKeySetSecondaryToken = `-- name: IntKeySetSecondaryToken :one
-UPDATE
-    uik_config
-SET
-    secondary_token = $2,
-    secondary_token_hint = $3
-WHERE
-    id = $1
-    AND secondary_token IS NULL
-    AND primary_token IS NOT NULL
-RETURNING
-    id
-`
-
-type IntKeySetSecondaryTokenParams struct {
-	ID                 uuid.UUID
-	SecondaryToken     uuid.NullUUID
-	SecondaryTokenHint sql.NullString
-}
-
-func (q *Queries) IntKeySetSecondaryToken(ctx context.Context, arg IntKeySetSecondaryTokenParams) (uuid.UUID, error) {
-	row := q.db.QueryRowContext(ctx, intKeySetSecondaryToken, arg.ID, arg.SecondaryToken, arg.SecondaryTokenHint)
+func (q *Queries) IntKeySetToken(ctx context.Context, arg IntKeySetTokenParams) (uuid.UUID, error) {
+	row := q.db.QueryRowContext(ctx, intKeySetToken, arg.TokenID, arg.TokenHint, arg.KeyID)
 	var id uuid.UUID
 	err := row.Scan(&id)
 	return id, err
@@ -3414,6 +3453,8 @@ FROM
 WHERE
     c.id = $1
     AND k.type = 'universal'
+    AND k.revoked_at IS NULL
+    AND k.expires_at > integration_key_clock()
     AND (c.primary_token = $2
         OR c.secondary_token = $2)
 `

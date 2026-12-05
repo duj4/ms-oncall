@@ -6,10 +6,12 @@ import { FormContainer, FormField } from '../forms'
 import { IntegrationKeyType } from '../../schema'
 import { FieldError } from '../util/errutil'
 import { useFeatures } from '../util/RequireConfig'
+import IntegrationKeyLifetimeField from './IntegrationKeyLifetimeField'
 
 export interface Value {
   name: string
   type: IntegrationKeyType
+  lifetimeDays?: number
 }
 
 interface IntegrationKeyFormProps {
@@ -56,6 +58,18 @@ export default function IntegrationKeyForm(
               </MenuItem>
             ))}
           </FormField>
+        </Grid>
+        <Grid item xs={12}>
+          <IntegrationKeyLifetimeField
+            days={props.value.lifetimeDays}
+            disabled={props.disabled}
+            error={
+              props.errors.find((err) => err.field === 'lifetimeDays')?.message
+            }
+            onChange={(lifetimeDays) =>
+              props.onChange({ ...props.value, lifetimeDays })
+            }
+          />
         </Grid>
       </Grid>
     </FormContainer>

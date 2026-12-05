@@ -2310,6 +2310,35 @@
           "sha256": "130babadf6d701657a88465429eebda20cdd3a3b2bf5689f23f9fdb8aeb22e03"
         }
       ]
+    },
+    {
+      "id": "ms-oncall-service-integration-key-lifecycle",
+      "first_position": 312,
+      "provenance": "MS_ONCALL",
+      "source": {
+        "kind": "MS_ONCALL_CHECKPOINT_BASE",
+        "repository": "https://github.com/duj4/ms-oncall",
+        "checkpoint": "SERVICE-INTEGRATION-KEY-LIFECYCLE",
+        "base_commit": "52e7e69525c110b38ff9c84a5b7818a1959b1c83",
+        "base_tree": "88b802b2e7727a92e43235fc285552c92cd20dab",
+        "authorization_repository": "https://github.com/duj4/ms-oncall-project",
+        "authorization_commit": "cf231d3dae4505cd10924315e1649d852962f5d8",
+        "authorization_tree": "9752138f061de7eaa78d8a622098865876dcdff9"
+      },
+      "depends_on": {
+        "bundle_id": "ms-oncall-human-session-lifecycle",
+        "migration_id": "20261204120702-human-session-lifecycle.sql",
+        "sha256": "130babadf6d701657a88465429eebda20cdd3a3b2bf5689f23f9fdb8aeb22e03",
+        "evidence": "DIRECT_OWNER_SERVICE_INTEGRATION_KEY_LIFECYCLE_APPEND_AFTER_EXACT_POSITION_311"
+      },
+      "adaptation_evidence": "OWNER_APPROVED_BOUNDED_KEY_LIFETIME_AND_FRESH_DEPLOYMENT",
+      "entries": [
+        {
+          "id": "20261206010542-service-integration-key-lifecycle.sql",
+          "original_id": "20261206010542-service-integration-key-lifecycle.sql",
+          "sha256": "f2672f0b25847b6d0f290f4ef7e4635ea995602a110b48041abf3844a02a86f3"
+        }
+      ]
     }
   ]
 }

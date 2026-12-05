@@ -23,6 +23,7 @@ export function getService(value: WizardFormValue): CreateServiceInput {
       {
         type: value.key?.value as IntegrationKeyType,
         name: value.key?.label + ' Integration Key',
+        lifetimeDays: value.lifetimeDays,
       },
     ],
     favorite: true,

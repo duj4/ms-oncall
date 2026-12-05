@@ -149,10 +149,10 @@ func TestGraphQLIntegrationKeyOrganizationMaterialization(t *testing.T) {
 	// Even a raw IntegrationKey cannot expose configuration or token hints.
 	for _, id := range []string{h.UUID("universal-b"), h.UUID("missing")} {
 		info, err := app.IntegrationKey().TokenInfo(ctx, &integrationkey.IntegrationKey{ID: id})
-		require.ErrorIs(t, err, sql.ErrNoRows)
+		require.True(t, permission.IsPermissionError(err))
 		require.Nil(t, info)
 		cfg, err := app.IntegrationKey().Config(ctx, &integrationkey.IntegrationKey{ID: id})
-		require.ErrorIs(t, err, sql.ErrNoRows)
+		require.True(t, permission.IsPermissionError(err))
 		require.Nil(t, cfg)
 	}
 	info, err := app.IntegrationKey().TokenInfo(ctx, &integrationkey.IntegrationKey{ID: h.UUID("universal-a")})
@@ -196,11 +196,10 @@ func TestGraphQLIntegrationKeyOrganizationCreate(t *testing.T) {
 
 func TestGraphQLIntegrationKeyOrganizationTokenConfigMutation(t *testing.T) {
 	h := integrationKeyOrganizationHarness(t)
+	ikSetAuthority(t, h, "ORG_ADMIN", false)
 	for _, operation := range []string{"generateKeyToken", "promoteSecondaryToken", "deleteSecondaryToken", "updateKeyConfig"} {
 		t.Run(operation, func(t *testing.T) {
 			request := func(id string) *stepOrganizationResponse {
-				wait := h.ExpectBackendError("sql: no rows in result set")
-				defer wait()
 				if operation == "updateKeyConfig" {
 					return stepOrganizationQuery(t, h, fmt.Sprintf(`mutation {updateKeyConfig(input:{keyID:%q, setRuleActions:{id:%q,actions:[]}})}`, id, h.UUID("rule-missing")))
 				}
@@ -223,9 +222,7 @@ func TestGraphQLIntegrationKeyOrganizationTokenConfigMutation(t *testing.T) {
 		_, err := h.App().DB().Exec(setup, h.UUID("universal-b"))
 		require.NoError(t, err)
 		before := integrationKeyOrganizationSnapshot(t, h)
-		wait := h.ExpectBackendError("sql: no rows in result set")
 		response := stepOrganizationQuery(t, h, fmt.Sprintf(`mutation {generateKeyToken(id:%q)}`, h.UUID("universal-b")))
-		wait()
 		require.NotEmpty(t, response.Errors)
 		require.Equal(t, "null", string(response.Data))
 		require.Equal(t, before, integrationKeyOrganizationSnapshot(t, h))
@@ -248,7 +245,7 @@ func TestGraphQLIntegrationKeyOrganizationTokenConfigMutation(t *testing.T) {
 	require.False(t, secondary.Valid)
 	noSecondary := stepOrganizationQuery(t, h, fmt.Sprintf(`mutation {promoteSecondaryToken(id:%q)}`, h.UUID("universal-a")))
 	require.Len(t, noSecondary.Errors, 1)
-	require.Equal(t, "no secondary token to promote", noSecondary.Errors[0].Message)
+	require.Equal(t, "active universal key with a secondary token required", noSecondary.Errors[0].Message)
 	require.Empty(t, stepOrganizationQuery(t, h, fmt.Sprintf(`mutation {deleteSecondaryToken(id:%q)}`, h.UUID("universal-a"))).Errors)
 	generated := stepOrganizationQuery(t, h, fmt.Sprintf(`mutation {generateKeyToken(id:%q)}`, h.UUID("universal-a")))
 	require.Empty(t, generated.Errors)

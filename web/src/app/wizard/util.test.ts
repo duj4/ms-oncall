@@ -24,6 +24,18 @@ describe('wizard tests', () => {
     })
   })
 
+  it('passes a custom key lifetime in the nested service mutation', () => {
+    expect(
+      getService({ ...usersSchedules, lifetimeDays: 47 }).newIntegrationKeys,
+    ).toEqual([
+      {
+        type: usersSchedules.key?.value,
+        name: `${usersSchedules.key?.label} Integration Key`,
+        lifetimeDays: 47,
+      },
+    ])
+  })
+
   it('get escalation policy', () => {
     expect(getEscalationPolicy(usersSchedules)).toEqual({
       name: 'Test',
