@@ -462,6 +462,7 @@ type ComplexityRoot struct {
 		ExternalSystemName func(childComplexity int) int
 		Href               func(childComplexity int) int
 		ID                 func(childComplexity int) int
+		Lifecycle          func(childComplexity int) int
 		Name               func(childComplexity int) int
 		ServiceID          func(childComplexity int) int
 		TokenInfo          func(childComplexity int) int
@@ -471,6 +472,15 @@ type ComplexityRoot struct {
 	IntegrationKeyConnection struct {
 		Nodes    func(childComplexity int) int
 		PageInfo func(childComplexity int) int
+	}
+
+	IntegrationKeyLifecycle struct {
+		CreatedAt        func(childComplexity int) int
+		ExpiresAt        func(childComplexity int) int
+		LastUsedAt       func(childComplexity int) int
+		RemainingSeconds func(childComplexity int) int
+		RevokedAt        func(childComplexity int) int
+		Status           func(childComplexity int) int
 	}
 
 	IntegrationKeyTypeInfo struct {
@@ -558,6 +568,7 @@ type ComplexityRoot struct {
 		LinkAccount                        func(childComplexity int, token string) int
 		PromoteSecondaryToken              func(childComplexity int, id string) int
 		ReEncryptKeyringsAndConfig         func(childComplexity int) int
+		RevokeIntegrationKey               func(childComplexity int, id string) int
 		SendContactMethodVerification      func(childComplexity int, input SendContactMethodVerificationInput) int
 		SendSignal                         func(childComplexity int, input SendSignalInput) int
 		SetAlertNoiseReason                func(childComplexity int, input SetAlertNoiseReasonInput) int
@@ -1102,6 +1113,7 @@ type IntegrationKeyResolver interface {
 
 	Href(ctx context.Context, obj *integrationkey.IntegrationKey) (string, error)
 
+	Lifecycle(ctx context.Context, obj *integrationkey.IntegrationKey) (*IntegrationKeyLifecycle, error)
 	Config(ctx context.Context, obj *integrationkey.IntegrationKey) (*gadb.UIKConfigV1, error)
 	TokenInfo(ctx context.Context, obj *integrationkey.IntegrationKey) (*TokenInfo, error)
 }
@@ -1165,6 +1177,7 @@ type MutationResolver interface {
 	CreateGQLAPIKey(ctx context.Context, input CreateGQLAPIKeyInput) (*CreatedGQLAPIKey, error)
 	UpdateGQLAPIKey(ctx context.Context, input UpdateGQLAPIKeyInput) (bool, error)
 	DeleteGQLAPIKey(ctx context.Context, id string) (bool, error)
+	RevokeIntegrationKey(ctx context.Context, id string) (bool, error)
 	SendSignal(ctx context.Context, input SendSignalInput) (bool, error)
 	UpdateKeyConfig(ctx context.Context, input UpdateKeyConfigInput) (bool, error)
 	PromoteSecondaryToken(ctx context.Context, id string) (bool, error)
@@ -2794,6 +2807,12 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 		}
 
 		return e.ComplexityRoot.IntegrationKey.ID(childComplexity), true
+	case "IntegrationKey.lifecycle":
+		if e.ComplexityRoot.IntegrationKey.Lifecycle == nil {
+			break
+		}
+
+		return e.ComplexityRoot.IntegrationKey.Lifecycle(childComplexity), true
 	case "IntegrationKey.name":
 		if e.ComplexityRoot.IntegrationKey.Name == nil {
 			break
@@ -2831,6 +2850,43 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 		}
 
 		return e.ComplexityRoot.IntegrationKeyConnection.PageInfo(childComplexity), true
+
+	case "IntegrationKeyLifecycle.createdAt":
+		if e.ComplexityRoot.IntegrationKeyLifecycle.CreatedAt == nil {
+			break
+		}
+
+		return e.ComplexityRoot.IntegrationKeyLifecycle.CreatedAt(childComplexity), true
+	case "IntegrationKeyLifecycle.expiresAt":
+		if e.ComplexityRoot.IntegrationKeyLifecycle.ExpiresAt == nil {
+			break
+		}
+
+		return e.ComplexityRoot.IntegrationKeyLifecycle.ExpiresAt(childComplexity), true
+	case "IntegrationKeyLifecycle.lastUsedAt":
+		if e.ComplexityRoot.IntegrationKeyLifecycle.LastUsedAt == nil {
+			break
+		}
+
+		return e.ComplexityRoot.IntegrationKeyLifecycle.LastUsedAt(childComplexity), true
+	case "IntegrationKeyLifecycle.remainingSeconds":
+		if e.ComplexityRoot.IntegrationKeyLifecycle.RemainingSeconds == nil {
+			break
+		}
+
+		return e.ComplexityRoot.IntegrationKeyLifecycle.RemainingSeconds(childComplexity), true
+	case "IntegrationKeyLifecycle.revokedAt":
+		if e.ComplexityRoot.IntegrationKeyLifecycle.RevokedAt == nil {
+			break
+		}
+
+		return e.ComplexityRoot.IntegrationKeyLifecycle.RevokedAt(childComplexity), true
+	case "IntegrationKeyLifecycle.status":
+		if e.ComplexityRoot.IntegrationKeyLifecycle.Status == nil {
+			break
+		}
+
+		return e.ComplexityRoot.IntegrationKeyLifecycle.Status(childComplexity), true
 
 	case "IntegrationKeyTypeInfo.enabled":
 		if e.ComplexityRoot.IntegrationKeyTypeInfo.Enabled == nil {
@@ -3333,6 +3389,17 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 		}
 
 		return e.ComplexityRoot.Mutation.ReEncryptKeyringsAndConfig(childComplexity), true
+	case "Mutation.revokeIntegrationKey":
+		if e.ComplexityRoot.Mutation.RevokeIntegrationKey == nil {
+			break
+		}
+
+		args, err := ec.field_Mutation_revokeIntegrationKey_args(ctx, rawArgs)
+		if err != nil {
+			return 0, false
+		}
+
+		return e.ComplexityRoot.Mutation.RevokeIntegrationKey(childComplexity, args["id"].(string)), true
 	case "Mutation.sendContactMethodVerification":
 		if e.ComplexityRoot.Mutation.SendContactMethodVerification == nil {
 			break
@@ -5923,7 +5990,7 @@ func newExecutionContext(
 	}
 }
 
-//go:embed "schema.graphql" "graph/_Mutation.graphqls" "graph/_Query.graphqls" "graph/_directives.graphqls" "graph/alerts.graphqls" "graph/deletionpreview.graphqls" "graph/destinations.graphqls" "graph/errorcodes.graphqls" "graph/escalationpolicy.graphqls" "graph/expr.graphqls" "graph/gqlapikeys.graphqls" "graph/service.graphqls" "graph/signals.graphqls" "graph/univkeys.graphqls" "graph/updatepreview.graphqls"
+//go:embed "schema.graphql" "graph/_Mutation.graphqls" "graph/_Query.graphqls" "graph/_directives.graphqls" "graph/alerts.graphqls" "graph/deletionpreview.graphqls" "graph/destinations.graphqls" "graph/errorcodes.graphqls" "graph/escalationpolicy.graphqls" "graph/expr.graphqls" "graph/gqlapikeys.graphqls" "graph/integrationKeyLifecycle.graphqls" "graph/service.graphqls" "graph/signals.graphqls" "graph/univkeys.graphqls" "graph/updatepreview.graphqls"
 var sourcesFS embed.FS
 
 func sourceData(filename string) string {
@@ -5946,6 +6013,7 @@ var sources = []*ast.Source{
 	{Name: "graph/escalationpolicy.graphqls", Input: sourceData("graph/escalationpolicy.graphqls"), BuiltIn: false},
 	{Name: "graph/expr.graphqls", Input: sourceData("graph/expr.graphqls"), BuiltIn: false},
 	{Name: "graph/gqlapikeys.graphqls", Input: sourceData("graph/gqlapikeys.graphqls"), BuiltIn: false},
+	{Name: "graph/integrationKeyLifecycle.graphqls", Input: sourceData("graph/integrationKeyLifecycle.graphqls"), BuiltIn: false},
 	{Name: "graph/service.graphqls", Input: sourceData("graph/service.graphqls"), BuiltIn: false},
 	{Name: "graph/signals.graphqls", Input: sourceData("graph/signals.graphqls"), BuiltIn: false},
 	{Name: "graph/univkeys.graphqls", Input: sourceData("graph/univkeys.graphqls"), BuiltIn: false},
@@ -6675,6 +6743,8 @@ func (ec *executionContext) childFields_IntegrationKey(ctx context.Context, fiel
 		return ec.fieldContext_IntegrationKey_href(ctx, field)
 	case "externalSystemName":
 		return ec.fieldContext_IntegrationKey_externalSystemName(ctx, field)
+	case "lifecycle":
+		return ec.fieldContext_IntegrationKey_lifecycle(ctx, field)
 	case "config":
 		return ec.fieldContext_IntegrationKey_config(ctx, field)
 	case "tokenInfo":
@@ -6691,6 +6761,24 @@ func (ec *executionContext) childFields_IntegrationKeyConnection(ctx context.Con
 		return ec.fieldContext_IntegrationKeyConnection_pageInfo(ctx, field)
 	}
 	return nil, fmt.Errorf("no field named %q was found under type IntegrationKeyConnection", field.Name)
+}
+
+func (ec *executionContext) childFields_IntegrationKeyLifecycle(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+	switch field.Name {
+	case "createdAt":
+		return ec.fieldContext_IntegrationKeyLifecycle_createdAt(ctx, field)
+	case "expiresAt":
+		return ec.fieldContext_IntegrationKeyLifecycle_expiresAt(ctx, field)
+	case "revokedAt":
+		return ec.fieldContext_IntegrationKeyLifecycle_revokedAt(ctx, field)
+	case "lastUsedAt":
+		return ec.fieldContext_IntegrationKeyLifecycle_lastUsedAt(ctx, field)
+	case "remainingSeconds":
+		return ec.fieldContext_IntegrationKeyLifecycle_remainingSeconds(ctx, field)
+	case "status":
+		return ec.fieldContext_IntegrationKeyLifecycle_status(ctx, field)
+	}
+	return nil, fmt.Errorf("no field named %q was found under type IntegrationKeyLifecycle", field.Name)
 }
 
 func (ec *executionContext) childFields_IntegrationKeyTypeInfo(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
@@ -8166,6 +8254,20 @@ func (ec *executionContext) field_Mutation_linkAccount_args(ctx context.Context,
 }
 
 func (ec *executionContext) field_Mutation_promoteSecondaryToken_args(ctx context.Context, rawArgs map[string]any) (map[string]any, error) {
+	var err error
+	args := map[string]any{}
+	arg0, err := graphql.ProcessArgField(ctx, rawArgs, "id",
+		func(ctx context.Context, v any) (string, error) {
+			return ec.unmarshalNID2string(ctx, v)
+		})
+	if err != nil {
+		return nil, err
+	}
+	args["id"] = arg0
+	return args, nil
+}
+
+func (ec *executionContext) field_Mutation_revokeIntegrationKey_args(ctx context.Context, rawArgs map[string]any) (map[string]any, error) {
 	var err error
 	args := map[string]any{}
 	arg0, err := graphql.ProcessArgField(ctx, rawArgs, "id",
@@ -15323,6 +15425,38 @@ func (ec *executionContext) fieldContext_IntegrationKey_externalSystemName(_ con
 	return graphql.NewScalarFieldContext("IntegrationKey", field, false, false, errors.New("field of type String does not have child fields"))
 }
 
+func (ec *executionContext) _IntegrationKey_lifecycle(ctx context.Context, field graphql.CollectedField, obj *integrationkey.IntegrationKey) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_IntegrationKey_lifecycle(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return ec.Resolvers.IntegrationKey().Lifecycle(ctx, obj)
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v *IntegrationKeyLifecycle) graphql.Marshaler {
+			return ec.marshalNIntegrationKeyLifecycle2ᚖgithubᚗcomᚋtargetᚋgoalertᚋgraphql2ᚐIntegrationKeyLifecycle(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_IntegrationKey_lifecycle(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "IntegrationKey",
+		Field:      field,
+		IsMethod:   true,
+		IsResolver: true,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.childFields_IntegrationKeyLifecycle(ctx, field)
+		},
+	}
+	return fc, nil
+}
+
 func (ec *executionContext) _IntegrationKey_config(ctx context.Context, field graphql.CollectedField, obj *integrationkey.IntegrationKey) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
@@ -15485,6 +15619,144 @@ func (ec *executionContext) fieldContext_IntegrationKeyConnection_pageInfo(_ con
 		},
 	}
 	return fc, nil
+}
+
+func (ec *executionContext) _IntegrationKeyLifecycle_createdAt(ctx context.Context, field graphql.CollectedField, obj *IntegrationKeyLifecycle) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_IntegrationKeyLifecycle_createdAt(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.CreatedAt, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v time.Time) graphql.Marshaler {
+			return ec.marshalNISOTimestamp2timeᚐTime(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_IntegrationKeyLifecycle_createdAt(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("IntegrationKeyLifecycle", field, false, false, errors.New("field of type ISOTimestamp does not have child fields"))
+}
+
+func (ec *executionContext) _IntegrationKeyLifecycle_expiresAt(ctx context.Context, field graphql.CollectedField, obj *IntegrationKeyLifecycle) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_IntegrationKeyLifecycle_expiresAt(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.ExpiresAt, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v time.Time) graphql.Marshaler {
+			return ec.marshalNISOTimestamp2timeᚐTime(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_IntegrationKeyLifecycle_expiresAt(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("IntegrationKeyLifecycle", field, false, false, errors.New("field of type ISOTimestamp does not have child fields"))
+}
+
+func (ec *executionContext) _IntegrationKeyLifecycle_revokedAt(ctx context.Context, field graphql.CollectedField, obj *IntegrationKeyLifecycle) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_IntegrationKeyLifecycle_revokedAt(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.RevokedAt, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v *time.Time) graphql.Marshaler {
+			return ec.marshalOISOTimestamp2ᚖtimeᚐTime(ctx, selections, v)
+		},
+		true,
+		false,
+	)
+}
+func (ec *executionContext) fieldContext_IntegrationKeyLifecycle_revokedAt(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("IntegrationKeyLifecycle", field, false, false, errors.New("field of type ISOTimestamp does not have child fields"))
+}
+
+func (ec *executionContext) _IntegrationKeyLifecycle_lastUsedAt(ctx context.Context, field graphql.CollectedField, obj *IntegrationKeyLifecycle) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_IntegrationKeyLifecycle_lastUsedAt(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.LastUsedAt, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v *time.Time) graphql.Marshaler {
+			return ec.marshalOISOTimestamp2ᚖtimeᚐTime(ctx, selections, v)
+		},
+		true,
+		false,
+	)
+}
+func (ec *executionContext) fieldContext_IntegrationKeyLifecycle_lastUsedAt(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("IntegrationKeyLifecycle", field, false, false, errors.New("field of type ISOTimestamp does not have child fields"))
+}
+
+func (ec *executionContext) _IntegrationKeyLifecycle_remainingSeconds(ctx context.Context, field graphql.CollectedField, obj *IntegrationKeyLifecycle) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_IntegrationKeyLifecycle_remainingSeconds(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.RemainingSeconds, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v int) graphql.Marshaler {
+			return ec.marshalNInt2int(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_IntegrationKeyLifecycle_remainingSeconds(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("IntegrationKeyLifecycle", field, false, false, errors.New("field of type Int does not have child fields"))
+}
+
+func (ec *executionContext) _IntegrationKeyLifecycle_status(ctx context.Context, field graphql.CollectedField, obj *IntegrationKeyLifecycle) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_IntegrationKeyLifecycle_status(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.Status, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v IntegrationKeyLifecycleStatus) graphql.Marshaler {
+			return ec.marshalNIntegrationKeyLifecycleStatus2githubᚗcomᚋtargetᚋgoalertᚋgraphql2ᚐIntegrationKeyLifecycleStatus(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_IntegrationKeyLifecycle_status(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("IntegrationKeyLifecycle", field, false, false, errors.New("field of type IntegrationKeyLifecycleStatus does not have child fields"))
 }
 
 func (ec *executionContext) _IntegrationKeyTypeInfo_id(ctx context.Context, field graphql.CollectedField, obj *IntegrationKeyTypeInfo) (ret graphql.Marshaler) {
@@ -18506,6 +18778,50 @@ func (ec *executionContext) fieldContext_Mutation_deleteGQLAPIKey(ctx context.Co
 	}()
 	ctx = graphql.WithFieldContext(ctx, fc)
 	if fc.Args, err = ec.field_Mutation_deleteGQLAPIKey_args(ctx, field.ArgumentMap(ec.Variables)); err != nil {
+		ec.Error(ctx, err)
+		return fc, err
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _Mutation_revokeIntegrationKey(ctx context.Context, field graphql.CollectedField) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_Mutation_revokeIntegrationKey(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			fc := graphql.GetFieldContext(ctx)
+			return ec.Resolvers.Mutation().RevokeIntegrationKey(ctx, fc.Args["id"].(string))
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v bool) graphql.Marshaler {
+			return ec.marshalNBoolean2bool(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_Mutation_revokeIntegrationKey(ctx context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "Mutation",
+		Field:      field,
+		IsMethod:   true,
+		IsResolver: true,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type Boolean does not have child fields")
+		},
+	}
+	defer func() {
+		if r := recover(); r != nil {
+			err = ec.Recover(ctx, r)
+			ec.Error(ctx, err)
+		}
+	}()
+	ctx = graphql.WithFieldContext(ctx, fc)
+	if fc.Args, err = ec.field_Mutation_revokeIntegrationKey_args(ctx, field.ArgumentMap(ec.Variables)); err != nil {
 		ec.Error(ctx, err)
 		return fc, err
 	}
@@ -29749,7 +30065,7 @@ func (ec *executionContext) unmarshalInputCreateIntegrationKeyInput(ctx context.
 		asMap[k] = v
 	}
 
-	fieldsInOrder := [...]string{"serviceID", "type", "name", "externalSystemName"}
+	fieldsInOrder := [...]string{"serviceID", "type", "name", "lifetimeDays", "externalSystemName"}
 	for _, k := range fieldsInOrder {
 		v, ok := asMap[k]
 		if !ok {
@@ -29777,6 +30093,13 @@ func (ec *executionContext) unmarshalInputCreateIntegrationKeyInput(ctx context.
 				return it, err
 			}
 			it.Name = data
+		case "lifetimeDays":
+			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("lifetimeDays"))
+			data, err := ec.unmarshalOInt2ᚖint(ctx, v)
+			if err != nil {
+				return it, err
+			}
+			it.LifetimeDays = data
 		case "externalSystemName":
 			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("externalSystemName"))
 			data, err := ec.unmarshalOString2ᚖstring(ctx, v)
@@ -37527,6 +37850,42 @@ func (ec *executionContext) _IntegrationKey(ctx context.Context, sel ast.Selecti
 			if out.Values[i] == graphql.RequiredNull {
 				atomic.AddUint32(&out.Invalids, 1)
 			}
+		case "lifecycle":
+			field := field
+
+			innerFunc := func(ctx context.Context, fs *graphql.FieldSet) (res graphql.Marshaler) {
+				defer func() {
+					if r := recover(); r != nil {
+						ec.Error(ctx, ec.Recover(ctx, r))
+					}
+				}()
+				res = ec._IntegrationKey_lifecycle(ctx, field, obj)
+				if res == graphql.Null {
+					atomic.AddUint32(&fs.Invalids, 1)
+				}
+				return res
+			}
+
+			if field.Deferrable != nil {
+				dfs, ok := deferred[field.Deferrable.Label]
+				di := 0
+				if ok {
+					dfs.AddField(field)
+					di = len(dfs.Values) - 1
+				} else {
+					dfs = graphql.NewFieldSet([]graphql.CollectedField{field})
+					deferred[field.Deferrable.Label] = dfs
+				}
+				dfs.Concurrently(di, func(ctx context.Context) graphql.Marshaler {
+					return innerFunc(ctx, dfs)
+				})
+
+				// don't run the out.Concurrently() call below
+				out.Values[i] = graphql.Null
+				continue
+			}
+
+			out.Concurrently(i, func(ctx context.Context) graphql.Marshaler { return innerFunc(ctx, out) })
 		case "config":
 			field := field
 
@@ -37640,6 +37999,70 @@ func (ec *executionContext) _IntegrationKeyConnection(ctx context.Context, sel a
 			}
 		case "pageInfo":
 			out.Values[i] = ec._IntegrationKeyConnection_pageInfo(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		default:
+			panic("unknown field " + strconv.Quote(field.Name))
+		}
+	}
+	out.Dispatch(ctx)
+	if out.Invalids > 0 {
+		return graphql.Null
+	}
+
+	atomic.AddInt32(&ec.Deferred, int32(min(len(deferred), math.MaxInt32)))
+
+	for label, dfs := range deferred {
+		ec.ProcessDeferredGroup(graphql.DeferredGroup{
+			Label:    label,
+			Path:     graphql.GetPath(ctx),
+			FieldSet: dfs,
+			Context:  ctx,
+		})
+	}
+
+	return out
+}
+
+var integrationKeyLifecycleImplementors = []string{"IntegrationKeyLifecycle"}
+
+func (ec *executionContext) _IntegrationKeyLifecycle(ctx context.Context, sel ast.SelectionSet, obj *IntegrationKeyLifecycle) graphql.Marshaler {
+	fields := graphql.CollectFields(ec.OperationContext, sel, integrationKeyLifecycleImplementors)
+
+	out := graphql.NewFieldSet(fields)
+	deferred := make(map[string]*graphql.FieldSet)
+	for i, field := range fields {
+		switch field.Name {
+		case "__typename":
+			out.Values[i] = graphql.MarshalString("IntegrationKeyLifecycle")
+		case "createdAt":
+			out.Values[i] = ec._IntegrationKeyLifecycle_createdAt(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "expiresAt":
+			out.Values[i] = ec._IntegrationKeyLifecycle_expiresAt(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "revokedAt":
+			out.Values[i] = ec._IntegrationKeyLifecycle_revokedAt(ctx, field, obj)
+			if out.Values[i] == graphql.RequiredNull {
+				out.Invalids++
+			}
+		case "lastUsedAt":
+			out.Values[i] = ec._IntegrationKeyLifecycle_lastUsedAt(ctx, field, obj)
+			if out.Values[i] == graphql.RequiredNull {
+				out.Invalids++
+			}
+		case "remainingSeconds":
+			out.Values[i] = ec._IntegrationKeyLifecycle_remainingSeconds(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "status":
+			out.Values[i] = ec._IntegrationKeyLifecycle_status(ctx, field, obj)
 			if out.Values[i] == graphql.Null {
 				out.Invalids++
 			}
@@ -38555,6 +38978,13 @@ func (ec *executionContext) _Mutation(ctx context.Context, sel ast.SelectionSet)
 		case "deleteGQLAPIKey":
 			out.Values[i] = ec.OperationContext.RootResolverMiddleware(innerCtx, func(ctx context.Context) (res graphql.Marshaler) {
 				return ec._Mutation_deleteGQLAPIKey(ctx, field)
+			})
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "revokeIntegrationKey":
+			out.Values[i] = ec.OperationContext.RootResolverMiddleware(innerCtx, func(ctx context.Context) (res graphql.Marshaler) {
+				return ec._Mutation_revokeIntegrationKey(ctx, field)
 			})
 			if out.Values[i] == graphql.Null {
 				out.Invalids++
@@ -46509,6 +46939,30 @@ func (ec *executionContext) marshalNIntegrationKeyConnection2ᚖgithubᚗcomᚋt
 		return graphql.Null
 	}
 	return ec._IntegrationKeyConnection(ctx, sel, v)
+}
+
+func (ec *executionContext) marshalNIntegrationKeyLifecycle2githubᚗcomᚋtargetᚋgoalertᚋgraphql2ᚐIntegrationKeyLifecycle(ctx context.Context, sel ast.SelectionSet, v IntegrationKeyLifecycle) graphql.Marshaler {
+	return ec._IntegrationKeyLifecycle(ctx, sel, &v)
+}
+
+func (ec *executionContext) marshalNIntegrationKeyLifecycle2ᚖgithubᚗcomᚋtargetᚋgoalertᚋgraphql2ᚐIntegrationKeyLifecycle(ctx context.Context, sel ast.SelectionSet, v *IntegrationKeyLifecycle) graphql.Marshaler {
+	if v == nil {
+		if !graphql.HasFieldError(ctx, graphql.GetFieldContext(ctx)) {
+			graphql.AddErrorf(ctx, "the requested element is null which the schema does not allow")
+		}
+		return graphql.Null
+	}
+	return ec._IntegrationKeyLifecycle(ctx, sel, v)
+}
+
+func (ec *executionContext) unmarshalNIntegrationKeyLifecycleStatus2githubᚗcomᚋtargetᚋgoalertᚋgraphql2ᚐIntegrationKeyLifecycleStatus(ctx context.Context, v any) (IntegrationKeyLifecycleStatus, error) {
+	var res IntegrationKeyLifecycleStatus
+	err := res.UnmarshalGQL(v)
+	return res, graphql.ErrorOnPath(ctx, err)
+}
+
+func (ec *executionContext) marshalNIntegrationKeyLifecycleStatus2githubᚗcomᚋtargetᚋgoalertᚋgraphql2ᚐIntegrationKeyLifecycleStatus(ctx context.Context, sel ast.SelectionSet, v IntegrationKeyLifecycleStatus) graphql.Marshaler {
+	return v
 }
 
 func (ec *executionContext) unmarshalNIntegrationKeyType2githubᚗcomᚋtargetᚋgoalertᚋgraphql2ᚐIntegrationKeyType(ctx context.Context, v any) (IntegrationKeyType, error) {

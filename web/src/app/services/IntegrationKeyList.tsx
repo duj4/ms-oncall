@@ -1,4 +1,4 @@
-import React, { Suspense, useState, useMemo } from 'react'
+import React, { Suspense, useState, useMemo, useEffect } from 'react'
 import { gql, useQuery } from 'urql'
 import Button from '@mui/material/Button'
 import Grid from '@mui/material/Grid'
@@ -9,6 +9,8 @@ import IconButton from '@mui/material/IconButton'
 import { Trash } from '../icons'
 import IntegrationKeyCreateDialog from './IntegrationKeyCreateDialog'
 import IntegrationKeyDeleteDialog from './IntegrationKeyDeleteDialog'
+import IntegrationKeyLifecycleDetails from './IntegrationKeyLifecycleDetails'
+import IntegrationKeyRevokeDialog from './IntegrationKeyRevokeDialog'
 import CopyText from '../util/CopyText'
 import AppLink from '../util/AppLink'
 import { useIsWidthDown } from '../util/useWidth'
@@ -40,6 +42,13 @@ export const integrationKeyListQuery = gql`
         name
         href
         externalSystemName
+        lifecycle {
+          createdAt
+          expiresAt
+          status
+          remainingSeconds
+          lastUsedAt
+        }
       }
     }
   }
@@ -110,6 +119,11 @@ export default function IntegrationKeyList(props: {
     serviceID: string
     scopeKey: string
   } | null>(null)
+  const [revokeSelection, setRevokeSelection] = useState<{
+    id: string
+    serviceID: string
+    scopeKey: string
+  } | null>(null)
   const queryContext = useMemo(() => ({ suspense: false }), [])
 
   const [{ fetching, error, data }, refresh] = useQuery({
@@ -117,6 +131,12 @@ export default function IntegrationKeyList(props: {
     variables: { serviceID: props.serviceID },
     context: queryContext,
   })
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      refresh({ requestPolicy: 'network-only' })
+    }, 60_000)
+    return () => window.clearInterval(timer)
+  }, [refresh])
   const types = useFeatures().integrationKeyTypes
   const typeLabel = (type: string): string =>
     types.find((t) => t.id === type)?.label || type
@@ -158,7 +178,13 @@ export default function IntegrationKeyList(props: {
       </React.Fragment>
     )
 
-  const uikActions = (key: IntegrationKey): React.ReactNode => {
+  const keyToRevoke =
+    revokeSelection?.serviceID === props.serviceID &&
+    revokeSelection.scopeKey === scopeKey
+      ? keys.find((key) => key.id === revokeSelection.id)
+      : undefined
+
+  const keyActions = (key: IntegrationKey): React.ReactNode => {
     return (
       <Grid container spacing={2} alignItems='center' wrap='nowrap'>
         {key.type === 'universal' && (
@@ -172,6 +198,21 @@ export default function IntegrationKeyList(props: {
                 Manage
               </Button>
             </AppLink>
+          </Grid>
+        )}
+        {key.lifecycle && key.lifecycle.status !== 'revoked' && (
+          <Grid item>
+            <Button
+              onClick={() =>
+                setRevokeSelection({
+                  id: key.id,
+                  serviceID: props.serviceID,
+                  scopeKey,
+                })
+              }
+            >
+              Revoke
+            </Button>
           </Grid>
         )}
         <Grid item>
@@ -203,14 +244,18 @@ export default function IntegrationKeyList(props: {
         key={key.id}
         title={key.name}
         subText={
-          <IntegrationKeyDetails
-            key={key.id}
-            href={key.href}
-            label={typeLabel(key.type)}
-            type={key.type}
-          />
+          <React.Fragment>
+            <IntegrationKeyDetails
+              href={key.href}
+              label={typeLabel(key.type)}
+              type={key.type}
+            />
+            {key.lifecycle && (
+              <IntegrationKeyLifecycleDetails lifecycle={key.lifecycle} />
+            )}
+          </React.Fragment>
         }
-        action={uikActions(key)}
+        action={keyActions(key)}
       />
     ))
 
@@ -222,14 +267,33 @@ export default function IntegrationKeyList(props: {
       <CompListItemText
         key={key.id}
         title={key.name}
-        subText={<Chip label={key.externalSystemName} sx={{ mt: 1 }} />}
-        action={uikActions(key)}
+        subText={
+          <React.Fragment>
+            <Chip label={key.externalSystemName} sx={{ mt: 1 }} />
+            {key.lifecycle && (
+              <IntegrationKeyLifecycleDetails lifecycle={key.lifecycle} />
+            )}
+          </React.Fragment>
+        }
+        action={keyActions(key)}
       />
     ))
 
   return (
     <React.Fragment>
       {deleteDialog}
+      {keyToRevoke && (
+        <IntegrationKeyRevokeDialog
+          key={keyToRevoke.id}
+          keyID={keyToRevoke.id}
+          name={keyToRevoke.name}
+          onClose={() => setRevokeSelection(null)}
+          onSuccess={() => {
+            setRevokeSelection(null)
+            refresh({ requestPolicy: 'network-only' })
+          }}
+        />
+      )}
       <Grid item xs={12} className={classes.spacing}>
         <Card>
           <CardContent>

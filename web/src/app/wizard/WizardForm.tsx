@@ -16,6 +16,7 @@ import { useIsWidthDown } from '../util/useWidth'
 import MaterialSelect from '../selection/MaterialSelect'
 import { useFeatures } from '../util/RequireConfig'
 import { RotationType } from '../../schema'
+import IntegrationKeyLifetimeField from '../services/IntegrationKeyLifetimeField'
 
 const useStyles = makeStyles({
   fieldItem: {
@@ -50,6 +51,7 @@ export interface WizardFormValue {
   secondarySchedule: WizardFormSchedule
   delayMinutes: number
   repeat: string
+  lifetimeDays?: number
   key: {
     label: string
     value: string
@@ -210,6 +212,12 @@ export default function WizardForm(props: WizardFormProps): React.JSX.Element {
               label: k.name,
               value: k.id,
             }))}
+          />
+        </Grid>
+        <Grid item xs={12} className={classes.fieldItem}>
+          <IntegrationKeyLifetimeField
+            days={value.lifetimeDays}
+            onChange={(lifetimeDays) => onChange({ ...value, lifetimeDays })}
           />
         </Grid>
       </Grid>

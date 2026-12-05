@@ -22,8 +22,8 @@ func TestIntegrationKeySearchAuthorityIsNotCursorState(t *testing.T) {
 	require.Contains(t, query, "s.organization_id =")
 	require.NotContains(t, query, "key.type IN")
 	require.NotRegexp(t, `[^:]:[a-zA-Z]`, query)
-	require.Contains(t, query, "AND (lower(key.name), key.id) >")
-	require.Contains(t, query, "ORDER BY lower(key.name), key.id")
+	require.Contains(t, query, "AND (lower(key.name), key.audit_resource_id) >")
+	require.Contains(t, query, "ORDER BY lower(key.name), key.audit_resource_id")
 }
 
 func TestIntegrationKeySearchPlatformTargetsBeforeLimit(t *testing.T) {

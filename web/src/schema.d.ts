@@ -277,6 +277,7 @@ export interface CreateHeartbeatMonitorInput {
 
 export interface CreateIntegrationKeyInput {
   externalSystemName?: null | string
+  lifetimeDays?: null | number
   name: string
   serviceID?: null | string
   type: IntegrationKeyType
@@ -753,6 +754,7 @@ export interface IntegrationKey {
   externalSystemName?: null | string
   href: string
   id: string
+  lifecycle: IntegrationKeyLifecycle
   name: string
   serviceID: string
   tokenInfo: TokenInfo
@@ -763,6 +765,21 @@ export interface IntegrationKeyConnection {
   nodes: IntegrationKey[]
   pageInfo: PageInfo
 }
+
+export interface IntegrationKeyLifecycle {
+  createdAt: ISOTimestamp
+  expiresAt: ISOTimestamp
+  lastUsedAt?: null | ISOTimestamp
+  remainingSeconds: number
+  revokedAt?: null | ISOTimestamp
+  status: IntegrationKeyLifecycleStatus
+}
+
+export type IntegrationKeyLifecycleStatus =
+  | 'active'
+  | 'expired'
+  | 'expiring'
+  | 'revoked'
 
 export interface IntegrationKeySearchOptions {
   after?: null | string
@@ -910,6 +927,7 @@ export interface Mutation {
   linkAccount: boolean
   promoteSecondaryToken: boolean
   reEncryptKeyringsAndConfig: boolean
+  revokeIntegrationKey: boolean
   sendContactMethodVerification: boolean
   sendSignal: boolean
   setAlertNoiseReason: boolean

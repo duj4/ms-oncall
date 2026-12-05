@@ -1,0 +1,25 @@
+extend type IntegrationKey {
+  """Lifecycle state as observed by the database."""
+  lifecycle: IntegrationKeyLifecycle! @goField(forceResolver: true)
+}
+
+type IntegrationKeyLifecycle {
+  createdAt: ISOTimestamp!
+  expiresAt: ISOTimestamp!
+  revokedAt: ISOTimestamp
+  lastUsedAt: ISOTimestamp
+  remainingSeconds: Int!
+  status: IntegrationKeyLifecycleStatus!
+}
+
+enum IntegrationKeyLifecycleStatus {
+  active
+  expiring
+  expired
+  revoked
+}
+
+extend type Mutation {
+  """Permanently disable an integration key without deleting its configuration."""
+  revokeIntegrationKey(id: ID!): Boolean!
+}

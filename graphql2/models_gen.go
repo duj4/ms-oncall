@@ -248,6 +248,8 @@ type CreateIntegrationKeyInput struct {
 	ServiceID *string            `json:"serviceID,omitempty"`
 	Type      IntegrationKeyType `json:"type"`
 	Name      string             `json:"name"`
+	// Whole 24-hour days, from 1 to 180. Defaults to 90.
+	LifetimeDays *int `json:"lifetimeDays,omitempty"`
 	// Name of the external system this key is managed by.
 	ExternalSystemName *string `json:"externalSystemName,omitempty"`
 }
@@ -586,6 +588,15 @@ type GQLAPIKeyUsage struct {
 type IntegrationKeyConnection struct {
 	Nodes    []integrationkey.IntegrationKey `json:"nodes"`
 	PageInfo *PageInfo                       `json:"pageInfo"`
+}
+
+type IntegrationKeyLifecycle struct {
+	CreatedAt        time.Time                     `json:"createdAt"`
+	ExpiresAt        time.Time                     `json:"expiresAt"`
+	RevokedAt        *time.Time                    `json:"revokedAt,omitempty"`
+	LastUsedAt       *time.Time                    `json:"lastUsedAt,omitempty"`
+	RemainingSeconds int                           `json:"remainingSeconds"`
+	Status           IntegrationKeyLifecycleStatus `json:"status"`
 }
 
 type IntegrationKeySearchOptions struct {
@@ -1700,6 +1711,65 @@ func (e *ErrorCode) UnmarshalJSON(b []byte) error {
 }
 
 func (e ErrorCode) MarshalJSON() ([]byte, error) {
+	var buf bytes.Buffer
+	e.MarshalGQL(&buf)
+	return buf.Bytes(), nil
+}
+
+type IntegrationKeyLifecycleStatus string
+
+const (
+	IntegrationKeyLifecycleStatusActive   IntegrationKeyLifecycleStatus = "active"
+	IntegrationKeyLifecycleStatusExpiring IntegrationKeyLifecycleStatus = "expiring"
+	IntegrationKeyLifecycleStatusExpired  IntegrationKeyLifecycleStatus = "expired"
+	IntegrationKeyLifecycleStatusRevoked  IntegrationKeyLifecycleStatus = "revoked"
+)
+
+var AllIntegrationKeyLifecycleStatus = []IntegrationKeyLifecycleStatus{
+	IntegrationKeyLifecycleStatusActive,
+	IntegrationKeyLifecycleStatusExpiring,
+	IntegrationKeyLifecycleStatusExpired,
+	IntegrationKeyLifecycleStatusRevoked,
+}
+
+func (e IntegrationKeyLifecycleStatus) IsValid() bool {
+	switch e {
+	case IntegrationKeyLifecycleStatusActive, IntegrationKeyLifecycleStatusExpiring, IntegrationKeyLifecycleStatusExpired, IntegrationKeyLifecycleStatusRevoked:
+		return true
+	}
+	return false
+}
+
+func (e IntegrationKeyLifecycleStatus) String() string {
+	return string(e)
+}
+
+func (e *IntegrationKeyLifecycleStatus) UnmarshalGQL(v any) error {
+	str, ok := v.(string)
+	if !ok {
+		return fmt.Errorf("enums must be strings")
+	}
+
+	*e = IntegrationKeyLifecycleStatus(str)
+	if !e.IsValid() {
+		return fmt.Errorf("%s is not a valid IntegrationKeyLifecycleStatus", str)
+	}
+	return nil
+}
+
+func (e IntegrationKeyLifecycleStatus) MarshalGQL(w io.Writer) {
+	fmt.Fprint(w, strconv.Quote(e.String()))
+}
+
+func (e *IntegrationKeyLifecycleStatus) UnmarshalJSON(b []byte) error {
+	s, err := strconv.Unquote(string(b))
+	if err != nil {
+		return err
+	}
+	return e.UnmarshalGQL(s)
+}
+
+func (e IntegrationKeyLifecycleStatus) MarshalJSON() ([]byte, error) {
 	var buf bytes.Buffer
 	e.MarshalGQL(&buf)
 	return buf.Bytes(), nil

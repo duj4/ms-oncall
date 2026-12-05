@@ -1026,6 +1026,36 @@ type AuthSubject struct {
 	UserID     uuid.UUID
 }
 
+type AuthSubjectDeleteAuditEvent struct {
+	ActorID              uuid.NullUUID
+	ActorKind            string
+	AttemptID            uuid.UUID
+	AuthorityRole        string
+	AuthoritySource      string
+	BeforeContext        json.RawMessage
+	Cause                string
+	DeletionMechanism    string
+	EventID              uuid.UUID
+	ExecutionID          uuid.UUID
+	HomeOrganizationID   uuid.NullUUID
+	OccurredAt           time.Time
+	Operation            string
+	OrganizationRole     string
+	Outcome              string
+	ParentCmID           uuid.NullUUID
+	Provenance           string
+	ReasonCode           string
+	RecordKind           string
+	RecordedAt           time.Time
+	RequestID            uuid.UUID
+	RootID               sql.NullInt64
+	RootOwnerUserID      uuid.NullUUID
+	RootType             string
+	SchemaVersion        int16
+	TargetOrgResolution  string
+	TargetOrganizationID uuid.NullUUID
+}
+
 type AuthUserSession struct {
 	AuditResourceID        uuid.UUID
 	CreatedAt              time.Time
@@ -1097,6 +1127,36 @@ type EscalationPolicyAction struct {
 	UserID                 uuid.NullUUID
 }
 
+type EscalationPolicyDeleteAuditEvent struct {
+	ActorID              uuid.NullUUID
+	ActorKind            string
+	AttemptID            uuid.UUID
+	AuthorityRole        string
+	AuthoritySource      string
+	Cause                sql.NullString
+	DeletionMechanism    sql.NullString
+	Effects              json.RawMessage
+	EffectsVersion       int16
+	EventID              uuid.UUID
+	ExecutionID          uuid.UUID
+	HomeOrganizationID   uuid.NullUUID
+	OccurredAt           time.Time
+	Operation            string
+	OrganizationRole     string
+	Outcome              string
+	ParentPolicyID       uuid.NullUUID
+	Provenance           sql.NullString
+	ReasonCode           string
+	RecordKind           string
+	RecordedAt           time.Time
+	RequestID            uuid.UUID
+	RootID               uuid.NullUUID
+	RootType             string
+	SchemaVersion        int16
+	TargetOrgResolution  string
+	TargetOrganizationID uuid.NullUUID
+}
+
 type EscalationPolicyState struct {
 	AlertID                    int64
 	EscalationPolicyID         uuid.UUID
@@ -1130,6 +1190,7 @@ type GlobalRootCreateAuditEvent struct {
 	Operation            sql.NullString
 	OrganizationRole     string
 	Outcome              string
+	ParentStepID         uuid.NullUUID
 	ReasonCode           string
 	RecordedAt           time.Time
 	RequestID            uuid.UUID
@@ -1179,11 +1240,42 @@ type HeartbeatMonitor struct {
 
 type IntegrationKey struct {
 	AuditResourceID    uuid.UUID
+	CreatedAt          time.Time
+	ExpiresAt          time.Time
 	ExternalSystemName sql.NullString
 	ID                 uuid.UUID
 	Name               string
+	RevokedAt          sql.NullTime
 	ServiceID          uuid.UUID
 	Type               EnumIntegrationKeysType
+}
+
+type IntegrationKeyDeleteAuditEvent struct {
+	ActorID              uuid.NullUUID
+	ActorKind            string
+	AttemptID            uuid.UUID
+	AuthorityRole        string
+	AuthoritySource      string
+	Cause                sql.NullString
+	DeletionMechanism    sql.NullString
+	EventID              uuid.UUID
+	ExecutionID          uuid.UUID
+	HomeOrganizationID   uuid.NullUUID
+	OccurredAt           time.Time
+	Operation            string
+	OrganizationRole     string
+	Outcome              string
+	ParentServiceID      uuid.NullUUID
+	Provenance           sql.NullString
+	ReasonCode           string
+	RecordKind           string
+	RecordedAt           time.Time
+	RequestID            uuid.UUID
+	RootResourceID       uuid.NullUUID
+	RootType             string
+	SchemaVersion        int16
+	TargetOrgResolution  string
+	TargetOrganizationID uuid.NullUUID
 }
 
 type Keyring struct {
@@ -1317,6 +1409,32 @@ type PgStatActivity struct {
 	ApplicationName sql.NullString
 }
 
+type ProductAuditEvent struct {
+	ActorHomeOrganizationID uuid.NullUUID
+	ActorID                 uuid.NullUUID
+	ActorKind               string
+	AttemptID               uuid.UUID
+	AuthorityRole           string
+	AuthoritySource         string
+	EventID                 uuid.UUID
+	FieldMask               int32
+	OccurredAt              time.Time
+	Operation               string
+	OrganizationRole        string
+	Outcome                 string
+	ParentID                uuid.NullUUID
+	ReasonCode              string
+	RecordedAt              time.Time
+	RelatedID               uuid.NullUUID
+	RelatedType             sql.NullString
+	RequestID               uuid.UUID
+	ResourceVersion         sql.NullInt32
+	TargetID                uuid.NullUUID
+	TargetOrganizationID    uuid.NullUUID
+	TargetOwnerID           uuid.NullUUID
+	TargetSequenceID        sql.NullInt64
+}
+
 type RegionID struct {
 	ID   int32
 	Name string
@@ -1425,12 +1543,89 @@ type ScheduleDatum struct {
 	ScheduleID    uuid.UUID
 }
 
+type ScheduleJsonUpdateAuditEvent struct {
+	ActorID            uuid.NullUUID
+	ActorKind          string
+	AfterCoverage      json.RawMessage
+	AttemptID          uuid.UUID
+	AuthorityRole      string
+	AuthoritySource    string
+	BeforeCoverage     json.RawMessage
+	EffectCount        int32
+	Effects            json.RawMessage
+	EnvelopeID         int64
+	EventID            uuid.UUID
+	HomeOrganizationID uuid.NullUUID
+	OccurredAt         time.Time
+	Operation          string
+	OrganizationID     uuid.UUID
+	OrganizationRole   string
+	RequestID          uuid.UUID
+	RootType           string
+	ScheduleID         uuid.UUID
+	SchemaVersion      int16
+	UpdateMode         string
+}
+
 type ScheduleOnCallUser struct {
 	EndTime    sql.NullTime
 	ID         int64
 	ScheduleID uuid.UUID
 	StartTime  time.Time
 	UserID     uuid.UUID
+}
+
+type ScheduleOncallUpdateAuditEvent struct {
+	ActorID            uuid.NullUUID
+	ActorKind          string
+	AfterRules         json.RawMessage
+	AttemptID          uuid.UUID
+	AuthorityRole      string
+	AuthoritySource    string
+	BeforeRules        json.RawMessage
+	EffectCount        int32
+	Effects            json.RawMessage
+	EnvelopeID         int64
+	EventID            uuid.UUID
+	HomeOrganizationID uuid.NullUUID
+	OccurredAt         time.Time
+	Operation          string
+	OrganizationID     uuid.UUID
+	OrganizationRole   string
+	RequestID          uuid.UUID
+	RootType           string
+	ScheduleID         uuid.UUID
+	SchemaVersion      int16
+}
+
+type ScheduleRotationDeleteAuditEvent struct {
+	ActorID              uuid.NullUUID
+	ActorKind            string
+	AttemptID            uuid.UUID
+	AuthorityRole        string
+	AuthoritySource      string
+	BeforeState          json.RawMessage
+	Cause                sql.NullString
+	DeletionMechanism    sql.NullString
+	Effects              json.RawMessage
+	EffectsVersion       int16
+	EventID              uuid.UUID
+	ExecutionID          uuid.UUID
+	HomeOrganizationID   uuid.NullUUID
+	OccurredAt           time.Time
+	Operation            string
+	OrganizationRole     string
+	Outcome              string
+	Provenance           sql.NullString
+	ReasonCode           string
+	RecordKind           string
+	RecordedAt           time.Time
+	RequestID            uuid.UUID
+	RootID               uuid.NullUUID
+	RootType             string
+	SchemaVersion        int16
+	TargetOrgResolution  string
+	TargetOrganizationID uuid.NullUUID
 }
 
 type ScheduleRotationUpdateAuditEvent struct {
@@ -1622,6 +1817,8 @@ type UserCmnrDeleteAuditEvent struct {
 	AuthorityRole         string
 	AuthoritySource       string
 	CauseEventID          uuid.NullUUID
+	CauseRootID           uuid.NullUUID
+	CauseRootType         sql.NullString
 	DeletionMechanism     sql.NullString
 	Effects               json.RawMessage
 	EventID               uuid.UUID
@@ -1645,6 +1842,7 @@ type UserCmnrDeleteAuditEvent struct {
 	SchemaVersion         int16
 	TargetOrgResolution   string
 	TargetOrganizationID  uuid.NullUUID
+	UserCauseWitness      pqtype.NullRawMessage
 }
 
 type UserContactMethod struct {
@@ -1660,6 +1858,50 @@ type UserContactMethod struct {
 	Type                EnumUserContactMethodType
 	UserID              uuid.UUID
 	Value               string
+}
+
+type UserDeleteAuditEffect struct {
+	DeclaredEffectCount int64
+	EffectID            uuid.UUID
+	EffectOrdinal       int64
+	EventID             uuid.UUID
+	Payload             json.RawMessage
+	ResourceKey         string
+	ResourceType        string
+	TransitionSlot      string
+}
+
+type UserDeleteAuditEvent struct {
+	ActorID               uuid.NullUUID
+	ActorKind             string
+	AttemptID             uuid.UUID
+	AuthorityRole         string
+	AuthoritySource       string
+	BeforeContext         json.RawMessage
+	Cause                 string
+	DeletionMechanism     string
+	EffectCount           int64
+	EffectJsonBytes       int64
+	EventID               uuid.UUID
+	ExecutionID           uuid.UUID
+	HomeOrganizationID    uuid.NullUUID
+	Manifest              json.RawMessage
+	OccurredAt            time.Time
+	Operation             string
+	OrganizationRole      string
+	Outcome               string
+	Provenance            string
+	ReasonCode            string
+	RecordKind            string
+	RecordedAt            time.Time
+	RelatedExplicitEvents json.RawMessage
+	RequestID             uuid.UUID
+	RootID                uuid.NullUUID
+	RootOrdinal           sql.NullInt32
+	RootType              string
+	SchemaVersion         int16
+	TargetOrgResolution   string
+	TargetOrganizationID  uuid.NullUUID
 }
 
 type UserFavorite struct {
@@ -1699,6 +1941,72 @@ type UserOverride struct {
 	RemoveUserID  uuid.NullUUID
 	StartTime     time.Time
 	TgtScheduleID uuid.UUID
+}
+
+type UserOverrideDeleteAuditEvent struct {
+	ActorID              uuid.NullUUID
+	ActorKind            string
+	AttemptID            uuid.UUID
+	AuthorityRole        string
+	AuthoritySource      string
+	BeforeContext        json.RawMessage
+	Cause                sql.NullString
+	DeletionMechanism    sql.NullString
+	Effects              json.RawMessage
+	EventID              uuid.UUID
+	ExecutionID          uuid.UUID
+	HomeOrganizationID   uuid.NullUUID
+	OccurredAt           time.Time
+	Operation            string
+	OrganizationRole     string
+	Outcome              string
+	ParentScheduleID     uuid.NullUUID
+	Provenance           sql.NullString
+	ReasonCode           string
+	RecordKind           string
+	RecordedAt           time.Time
+	RequestID            uuid.UUID
+	RootID               uuid.NullUUID
+	RootType             string
+	SchemaVersion        int16
+	TargetOrgResolution  string
+	TargetOrganizationID uuid.NullUUID
+}
+
+type UserSessionRevokeAuditDetail struct {
+	Cause                string
+	DeletionMechanism    string
+	EffectOrdinal        int64
+	EventID              uuid.UUID
+	Provenance           string
+	SessionAuditID       uuid.UUID
+	TargetOrgResolution  string
+	TargetOrganizationID uuid.NullUUID
+	TargetUserID         uuid.NullUUID
+}
+
+type UserSessionRevokeAuditEvent struct {
+	ActorID            uuid.NullUUID
+	ActorKind          string
+	AffectedCount      int64
+	AttemptID          uuid.UUID
+	AuthorityRole      string
+	AuthoritySource    string
+	EventID            uuid.UUID
+	ExecutionID        uuid.UUID
+	HomeOrganizationID uuid.NullUUID
+	InitiatorKind      string
+	InitiatorUserID    uuid.NullUUID
+	OccurredAt         time.Time
+	Operation          string
+	OrganizationRole   string
+	Outcome            string
+	ReasonCode         string
+	RecordKind         string
+	RecordedAt         time.Time
+	RequestID          uuid.UUID
+	SchemaVersion      int16
+	SelectionMode      string
 }
 
 type UserSlackDatum struct {

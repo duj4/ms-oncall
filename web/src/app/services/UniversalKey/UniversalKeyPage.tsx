@@ -1,4 +1,4 @@
-import React, { useState } from 'react'
+import React, { useEffect, useState } from 'react'
 import { gql, useQuery } from 'urql'
 import { Redirect } from 'wouter'
 import { GenericError, ObjectNotFound } from '../../error-pages'
@@ -11,6 +11,7 @@ import PromoteTokenDialog from './PromoteTokenDialog'
 import DeleteSecondaryTokenDialog from './DeleteSecondaryTokenDialog'
 import UniversalKeyDefaultActions from './UniversalKeyDefaultActions'
 import { Alert, Grid } from '@mui/material'
+import IntegrationKeyLifecycleDetails from '../IntegrationKeyLifecycleDetails'
 
 interface UniversalKeyPageProps {
   serviceID: string
@@ -25,6 +26,13 @@ const query = gql`
       serviceID
       externalSystemName
       href
+      lifecycle {
+        createdAt
+        expiresAt
+        status
+        remainingSeconds
+        lastUsedAt
+      }
       tokenInfo {
         primaryHint
         secondaryHint
@@ -44,7 +52,7 @@ export default function UniversalKeyPage(
   const [promoteDialogOpen, setPromoteDialogOpen] = useState(false)
   const [deleteDialogOpen, setDeleteDialogOpen] = useState(false)
 
-  const [q] = useQuery<{
+  const [q, refresh] = useQuery<{
     integrationKey: IntegrationKey
     service: Service
   }>({
@@ -54,6 +62,13 @@ export default function UniversalKeyPage(
       serviceID: props.serviceID,
     },
   })
+
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      refresh({ requestPolicy: 'network-only' })
+    }, 60_000)
+    return () => window.clearInterval(timer)
+  }, [refresh])
 
   // Redirect to the correct service if the key is not in the service
   if (q.data?.integrationKey.serviceID !== props.serviceID) {
@@ -92,7 +107,21 @@ _**Note:** Replace <token> with a valid auth token (no brackets)._
 ${tokenInfo}
 `
 
+  const lifecycle = q.data.integrationKey.lifecycle
+  const active =
+    lifecycle.status === 'active' || lifecycle.status === 'expiring'
+
   function makeGenerateButtons(): Array<Action> {
+    if (!active) {
+      return secondaryHint
+        ? [
+            {
+              label: 'Delete Secondary Token',
+              handleOnClick: () => setDeleteDialogOpen(true),
+            },
+          ]
+        : []
+    }
     if (primaryHint && !secondaryHint) {
       return [
         {
@@ -139,6 +168,9 @@ ${tokenInfo}
         primaryActions={makeGenerateButtons()}
         pageContent={
           <Grid container spacing={2}>
+            <Grid item xs={12}>
+              <IntegrationKeyLifecycleDetails lifecycle={lifecycle} />
+            </Grid>
             <Grid item xs={12}>
               <UniversalKeyRuleList
                 serviceID={props.serviceID}

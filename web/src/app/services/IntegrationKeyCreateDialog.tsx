@@ -50,7 +50,8 @@ export default function IntegrationKeyCreateDialog(props: {
         createKey(
           { input: { serviceID, ...value } },
           { additionalTypenames: ['IntegrationKey', 'Service'] },
-        ).then(() => {
+        ).then((response) => {
+          if (response.error || !response.data?.createIntegrationKey) return
           if (value?.type === 'universal') {
             return
           }

@@ -120,10 +120,11 @@ func (s *Store) Create(ctx context.Context, dbtx gadb.DBTX, i *IntegrationKey, o
 	keyUUID := uuid.New()
 	n.ID = keyUUID.String()
 	err = gadb.New(dbtx).IntKeyCreate(ctx, gadb.IntKeyCreateParams{
-		ID:        keyUUID,
-		Name:      n.Name,
-		Type:      gadb.EnumIntegrationKeysType(n.Type),
-		ServiceID: serviceUUID,
+		ID:           keyUUID,
+		Name:         n.Name,
+		Type:         gadb.EnumIntegrationKeysType(n.Type),
+		ServiceID:    serviceUUID,
+		LifetimeDays: int32(*n.LifetimeDays),
 
 		ExternalSystemName: sql.NullString{String: n.ExternalSystemName, Valid: n.ExternalSystemName != ""},
 	})
