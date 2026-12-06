@@ -474,6 +474,16 @@ type ComplexityRoot struct {
 		PageInfo func(childComplexity int) int
 	}
 
+	IntegrationKeyExpiryRecipient struct {
+		Address func(childComplexity int) int
+		Allowed func(childComplexity int) int
+	}
+
+	IntegrationKeyExpiryRecipients struct {
+		Recipients func(childComplexity int) int
+		Revision   func(childComplexity int) int
+	}
+
 	IntegrationKeyLifecycle struct {
 		CreatedAt        func(childComplexity int) int
 		ExpiresAt        func(childComplexity int) int
@@ -574,6 +584,7 @@ type ComplexityRoot struct {
 		SetAlertNoiseReason                func(childComplexity int, input SetAlertNoiseReasonInput) int
 		SetConfig                          func(childComplexity int, input []ConfigValueInput) int
 		SetFavorite                        func(childComplexity int, input SetFavoriteInput) int
+		SetIntegrationKeyExpiryRecipients  func(childComplexity int, target IntegrationKeyExpiryRecipientTarget, revision int, addresses []string) int
 		SetLabel                           func(childComplexity int, input SetLabelInput) int
 		SetScheduleOnCallNotificationRules func(childComplexity int, input SetScheduleOnCallNotificationRulesInput) int
 		SetSystemLimits                    func(childComplexity int, input []SystemLimitInput) int
@@ -709,6 +720,7 @@ type ComplexityRoot struct {
 		GqlAPIKeys                                func(childComplexity int) int
 		HeartbeatMonitor                          func(childComplexity int, id string) int
 		IntegrationKey                            func(childComplexity int, id string) int
+		IntegrationKeyExpiryRecipients            func(childComplexity int, target IntegrationKeyExpiryRecipientTarget) int
 		IntegrationKeyTypes                       func(childComplexity int) int
 		IntegrationKeys                           func(childComplexity int, input *IntegrationKeySearchOptions) int
 		LabelKeys                                 func(childComplexity int, input *LabelKeySearchOptions) int
@@ -1177,6 +1189,7 @@ type MutationResolver interface {
 	CreateGQLAPIKey(ctx context.Context, input CreateGQLAPIKeyInput) (*CreatedGQLAPIKey, error)
 	UpdateGQLAPIKey(ctx context.Context, input UpdateGQLAPIKeyInput) (bool, error)
 	DeleteGQLAPIKey(ctx context.Context, id string) (bool, error)
+	SetIntegrationKeyExpiryRecipients(ctx context.Context, target IntegrationKeyExpiryRecipientTarget, revision int, addresses []string) (*IntegrationKeyExpiryRecipients, error)
 	RevokeIntegrationKey(ctx context.Context, id string) (bool, error)
 	SendSignal(ctx context.Context, input SendSignalInput) (bool, error)
 	UpdateKeyConfig(ctx context.Context, input UpdateKeyConfigInput) (bool, error)
@@ -1244,6 +1257,7 @@ type QueryResolver interface {
 	DestinationDisplayInfo(ctx context.Context, input gadb.DestV1) (*nfydest.DisplayInfo, error)
 	Expr(ctx context.Context) (*Expr, error)
 	GqlAPIKeys(ctx context.Context) ([]GQLAPIKey, error)
+	IntegrationKeyExpiryRecipients(ctx context.Context, target IntegrationKeyExpiryRecipientTarget) (*IntegrationKeyExpiryRecipients, error)
 	ActionInputValidate(ctx context.Context, input gadb.UIKActionV1) (bool, error)
 	PreviewUpdateEscalationPolicy(ctx context.Context, input UpdateEscalationPolicyInput) (*UpdateDeletionPreview, error)
 	PreviewUpdateEscalationPolicyStep(ctx context.Context, input UpdateEscalationPolicyStepInput) (*UpdateDeletionPreview, error)
@@ -2851,6 +2865,32 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 
 		return e.ComplexityRoot.IntegrationKeyConnection.PageInfo(childComplexity), true
 
+	case "IntegrationKeyExpiryRecipient.address":
+		if e.ComplexityRoot.IntegrationKeyExpiryRecipient.Address == nil {
+			break
+		}
+
+		return e.ComplexityRoot.IntegrationKeyExpiryRecipient.Address(childComplexity), true
+	case "IntegrationKeyExpiryRecipient.allowed":
+		if e.ComplexityRoot.IntegrationKeyExpiryRecipient.Allowed == nil {
+			break
+		}
+
+		return e.ComplexityRoot.IntegrationKeyExpiryRecipient.Allowed(childComplexity), true
+
+	case "IntegrationKeyExpiryRecipients.recipients":
+		if e.ComplexityRoot.IntegrationKeyExpiryRecipients.Recipients == nil {
+			break
+		}
+
+		return e.ComplexityRoot.IntegrationKeyExpiryRecipients.Recipients(childComplexity), true
+	case "IntegrationKeyExpiryRecipients.revision":
+		if e.ComplexityRoot.IntegrationKeyExpiryRecipients.Revision == nil {
+			break
+		}
+
+		return e.ComplexityRoot.IntegrationKeyExpiryRecipients.Revision(childComplexity), true
+
 	case "IntegrationKeyLifecycle.createdAt":
 		if e.ComplexityRoot.IntegrationKeyLifecycle.CreatedAt == nil {
 			break
@@ -3455,6 +3495,17 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 		}
 
 		return e.ComplexityRoot.Mutation.SetFavorite(childComplexity, args["input"].(SetFavoriteInput)), true
+	case "Mutation.setIntegrationKeyExpiryRecipients":
+		if e.ComplexityRoot.Mutation.SetIntegrationKeyExpiryRecipients == nil {
+			break
+		}
+
+		args, err := ec.field_Mutation_setIntegrationKeyExpiryRecipients_args(ctx, rawArgs)
+		if err != nil {
+			return 0, false
+		}
+
+		return e.ComplexityRoot.Mutation.SetIntegrationKeyExpiryRecipients(childComplexity, args["target"].(IntegrationKeyExpiryRecipientTarget), args["revision"].(int), args["addresses"].([]string)), true
 	case "Mutation.setLabel":
 		if e.ComplexityRoot.Mutation.SetLabel == nil {
 			break
@@ -4232,6 +4283,17 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 		}
 
 		return e.ComplexityRoot.Query.IntegrationKey(childComplexity, args["id"].(string)), true
+	case "Query.integrationKeyExpiryRecipients":
+		if e.ComplexityRoot.Query.IntegrationKeyExpiryRecipients == nil {
+			break
+		}
+
+		args, err := ec.field_Query_integrationKeyExpiryRecipients_args(ctx, rawArgs)
+		if err != nil {
+			return 0, false
+		}
+
+		return e.ComplexityRoot.Query.IntegrationKeyExpiryRecipients(childComplexity, args["target"].(IntegrationKeyExpiryRecipientTarget)), true
 	case "Query.integrationKeyTypes":
 		if e.ComplexityRoot.Query.IntegrationKeyTypes == nil {
 			break
@@ -5870,6 +5932,7 @@ func (e *executableSchema) Exec(ctx context.Context) graphql.ResponseHandler {
 		ec.unmarshalInputEscalationPolicySearchOptions,
 		ec.unmarshalInputExprToConditionInput,
 		ec.unmarshalInputFieldValueInput,
+		ec.unmarshalInputIntegrationKeyExpiryRecipientTarget,
 		ec.unmarshalInputIntegrationKeySearchOptions,
 		ec.unmarshalInputKeyRuleActionsInput,
 		ec.unmarshalInputKeyRuleInput,
@@ -5990,7 +6053,7 @@ func newExecutionContext(
 	}
 }
 
-//go:embed "schema.graphql" "graph/_Mutation.graphqls" "graph/_Query.graphqls" "graph/_directives.graphqls" "graph/alerts.graphqls" "graph/deletionpreview.graphqls" "graph/destinations.graphqls" "graph/errorcodes.graphqls" "graph/escalationpolicy.graphqls" "graph/expr.graphqls" "graph/gqlapikeys.graphqls" "graph/integrationKeyLifecycle.graphqls" "graph/service.graphqls" "graph/signals.graphqls" "graph/univkeys.graphqls" "graph/updatepreview.graphqls"
+//go:embed "schema.graphql" "graph/_Mutation.graphqls" "graph/_Query.graphqls" "graph/_directives.graphqls" "graph/alerts.graphqls" "graph/deletionpreview.graphqls" "graph/destinations.graphqls" "graph/errorcodes.graphqls" "graph/escalationpolicy.graphqls" "graph/expr.graphqls" "graph/gqlapikeys.graphqls" "graph/integrationKeyExpiry.graphqls" "graph/integrationKeyLifecycle.graphqls" "graph/service.graphqls" "graph/signals.graphqls" "graph/univkeys.graphqls" "graph/updatepreview.graphqls"
 var sourcesFS embed.FS
 
 func sourceData(filename string) string {
@@ -6013,6 +6076,7 @@ var sources = []*ast.Source{
 	{Name: "graph/escalationpolicy.graphqls", Input: sourceData("graph/escalationpolicy.graphqls"), BuiltIn: false},
 	{Name: "graph/expr.graphqls", Input: sourceData("graph/expr.graphqls"), BuiltIn: false},
 	{Name: "graph/gqlapikeys.graphqls", Input: sourceData("graph/gqlapikeys.graphqls"), BuiltIn: false},
+	{Name: "graph/integrationKeyExpiry.graphqls", Input: sourceData("graph/integrationKeyExpiry.graphqls"), BuiltIn: false},
 	{Name: "graph/integrationKeyLifecycle.graphqls", Input: sourceData("graph/integrationKeyLifecycle.graphqls"), BuiltIn: false},
 	{Name: "graph/service.graphqls", Input: sourceData("graph/service.graphqls"), BuiltIn: false},
 	{Name: "graph/signals.graphqls", Input: sourceData("graph/signals.graphqls"), BuiltIn: false},
@@ -6761,6 +6825,26 @@ func (ec *executionContext) childFields_IntegrationKeyConnection(ctx context.Con
 		return ec.fieldContext_IntegrationKeyConnection_pageInfo(ctx, field)
 	}
 	return nil, fmt.Errorf("no field named %q was found under type IntegrationKeyConnection", field.Name)
+}
+
+func (ec *executionContext) childFields_IntegrationKeyExpiryRecipient(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+	switch field.Name {
+	case "address":
+		return ec.fieldContext_IntegrationKeyExpiryRecipient_address(ctx, field)
+	case "allowed":
+		return ec.fieldContext_IntegrationKeyExpiryRecipient_allowed(ctx, field)
+	}
+	return nil, fmt.Errorf("no field named %q was found under type IntegrationKeyExpiryRecipient", field.Name)
+}
+
+func (ec *executionContext) childFields_IntegrationKeyExpiryRecipients(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+	switch field.Name {
+	case "revision":
+		return ec.fieldContext_IntegrationKeyExpiryRecipients_revision(ctx, field)
+	case "recipients":
+		return ec.fieldContext_IntegrationKeyExpiryRecipients_recipients(ctx, field)
+	}
+	return nil, fmt.Errorf("no field named %q was found under type IntegrationKeyExpiryRecipients", field.Name)
 }
 
 func (ec *executionContext) childFields_IntegrationKeyLifecycle(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
@@ -8351,6 +8435,36 @@ func (ec *executionContext) field_Mutation_setFavorite_args(ctx context.Context,
 	return args, nil
 }
 
+func (ec *executionContext) field_Mutation_setIntegrationKeyExpiryRecipients_args(ctx context.Context, rawArgs map[string]any) (map[string]any, error) {
+	var err error
+	args := map[string]any{}
+	arg0, err := graphql.ProcessArgField(ctx, rawArgs, "target",
+		func(ctx context.Context, v any) (IntegrationKeyExpiryRecipientTarget, error) {
+			return ec.unmarshalNIntegrationKeyExpiryRecipientTarget2githubᚗcomᚋtargetᚋgoalertᚋgraphql2ᚐIntegrationKeyExpiryRecipientTarget(ctx, v)
+		})
+	if err != nil {
+		return nil, err
+	}
+	args["target"] = arg0
+	arg1, err := graphql.ProcessArgField(ctx, rawArgs, "revision",
+		func(ctx context.Context, v any) (int, error) {
+			return ec.unmarshalNInt2int(ctx, v)
+		})
+	if err != nil {
+		return nil, err
+	}
+	args["revision"] = arg1
+	arg2, err := graphql.ProcessArgField(ctx, rawArgs, "addresses",
+		func(ctx context.Context, v any) ([]string, error) {
+			return ec.unmarshalNString2ᚕstringᚄ(ctx, v)
+		})
+	if err != nil {
+		return nil, err
+	}
+	args["addresses"] = arg2
+	return args, nil
+}
+
 func (ec *executionContext) field_Mutation_setLabel_args(ctx context.Context, rawArgs map[string]any) (map[string]any, error) {
 	var err error
 	args := map[string]any{}
@@ -8954,6 +9068,20 @@ func (ec *executionContext) field_Query_heartbeatMonitor_args(ctx context.Contex
 		return nil, err
 	}
 	args["id"] = arg0
+	return args, nil
+}
+
+func (ec *executionContext) field_Query_integrationKeyExpiryRecipients_args(ctx context.Context, rawArgs map[string]any) (map[string]any, error) {
+	var err error
+	args := map[string]any{}
+	arg0, err := graphql.ProcessArgField(ctx, rawArgs, "target",
+		func(ctx context.Context, v any) (IntegrationKeyExpiryRecipientTarget, error) {
+			return ec.unmarshalNIntegrationKeyExpiryRecipientTarget2githubᚗcomᚋtargetᚋgoalertᚋgraphql2ᚐIntegrationKeyExpiryRecipientTarget(ctx, v)
+		})
+	if err != nil {
+		return nil, err
+	}
+	args["target"] = arg0
 	return args, nil
 }
 
@@ -15621,6 +15749,107 @@ func (ec *executionContext) fieldContext_IntegrationKeyConnection_pageInfo(_ con
 	return fc, nil
 }
 
+func (ec *executionContext) _IntegrationKeyExpiryRecipient_address(ctx context.Context, field graphql.CollectedField, obj *IntegrationKeyExpiryRecipient) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_IntegrationKeyExpiryRecipient_address(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.Address, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v string) graphql.Marshaler {
+			return ec.marshalNString2string(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_IntegrationKeyExpiryRecipient_address(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("IntegrationKeyExpiryRecipient", field, false, false, errors.New("field of type String does not have child fields"))
+}
+
+func (ec *executionContext) _IntegrationKeyExpiryRecipient_allowed(ctx context.Context, field graphql.CollectedField, obj *IntegrationKeyExpiryRecipient) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_IntegrationKeyExpiryRecipient_allowed(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.Allowed, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v bool) graphql.Marshaler {
+			return ec.marshalNBoolean2bool(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_IntegrationKeyExpiryRecipient_allowed(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("IntegrationKeyExpiryRecipient", field, false, false, errors.New("field of type Boolean does not have child fields"))
+}
+
+func (ec *executionContext) _IntegrationKeyExpiryRecipients_revision(ctx context.Context, field graphql.CollectedField, obj *IntegrationKeyExpiryRecipients) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_IntegrationKeyExpiryRecipients_revision(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.Revision, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v int) graphql.Marshaler {
+			return ec.marshalNInt2int(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_IntegrationKeyExpiryRecipients_revision(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("IntegrationKeyExpiryRecipients", field, false, false, errors.New("field of type Int does not have child fields"))
+}
+
+func (ec *executionContext) _IntegrationKeyExpiryRecipients_recipients(ctx context.Context, field graphql.CollectedField, obj *IntegrationKeyExpiryRecipients) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_IntegrationKeyExpiryRecipients_recipients(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.Recipients, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v []IntegrationKeyExpiryRecipient) graphql.Marshaler {
+			return ec.marshalNIntegrationKeyExpiryRecipient2ᚕgithubᚗcomᚋtargetᚋgoalertᚋgraphql2ᚐIntegrationKeyExpiryRecipientᚄ(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_IntegrationKeyExpiryRecipients_recipients(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "IntegrationKeyExpiryRecipients",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.childFields_IntegrationKeyExpiryRecipient(ctx, field)
+		},
+	}
+	return fc, nil
+}
+
 func (ec *executionContext) _IntegrationKeyLifecycle_createdAt(ctx context.Context, field graphql.CollectedField, obj *IntegrationKeyLifecycle) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
@@ -18778,6 +19007,50 @@ func (ec *executionContext) fieldContext_Mutation_deleteGQLAPIKey(ctx context.Co
 	}()
 	ctx = graphql.WithFieldContext(ctx, fc)
 	if fc.Args, err = ec.field_Mutation_deleteGQLAPIKey_args(ctx, field.ArgumentMap(ec.Variables)); err != nil {
+		ec.Error(ctx, err)
+		return fc, err
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _Mutation_setIntegrationKeyExpiryRecipients(ctx context.Context, field graphql.CollectedField) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_Mutation_setIntegrationKeyExpiryRecipients(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			fc := graphql.GetFieldContext(ctx)
+			return ec.Resolvers.Mutation().SetIntegrationKeyExpiryRecipients(ctx, fc.Args["target"].(IntegrationKeyExpiryRecipientTarget), fc.Args["revision"].(int), fc.Args["addresses"].([]string))
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v *IntegrationKeyExpiryRecipients) graphql.Marshaler {
+			return ec.marshalNIntegrationKeyExpiryRecipients2ᚖgithubᚗcomᚋtargetᚋgoalertᚋgraphql2ᚐIntegrationKeyExpiryRecipients(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_Mutation_setIntegrationKeyExpiryRecipients(ctx context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "Mutation",
+		Field:      field,
+		IsMethod:   true,
+		IsResolver: true,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.childFields_IntegrationKeyExpiryRecipients(ctx, field)
+		},
+	}
+	defer func() {
+		if r := recover(); r != nil {
+			err = ec.Recover(ctx, r)
+			ec.Error(ctx, err)
+		}
+	}()
+	ctx = graphql.WithFieldContext(ctx, fc)
+	if fc.Args, err = ec.field_Mutation_setIntegrationKeyExpiryRecipients_args(ctx, field.ArgumentMap(ec.Variables)); err != nil {
 		ec.Error(ctx, err)
 		return fc, err
 	}
@@ -22435,6 +22708,50 @@ func (ec *executionContext) fieldContext_Query_gqlAPIKeys(_ context.Context, fie
 		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
 			return ec.childFields_GQLAPIKey(ctx, field)
 		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _Query_integrationKeyExpiryRecipients(ctx context.Context, field graphql.CollectedField) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_Query_integrationKeyExpiryRecipients(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			fc := graphql.GetFieldContext(ctx)
+			return ec.Resolvers.Query().IntegrationKeyExpiryRecipients(ctx, fc.Args["target"].(IntegrationKeyExpiryRecipientTarget))
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v *IntegrationKeyExpiryRecipients) graphql.Marshaler {
+			return ec.marshalNIntegrationKeyExpiryRecipients2ᚖgithubᚗcomᚋtargetᚋgoalertᚋgraphql2ᚐIntegrationKeyExpiryRecipients(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_Query_integrationKeyExpiryRecipients(ctx context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "Query",
+		Field:      field,
+		IsMethod:   true,
+		IsResolver: true,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.childFields_IntegrationKeyExpiryRecipients(ctx, field)
+		},
+	}
+	defer func() {
+		if r := recover(); r != nil {
+			err = ec.Recover(ctx, r)
+			ec.Error(ctx, err)
+		}
+	}()
+	ctx = graphql.WithFieldContext(ctx, fc)
+	if fc.Args, err = ec.field_Query_integrationKeyExpiryRecipients_args(ctx, field.ArgumentMap(ec.Variables)); err != nil {
+		ec.Error(ctx, err)
+		return fc, err
 	}
 	return fc, nil
 }
@@ -31266,6 +31583,43 @@ func (ec *executionContext) unmarshalInputFieldValueInput(ctx context.Context, o
 	return it, nil
 }
 
+func (ec *executionContext) unmarshalInputIntegrationKeyExpiryRecipientTarget(ctx context.Context, obj any) (IntegrationKeyExpiryRecipientTarget, error) {
+	var it IntegrationKeyExpiryRecipientTarget
+	if obj == nil {
+		return it, nil
+	}
+
+	asMap := map[string]any{}
+	for k, v := range obj.(map[string]any) {
+		asMap[k] = v
+	}
+
+	fieldsInOrder := [...]string{"scope", "id"}
+	for _, k := range fieldsInOrder {
+		v, ok := asMap[k]
+		if !ok {
+			continue
+		}
+		switch k {
+		case "scope":
+			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("scope"))
+			data, err := ec.unmarshalNIntegrationKeyExpiryRecipientScope2githubᚗcomᚋtargetᚋgoalertᚋgraphql2ᚐIntegrationKeyExpiryRecipientScope(ctx, v)
+			if err != nil {
+				return it, err
+			}
+			it.Scope = data
+		case "id":
+			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("id"))
+			data, err := ec.unmarshalNID2string(ctx, v)
+			if err != nil {
+				return it, err
+			}
+			it.ID = data
+		}
+	}
+	return it, nil
+}
+
 func (ec *executionContext) unmarshalInputIntegrationKeySearchOptions(ctx context.Context, obj any) (IntegrationKeySearchOptions, error) {
 	var it IntegrationKeySearchOptions
 	if obj == nil {
@@ -38025,6 +38379,94 @@ func (ec *executionContext) _IntegrationKeyConnection(ctx context.Context, sel a
 	return out
 }
 
+var integrationKeyExpiryRecipientImplementors = []string{"IntegrationKeyExpiryRecipient"}
+
+func (ec *executionContext) _IntegrationKeyExpiryRecipient(ctx context.Context, sel ast.SelectionSet, obj *IntegrationKeyExpiryRecipient) graphql.Marshaler {
+	fields := graphql.CollectFields(ec.OperationContext, sel, integrationKeyExpiryRecipientImplementors)
+
+	out := graphql.NewFieldSet(fields)
+	deferred := make(map[string]*graphql.FieldSet)
+	for i, field := range fields {
+		switch field.Name {
+		case "__typename":
+			out.Values[i] = graphql.MarshalString("IntegrationKeyExpiryRecipient")
+		case "address":
+			out.Values[i] = ec._IntegrationKeyExpiryRecipient_address(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "allowed":
+			out.Values[i] = ec._IntegrationKeyExpiryRecipient_allowed(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		default:
+			panic("unknown field " + strconv.Quote(field.Name))
+		}
+	}
+	out.Dispatch(ctx)
+	if out.Invalids > 0 {
+		return graphql.Null
+	}
+
+	atomic.AddInt32(&ec.Deferred, int32(min(len(deferred), math.MaxInt32)))
+
+	for label, dfs := range deferred {
+		ec.ProcessDeferredGroup(graphql.DeferredGroup{
+			Label:    label,
+			Path:     graphql.GetPath(ctx),
+			FieldSet: dfs,
+			Context:  ctx,
+		})
+	}
+
+	return out
+}
+
+var integrationKeyExpiryRecipientsImplementors = []string{"IntegrationKeyExpiryRecipients"}
+
+func (ec *executionContext) _IntegrationKeyExpiryRecipients(ctx context.Context, sel ast.SelectionSet, obj *IntegrationKeyExpiryRecipients) graphql.Marshaler {
+	fields := graphql.CollectFields(ec.OperationContext, sel, integrationKeyExpiryRecipientsImplementors)
+
+	out := graphql.NewFieldSet(fields)
+	deferred := make(map[string]*graphql.FieldSet)
+	for i, field := range fields {
+		switch field.Name {
+		case "__typename":
+			out.Values[i] = graphql.MarshalString("IntegrationKeyExpiryRecipients")
+		case "revision":
+			out.Values[i] = ec._IntegrationKeyExpiryRecipients_revision(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "recipients":
+			out.Values[i] = ec._IntegrationKeyExpiryRecipients_recipients(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		default:
+			panic("unknown field " + strconv.Quote(field.Name))
+		}
+	}
+	out.Dispatch(ctx)
+	if out.Invalids > 0 {
+		return graphql.Null
+	}
+
+	atomic.AddInt32(&ec.Deferred, int32(min(len(deferred), math.MaxInt32)))
+
+	for label, dfs := range deferred {
+		ec.ProcessDeferredGroup(graphql.DeferredGroup{
+			Label:    label,
+			Path:     graphql.GetPath(ctx),
+			FieldSet: dfs,
+			Context:  ctx,
+		})
+	}
+
+	return out
+}
+
 var integrationKeyLifecycleImplementors = []string{"IntegrationKeyLifecycle"}
 
 func (ec *executionContext) _IntegrationKeyLifecycle(ctx context.Context, sel ast.SelectionSet, obj *IntegrationKeyLifecycle) graphql.Marshaler {
@@ -38978,6 +39420,13 @@ func (ec *executionContext) _Mutation(ctx context.Context, sel ast.SelectionSet)
 		case "deleteGQLAPIKey":
 			out.Values[i] = ec.OperationContext.RootResolverMiddleware(innerCtx, func(ctx context.Context) (res graphql.Marshaler) {
 				return ec._Mutation_deleteGQLAPIKey(ctx, field)
+			})
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "setIntegrationKeyExpiryRecipients":
+			out.Values[i] = ec.OperationContext.RootResolverMiddleware(innerCtx, func(ctx context.Context) (res graphql.Marshaler) {
+				return ec._Mutation_setIntegrationKeyExpiryRecipients(ctx, field)
 			})
 			if out.Values[i] == graphql.Null {
 				out.Invalids++
@@ -40963,6 +41412,28 @@ func (ec *executionContext) _Query(ctx context.Context, sel ast.SelectionSet) gr
 					}
 				}()
 				res = ec._Query_gqlAPIKeys(ctx, field)
+				if res == graphql.Null {
+					atomic.AddUint32(&fs.Invalids, 1)
+				}
+				return res
+			}
+
+			rrm := func(ctx context.Context) graphql.Marshaler {
+				return ec.OperationContext.RootResolverMiddleware(ctx,
+					func(ctx context.Context) graphql.Marshaler { return innerFunc(ctx, out) })
+			}
+
+			out.Concurrently(i, func(ctx context.Context) graphql.Marshaler { return rrm(innerCtx) })
+		case "integrationKeyExpiryRecipients":
+			field := field
+
+			innerFunc := func(ctx context.Context, fs *graphql.FieldSet) (res graphql.Marshaler) {
+				defer func() {
+					if r := recover(); r != nil {
+						ec.Error(ctx, ec.Recover(ctx, r))
+					}
+				}()
+				res = ec._Query_integrationKeyExpiryRecipients(ctx, field)
 				if res == graphql.Null {
 					atomic.AddUint32(&fs.Invalids, 1)
 				}
@@ -46939,6 +47410,55 @@ func (ec *executionContext) marshalNIntegrationKeyConnection2ᚖgithubᚗcomᚋt
 		return graphql.Null
 	}
 	return ec._IntegrationKeyConnection(ctx, sel, v)
+}
+
+func (ec *executionContext) marshalNIntegrationKeyExpiryRecipient2githubᚗcomᚋtargetᚋgoalertᚋgraphql2ᚐIntegrationKeyExpiryRecipient(ctx context.Context, sel ast.SelectionSet, v IntegrationKeyExpiryRecipient) graphql.Marshaler {
+	return ec._IntegrationKeyExpiryRecipient(ctx, sel, &v)
+}
+
+func (ec *executionContext) marshalNIntegrationKeyExpiryRecipient2ᚕgithubᚗcomᚋtargetᚋgoalertᚋgraphql2ᚐIntegrationKeyExpiryRecipientᚄ(ctx context.Context, sel ast.SelectionSet, v []IntegrationKeyExpiryRecipient) graphql.Marshaler {
+	ret := graphql.MarshalSliceConcurrently(ctx, len(v), 0, false, func(ctx context.Context, i int) graphql.Marshaler {
+		fc := graphql.GetFieldContext(ctx)
+		fc.Result = &v[i]
+		return ec.marshalNIntegrationKeyExpiryRecipient2githubᚗcomᚋtargetᚋgoalertᚋgraphql2ᚐIntegrationKeyExpiryRecipient(ctx, sel, v[i])
+	})
+
+	for _, e := range ret {
+		if e == graphql.Null {
+			return graphql.Null
+		}
+	}
+
+	return ret
+}
+
+func (ec *executionContext) unmarshalNIntegrationKeyExpiryRecipientScope2githubᚗcomᚋtargetᚋgoalertᚋgraphql2ᚐIntegrationKeyExpiryRecipientScope(ctx context.Context, v any) (IntegrationKeyExpiryRecipientScope, error) {
+	var res IntegrationKeyExpiryRecipientScope
+	err := res.UnmarshalGQL(v)
+	return res, graphql.ErrorOnPath(ctx, err)
+}
+
+func (ec *executionContext) marshalNIntegrationKeyExpiryRecipientScope2githubᚗcomᚋtargetᚋgoalertᚋgraphql2ᚐIntegrationKeyExpiryRecipientScope(ctx context.Context, sel ast.SelectionSet, v IntegrationKeyExpiryRecipientScope) graphql.Marshaler {
+	return v
+}
+
+func (ec *executionContext) unmarshalNIntegrationKeyExpiryRecipientTarget2githubᚗcomᚋtargetᚋgoalertᚋgraphql2ᚐIntegrationKeyExpiryRecipientTarget(ctx context.Context, v any) (IntegrationKeyExpiryRecipientTarget, error) {
+	res, err := ec.unmarshalInputIntegrationKeyExpiryRecipientTarget(ctx, v)
+	return res, graphql.ErrorOnPath(ctx, err)
+}
+
+func (ec *executionContext) marshalNIntegrationKeyExpiryRecipients2githubᚗcomᚋtargetᚋgoalertᚋgraphql2ᚐIntegrationKeyExpiryRecipients(ctx context.Context, sel ast.SelectionSet, v IntegrationKeyExpiryRecipients) graphql.Marshaler {
+	return ec._IntegrationKeyExpiryRecipients(ctx, sel, &v)
+}
+
+func (ec *executionContext) marshalNIntegrationKeyExpiryRecipients2ᚖgithubᚗcomᚋtargetᚋgoalertᚋgraphql2ᚐIntegrationKeyExpiryRecipients(ctx context.Context, sel ast.SelectionSet, v *IntegrationKeyExpiryRecipients) graphql.Marshaler {
+	if v == nil {
+		if !graphql.HasFieldError(ctx, graphql.GetFieldContext(ctx)) {
+			graphql.AddErrorf(ctx, "the requested element is null which the schema does not allow")
+		}
+		return graphql.Null
+	}
+	return ec._IntegrationKeyExpiryRecipients(ctx, sel, v)
 }
 
 func (ec *executionContext) marshalNIntegrationKeyLifecycle2githubᚗcomᚋtargetᚋgoalertᚋgraphql2ᚐIntegrationKeyLifecycle(ctx context.Context, sel ast.SelectionSet, v IntegrationKeyLifecycle) graphql.Marshaler {

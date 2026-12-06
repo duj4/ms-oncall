@@ -143,10 +143,18 @@ func TestHumanSessionLifecycleMigration(t *testing.T) {
 
 func humanSessionCanonicalSchema(t *testing.T, conn *pgx.Conn) []byte {
 	t.Helper()
+	return canonicalSchemaThrough(t, conn, "")
+}
+
+func canonicalSchemaThrough(t *testing.T, conn *pgx.Conn, through string) []byte {
+	t.Helper()
 	entries, err := os.ReadDir("../../migrate/migrations")
 	require.NoError(t, err)
 	var disk, data []string
 	for _, entry := range entries {
+		if through != "" && entry.Name() > through {
+			continue
+		}
 		path := "migrate/migrations/" + entry.Name()
 		raw, err := os.ReadFile("../../" + path)
 		require.NoError(t, err)

@@ -1,0 +1,39 @@
+enum IntegrationKeyExpiryRecipientScope {
+  organization
+  service
+}
+
+input IntegrationKeyExpiryRecipientTarget {
+  scope: IntegrationKeyExpiryRecipientScope!
+  id: ID!
+}
+
+type IntegrationKeyExpiryRecipient {
+  address: String!
+  allowed: Boolean!
+}
+
+type IntegrationKeyExpiryRecipients {
+  revision: Int!
+  recipients: [IntegrationKeyExpiryRecipient!]!
+}
+
+extend type Query {
+  """
+  Configured recipients for an Organization or Service the current Human manages.
+  """
+  integrationKeyExpiryRecipients(
+    target: IntegrationKeyExpiryRecipientTarget!
+  ): IntegrationKeyExpiryRecipients!
+}
+
+extend type Mutation {
+  """
+  Replace the configured recipients using the revision returned by the query.
+  """
+  setIntegrationKeyExpiryRecipients(
+    target: IntegrationKeyExpiryRecipientTarget!
+    revision: Int!
+    addresses: [String!]!
+  ): IntegrationKeyExpiryRecipients!
+}

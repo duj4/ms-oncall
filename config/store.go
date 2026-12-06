@@ -225,18 +225,51 @@ func (s *Store) ConfigData(ctx context.Context, tx *sql.Tx) (id, schemaVersion i
 
 // SetConfigData will replace the current DB config with data.
 func (s *Store) SetConfigData(ctx context.Context, tx *sql.Tx, data []byte) (int, error) {
-	err := permission.LimitCheckAny(ctx, permission.System, permission.Admin)
+	if err := permission.LimitCheckAny(ctx, permission.System, permission.Admin); err != nil {
+		return 0, err
+	}
+	var cfg Config
+	if err := json.Unmarshal(data, &cfg); err != nil {
+		return 0, errors.Wrap(err, "validate config")
+	}
+	if tx != nil {
+		return s.setConfigDataTx(ctx, tx, data, cfg)
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return 0, err
 	}
-
-	var cfg Config
-	err = json.Unmarshal(data, &cfg)
+	defer sqlutil.Rollback(ctx, "config: set data", tx)
+	id, err := s.setConfigDataTx(ctx, tx, data, cfg)
 	if err != nil {
-		return 0, errors.Wrap(err, "validate config")
+		return 0, err
 	}
+	return id, tx.Commit()
+}
 
-	data, err = s.keys.Encrypt("CONFIG", data)
+func (s *Store) setConfigDataTx(ctx context.Context, tx *sql.Tx, data []byte, next Config) (int, error) {
+	if _, err := tx.StmtContext(ctx, s.lock).ExecContext(ctx); err != nil {
+		return 0, err
+	}
+	current, _, err := s.reloadTx(ctx, tx)
+	if err != nil {
+		return 0, err
+	}
+	if err := normalizeExpiryConfig(*current, &next); err != nil {
+		return 0, err
+	}
+	if len(next.IntegrationKeyExpiry.AllowedEmailDomains)+len(next.IntegrationKeyExpiry.PlatformRecipients) > 0 {
+		data, err = jsonutil.Apply(data, map[string]any{"IntegrationKeyExpiry": next.IntegrationKeyExpiry})
+		if err != nil {
+			return 0, err
+		}
+	}
+	return s.saveConfigData(ctx, tx, data)
+}
+
+func (s *Store) saveConfigData(ctx context.Context, tx *sql.Tx, data []byte) (int, error) {
+
+	data, err := s.keys.Encrypt("CONFIG", data)
 	if err != nil {
 		return 0, errors.Wrap(err, "encrypt config")
 	}
@@ -321,6 +354,10 @@ func (s *Store) UpdateConfigTx(ctx context.Context, tx *sql.Tx, fn func(Config) 
 	if err != nil {
 		return 0, err
 	}
+	err = normalizeExpiryConfig(*cfg, &newCfg)
+	if err != nil {
+		return 0, err
+	}
 	err = newCfg.Validate()
 	if err != nil {
 		return 0, err
@@ -331,7 +368,7 @@ func (s *Store) UpdateConfigTx(ctx context.Context, tx *sql.Tx, fn func(Config) 
 		return 0, errors.Wrap(err, "merge config")
 	}
 
-	return s.SetConfigData(ctx, tx, data)
+	return s.saveConfigData(ctx, tx, data)
 }
 
 // Config will return the current config state.

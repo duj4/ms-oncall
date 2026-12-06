@@ -109,11 +109,13 @@ func sendMail(ctx context.Context, conn net.Conn, host string, a NegotiateAuth, 
 		return err
 	}
 	if _, err := w.Write(msg); err != nil {
-		return err
+		return smtpDataError{cause: err}
 	}
 	if err := w.Close(); err != nil {
-		return err
+		return smtpDataError{cause: err}
 	}
-
-	return c.Quit()
+	if err := c.Quit(); err != nil {
+		return smtpDataError{cause: err, accepted: true}
+	}
+	return nil
 }

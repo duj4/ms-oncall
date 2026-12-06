@@ -5,6 +5,8 @@ import (
 	"database/sql"
 
 	"github.com/target/goalert/engine"
+	"github.com/target/goalert/engine/integrationkeyexpiry"
+	"github.com/target/goalert/expflag"
 	"github.com/target/goalert/notification"
 
 	"github.com/pkg/errors"
@@ -28,6 +30,11 @@ func (app *App) initEngine(ctx context.Context) error {
 		return errors.Wrap(err, "get region index")
 	}
 	app.notificationManager = notification.NewManager(app.DestRegistry)
+	expiry := integrationkeyexpiry.New(app.db, app.ConfigStore, app.notificationManager, app.RiverDBSQL, app.cfg.ExpFlags.Has(expflag.UnivKeys))
+	expiry.Register(app.RiverWorkers)
+	if err := expiry.Start(app.River); err != nil {
+		return errors.Wrap(err, "init integration key expiry worker")
+	}
 	app.Engine, err = engine.NewEngine(ctx, app.db, &engine.Config{
 		AlertStore:          app.AlertStore,
 		AlertLogStore:       app.AlertLogStore,

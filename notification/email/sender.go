@@ -15,6 +15,7 @@ import (
 	"github.com/target/goalert/config"
 	"github.com/target/goalert/notification"
 	"github.com/target/goalert/notification/nfydest"
+	"github.com/target/goalert/notification/nfymsg"
 	"gopkg.in/gomail.v2"
 )
 
@@ -42,16 +43,29 @@ func (s *Sender) SendMessage(ctx context.Context, msg notification.Message) (*no
 		fromAddr.Name = cfg.ApplicationName()
 	}
 
-	h := hermes.Hermes{
-		Product: hermes.Product{
-			Name: cfg.ApplicationName(),
-			Link: cfg.General.PublicURL,
-			Logo: cfg.CallbackURL("/static/goalert-alt-logo.png"),
-		},
+	expiryMessage, expiry := msg.(nfymsg.IntegrationKeyExpiry)
+	var h hermes.Hermes
+	h.Product.Name = cfg.ApplicationName()
+	if !expiry {
+		h = hermes.Hermes{
+			Product: hermes.Product{
+				Name: cfg.ApplicationName(),
+				Link: cfg.General.PublicURL,
+				Logo: cfg.CallbackURL("/static/goalert-alt-logo.png"),
+			},
+		}
+	}
+	if expiry {
+		// Use only the sanitized public origin and path for every Hermes link.
+		h.Product.Link = expiryPublicLink(cfg, "")
+		h.Product.Logo = expiryPublicLink(cfg, "/static/goalert-alt-logo.png")
 	}
 	var e hermes.Email
 	var subject string
 	switch m := msg.(type) {
+	case nfymsg.IntegrationKeyExpiry:
+		subject = "Integration key expiry reminder"
+		e = expiryEmail(cfg, expiryMessage)
 	case notification.Test:
 		subject = "Test Message"
 		e.Body.Title = "Test Message"
@@ -158,6 +172,9 @@ func (s *Sender) SendMessage(ctx context.Context, msg notification.Message) (*no
 	}
 
 	err = sendFn(ctx, net.JoinHostPort(host, port), authFn, fromAddr.Address, []string{toAddr.Address}, buf.Bytes(), tlsCfg)
+	if err != nil && expiry {
+		err = expirySMTPResult(err)
+	}
 	if err != nil {
 		return nil, err
 	}

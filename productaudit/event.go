@@ -59,6 +59,11 @@ const (
 	SystemLimitsUpdate            Operation = "system_limits.update"
 )
 
+const (
+	OrganizationExpiryRecipientsUpdate Operation = "organization.expiry_recipients.update"
+	ServiceExpiryRecipientsUpdate      Operation = "service.expiry_recipients.update"
+)
+
 type Actor struct {
 	Kind, Source, Role, OrganizationRole string
 	ID, HomeOrganizationID               uuid.UUID

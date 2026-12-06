@@ -2339,6 +2339,35 @@
           "sha256": "f2672f0b25847b6d0f290f4ef7e4635ea995602a110b48041abf3844a02a86f3"
         }
       ]
+    },
+    {
+      "id": "ms-oncall-service-integration-key-expiry-notification",
+      "first_position": 313,
+      "provenance": "MS_ONCALL",
+      "source": {
+        "kind": "MS_ONCALL_CHECKPOINT_BASE",
+        "repository": "https://github.com/duj4/ms-oncall",
+        "checkpoint": "SERVICE-INTEGRATION-KEY-EXPIRY-NOTIFICATION",
+        "base_commit": "9f6ce34b88271187cd3ea65b8e8b477589cb92ee",
+        "base_tree": "ef5be6f043d03f47aca025ee0f0324b93ca63ef5",
+        "authorization_repository": "https://github.com/duj4/ms-oncall-project",
+        "authorization_commit": "cf231d3dae4505cd10924315e1649d852962f5d8",
+        "authorization_tree": "9752138f061de7eaa78d8a622098865876dcdff9"
+      },
+      "depends_on": {
+        "bundle_id": "ms-oncall-service-integration-key-lifecycle",
+        "migration_id": "20261206010542-service-integration-key-lifecycle.sql",
+        "sha256": "f2672f0b25847b6d0f290f4ef7e4635ea995602a110b48041abf3844a02a86f3",
+        "evidence": "DIRECT_OWNER_SERVICE_INTEGRATION_KEY_EXPIRY_NOTIFICATION_APPEND_AFTER_EXACT_POSITION_312"
+      },
+      "adaptation_evidence": "OWNER_APPROVED_EXPIRY_NOTIFICATIONS_WITH_ALLOWED_DOMAINS",
+      "entries": [
+        {
+          "id": "20261206115044-service-integration-key-expiry-notification.sql",
+          "original_id": "20261206115044-service-integration-key-expiry-notification.sql",
+          "sha256": "b6c2a5ce94a8020632b570e57555b216de404a826016679d30712f1d3542b9e3"
+        }
+      ]
     }
   ]
 }
