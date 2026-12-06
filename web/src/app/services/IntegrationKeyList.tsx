@@ -30,6 +30,7 @@ import {
 import { ChevronDown } from 'mdi-material-ui'
 import CompList from '../lists/CompList'
 import { CompListItemText } from '../lists/CompListItems'
+import IntegrationKeyExpiryRecipients from './IntegrationKeyExpiryRecipients'
 import { useOrganizationManagement } from '../main/OrganizationManagement'
 
 export const integrationKeyListQuery = gql`
@@ -338,6 +339,16 @@ export default function IntegrationKeyList(props: {
           </CardContent>
         </Card>
       </Grid>
+      {(scope?.identity.isPlatformAdmin ||
+        scope?.identity.homeOrgRole === 'ORG_ADMIN') && (
+        <Grid item xs={12} className={classes.spacing}>
+          <IntegrationKeyExpiryRecipients
+            key={props.serviceID + scopeKey}
+            id={props.serviceID}
+            scope='service'
+          />
+        </Grid>
+      )}
       {isMobile && (
         <CreateFAB
           onClick={(): void => setCreate(true)}

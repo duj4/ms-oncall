@@ -137,6 +137,11 @@ type Config struct {
 		Password string `password:"true" info:"Password for authentication."`
 	}
 
+	IntegrationKeyExpiry struct {
+		AllowedEmailDomains []string `info:"Exact domains match the whole mail domain. A rule such as *.example.com matches one or more subdomain levels, excluding example.com itself. An empty list pauses all expiry email."`
+		PlatformRecipients  []string `info:"Additional recipients for integration key expiry notifications. Each address must match the allowed email domains. Home-restricted universal keys are excluded."`
+	}
+
 	Webhook struct {
 		Enable                bool     `public:"true" info:"Enables webhook as a contact method."`
 		AllowedURLs           []string `public:"true" info:"If set, allows webhooks for these domains only. If empty, any URL is allowed, including internal/private network addresses."`

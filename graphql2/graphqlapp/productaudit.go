@@ -229,7 +229,7 @@ func productAuditDiagnosticField(name string) bool {
 		"createIntegrationKey", "createUser", "updateUser", "createBasicAuth", "updateBasicAuth", "addAuthSubject",
 		"createUserContactMethod", "updateUserContactMethod", "createUserNotificationRule", "sendContactMethodVerification",
 		"verifyContactMethod", "testContactMethod", "createUserOverride", "updateUserOverride",
-		"setFavorite", "setConfig", "setSystemLimits":
+		"setFavorite", "setConfig", "setSystemLimits", "setIntegrationKeyExpiryRecipients":
 		return true
 	default:
 		return false

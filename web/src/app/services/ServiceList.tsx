@@ -7,6 +7,7 @@ import {
 import { GenericError } from '../error-pages'
 import { useURLParam } from '../actions'
 import getServiceFilters from '../util/getServiceFilters'
+import IntegrationKeyExpiryRecipients from './IntegrationKeyExpiryRecipients'
 import ServiceCreateDialog from './ServiceCreateDialog'
 import ServiceFilterContainer from './ServiceFilterContainer'
 import { ServiceConnection } from '../../schema'
@@ -37,7 +38,8 @@ export default function ServiceList(): JSX.Element {
   const [search, setSearch] = useURLParam<string>('search', '')
   const { labelKey, labelValue, integrationKey } = getServiceFilters(search)
   const [create, setCreate] = useState(false)
-  const canCreate = useOrganizationManagement()?.canCreate ?? true
+  const scope = useOrganizationManagement()
+  const canCreate = scope?.canCreate ?? true
   const [cursor, setCursor] = useState('')
 
   const inputVars = {
@@ -70,6 +72,15 @@ export default function ServiceList(): JSX.Element {
       <Suspense>
         {create && <ServiceCreateDialog onClose={() => setCreate(false)} />}
       </Suspense>
+      {scope &&
+        (scope.identity.isPlatformAdmin ||
+          scope.identity.homeOrgRole === 'ORG_ADMIN') && (
+          <IntegrationKeyExpiryRecipients
+            key={scope.target.id}
+            id={scope.target.id}
+            scope='organization'
+          />
+        )}
       <ListPageControls
         createLabel='Service'
         nextCursor={nextCursor}

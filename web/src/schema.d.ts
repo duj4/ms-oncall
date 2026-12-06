@@ -766,6 +766,23 @@ export interface IntegrationKeyConnection {
   pageInfo: PageInfo
 }
 
+export interface IntegrationKeyExpiryRecipient {
+  address: string
+  allowed: boolean
+}
+
+export type IntegrationKeyExpiryRecipientScope = 'organization' | 'service'
+
+export interface IntegrationKeyExpiryRecipientTarget {
+  id: string
+  scope: IntegrationKeyExpiryRecipientScope
+}
+
+export interface IntegrationKeyExpiryRecipients {
+  recipients: IntegrationKeyExpiryRecipient[]
+  revision: number
+}
+
 export interface IntegrationKeyLifecycle {
   createdAt: ISOTimestamp
   expiresAt: ISOTimestamp
@@ -933,6 +950,7 @@ export interface Mutation {
   setAlertNoiseReason: boolean
   setConfig: boolean
   setFavorite: boolean
+  setIntegrationKeyExpiryRecipients: IntegrationKeyExpiryRecipients
   setLabel: boolean
   setScheduleOnCallNotificationRules: boolean
   setSystemLimits: boolean
@@ -1082,6 +1100,7 @@ export interface Query {
   gqlAPIKeys: GQLAPIKey[]
   heartbeatMonitor?: null | HeartbeatMonitor
   integrationKey?: null | IntegrationKey
+  integrationKeyExpiryRecipients: IntegrationKeyExpiryRecipients
   integrationKeyTypes: IntegrationKeyTypeInfo[]
   integrationKeys: IntegrationKeyConnection
   labelKeys: StringConnection
@@ -1923,6 +1942,8 @@ type ConfigID =
   | 'SMTP.SkipVerify'
   | 'SMTP.Username'
   | 'SMTP.Password'
+  | 'IntegrationKeyExpiry.AllowedEmailDomains'
+  | 'IntegrationKeyExpiry.PlatformRecipients'
   | 'Webhook.Enable'
   | 'Webhook.AllowedURLs'
   | 'Webhook.BlockPrivateAddresses'

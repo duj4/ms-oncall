@@ -94,6 +94,8 @@ func defaultHumanOperation(ctx context.Context, object, field string, args map[s
 	switch object {
 	case "Query":
 		switch field {
+		case "integrationKeyExpiryRecipients":
+			return nil // resolver corroborates the Normal target
 		case "messageLogs", "debugMessages":
 			return nil // platform diagnostics
 		case "deletionPreview", "previewUpdateService", "previewUpdateEscalationPolicy", "previewUpdateEscalationPolicyStep", "previewUpdateScheduleTarget", "previewSetTemporarySchedule", "previewClearTemporarySchedules":
@@ -117,6 +119,8 @@ func defaultHumanOperation(ctx context.Context, object, field string, args map[s
 		}
 	case "Mutation":
 		switch field {
+		case "setIntegrationKeyExpiryRecipients":
+			return nil // resolver corroborates the Normal target
 		case "createService", "createEscalationPolicy", "createSchedule", "createRotation", "updateService", "updateEscalationPolicy", "updateSchedule", "updateRotation", "createEscalationPolicyStep", "updateEscalationPolicyStep", "updateScheduleTarget", "deleteAll", "setTemporarySchedule", "clearTemporarySchedules", "setScheduleOnCallNotificationRules", "createIntegrationKey", "createUserContactMethod", "updateUserContactMethod", "createUserNotificationRule", "sendContactMethodVerification", "verifyContactMethod", "updateUser", "createBasicAuth", "updateBasicAuth", "addAuthSubject", "deleteAuthSubject":
 			return nil
 		}

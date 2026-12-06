@@ -1278,6 +1278,22 @@ type IntegrationKeyDeleteAuditEvent struct {
 	TargetOrganizationID uuid.NullUUID
 }
 
+type IntegrationKeyExpiryReminder struct {
+	Attempts          int16
+	DestinationDigest []byte
+	ID                uuid.UUID
+	KeyAuditID        uuid.UUID
+	Stage             int16
+	StageEnd          time.Time
+	State             string
+}
+
+type IntegrationKeyExpiryScan struct {
+	AfterExpiration time.Time
+	AfterKey        uuid.UUID
+	Singleton       bool
+}
+
 type Keyring struct {
 	ID               string
 	NextKey          []byte
@@ -1364,6 +1380,13 @@ type Organization struct {
 	DisplayName    string
 	ID             uuid.UUID
 	UpdatedAt      time.Time
+}
+
+type OrganizationExpiryRecipient struct {
+	Addresses      []string
+	HomeAddresses  []string
+	OrganizationID uuid.UUID
+	Revision       int32
 }
 
 type OutgoingMessage struct {
@@ -1718,6 +1741,14 @@ type ServiceDeleteAuditEvent struct {
 	SchemaVersion        int16
 	ServiceID            uuid.NullUUID
 	TargetOrganizationID uuid.NullUUID
+}
+
+type ServiceExpiryRecipient struct {
+	Addresses      []string
+	HomeAddresses  []string
+	OrganizationID uuid.UUID
+	Revision       int32
+	ServiceID      uuid.UUID
 }
 
 type ServiceUpdateAuditEvent struct {

@@ -2,6 +2,7 @@ package nfydest
 
 import (
 	"context"
+	"errors"
 
 	"github.com/target/goalert/notification/nfymsg"
 )
@@ -48,6 +49,10 @@ func (r *Registry) SendMessage(ctx context.Context, msg nfymsg.Message) (*nfymsg
 		if !info.SupportsUserVerification {
 			return nil, ErrUnsupported
 		}
+	case nfymsg.IntegrationKeyExpiry:
+		if info.Type != "builtin-smtp-email" {
+			return nil, ErrUnsupported
+		}
 	case nfymsg.Test:
 	case nfymsg.SignalMessage:
 		if !info.SupportsSignals {
@@ -70,6 +75,15 @@ func (r *Registry) SendMessage(ctx context.Context, msg nfymsg.Message) (*nfymsg
 
 	sent, err := s.SendMessage(ctx, msg)
 	if err != nil {
+		if _, ok := msg.(nfymsg.IntegrationKeyExpiry); ok {
+			for _, result := range []nfymsg.ExpirySendError{
+				nfymsg.ExpirySMTPUnavailable, nfymsg.ExpirySMTPTemporary, nfymsg.ExpirySMTPPermanent, nfymsg.ExpirySMTPUncertain,
+			} {
+				if errors.Is(err, result) {
+					return nil, result
+				}
+			}
+		}
 		return nil, providerError(err)
 	}
 	if sent != nil {

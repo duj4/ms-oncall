@@ -124,6 +124,15 @@ var suites = map[string]suiteSpec{
 			"generateKeyToken", "promoteSecondaryToken", "deleteSecondaryToken", "updateKeyConfig",
 		},
 	}},
+	"service-integration-key-expiry": {target: "./test/smoke", tests: map[string][]string{
+		"TestServiceIntegrationKeyMigration":        nil,
+		"TestServiceIntegrationKeyExpiryMigration":  nil,
+		"TestServiceIntegrationKeyExpiryDelivery":   nil,
+		"TestSMTPLifecycleOrdinaryACK":              nil,
+		"TestServiceIntegrationKeyLifecycleHTTP":    nil,
+		"TestServiceIntegrationKeyLifecycleUIK":     nil,
+		"TestIntegrationKeyDeleteAuditHTTPIdentity": {"org_admin", "platform_admin", "multiple_orgs", "default_pa"},
+	}},
 	"harness": {target: "./test/smoke/harness", tests: map[string][]string{
 		"TestBackendLogDrainAfterMalformedInput": nil,
 		"TestDBCredentialDiagnostics": {

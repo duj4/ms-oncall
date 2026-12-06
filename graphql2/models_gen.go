@@ -590,6 +590,21 @@ type IntegrationKeyConnection struct {
 	PageInfo *PageInfo                       `json:"pageInfo"`
 }
 
+type IntegrationKeyExpiryRecipient struct {
+	Address string `json:"address"`
+	Allowed bool   `json:"allowed"`
+}
+
+type IntegrationKeyExpiryRecipientTarget struct {
+	Scope IntegrationKeyExpiryRecipientScope `json:"scope"`
+	ID    string                             `json:"id"`
+}
+
+type IntegrationKeyExpiryRecipients struct {
+	Revision   int                             `json:"revision"`
+	Recipients []IntegrationKeyExpiryRecipient `json:"recipients"`
+}
+
 type IntegrationKeyLifecycle struct {
 	CreatedAt        time.Time                     `json:"createdAt"`
 	ExpiresAt        time.Time                     `json:"expiresAt"`
@@ -1711,6 +1726,61 @@ func (e *ErrorCode) UnmarshalJSON(b []byte) error {
 }
 
 func (e ErrorCode) MarshalJSON() ([]byte, error) {
+	var buf bytes.Buffer
+	e.MarshalGQL(&buf)
+	return buf.Bytes(), nil
+}
+
+type IntegrationKeyExpiryRecipientScope string
+
+const (
+	IntegrationKeyExpiryRecipientScopeOrganization IntegrationKeyExpiryRecipientScope = "organization"
+	IntegrationKeyExpiryRecipientScopeService      IntegrationKeyExpiryRecipientScope = "service"
+)
+
+var AllIntegrationKeyExpiryRecipientScope = []IntegrationKeyExpiryRecipientScope{
+	IntegrationKeyExpiryRecipientScopeOrganization,
+	IntegrationKeyExpiryRecipientScopeService,
+}
+
+func (e IntegrationKeyExpiryRecipientScope) IsValid() bool {
+	switch e {
+	case IntegrationKeyExpiryRecipientScopeOrganization, IntegrationKeyExpiryRecipientScopeService:
+		return true
+	}
+	return false
+}
+
+func (e IntegrationKeyExpiryRecipientScope) String() string {
+	return string(e)
+}
+
+func (e *IntegrationKeyExpiryRecipientScope) UnmarshalGQL(v any) error {
+	str, ok := v.(string)
+	if !ok {
+		return fmt.Errorf("enums must be strings")
+	}
+
+	*e = IntegrationKeyExpiryRecipientScope(str)
+	if !e.IsValid() {
+		return fmt.Errorf("%s is not a valid IntegrationKeyExpiryRecipientScope", str)
+	}
+	return nil
+}
+
+func (e IntegrationKeyExpiryRecipientScope) MarshalGQL(w io.Writer) {
+	fmt.Fprint(w, strconv.Quote(e.String()))
+}
+
+func (e *IntegrationKeyExpiryRecipientScope) UnmarshalJSON(b []byte) error {
+	s, err := strconv.Unquote(string(b))
+	if err != nil {
+		return err
+	}
+	return e.UnmarshalGQL(s)
+}
+
+func (e IntegrationKeyExpiryRecipientScope) MarshalJSON() ([]byte, error) {
 	var buf bytes.Buffer
 	e.MarshalGQL(&buf)
 	return buf.Bytes(), nil

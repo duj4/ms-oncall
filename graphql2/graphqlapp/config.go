@@ -3,11 +3,17 @@ package graphqlapp
 import (
 	"context"
 	"database/sql"
+	"fmt"
+	"slices"
 	"strings"
 
+	"github.com/google/uuid"
 	"github.com/target/goalert/config"
+	"github.com/target/goalert/executioncontext"
 	"github.com/target/goalert/expflag"
 	"github.com/target/goalert/graphql2"
+	"github.com/target/goalert/integrationkey/expiryrecipient"
+	"github.com/target/goalert/organization"
 	"github.com/target/goalert/permission"
 	"github.com/target/goalert/productaudit"
 	"github.com/target/goalert/validation"
@@ -47,7 +53,13 @@ func (q *Query) Config(ctx context.Context, all *bool) ([]graphql2.ConfigValue, 
 		return graphql2.MapPublicConfigValues(q.ConfigStore.Config()), nil
 	}
 
-	return graphql2.MapConfigValues(q.ConfigStore.Config()), nil
+	values := graphql2.MapConfigValues(q.ConfigStore.Config())
+	if !expiryPlatformAdmin(ctx) {
+		values = slices.DeleteFunc(values, func(value graphql2.ConfigValue) bool {
+			return strings.HasPrefix(value.ID, "IntegrationKeyExpiry.")
+		})
+	}
+	return values, nil
 }
 func (q *Query) ConfigHints(ctx context.Context) ([]graphql2.ConfigHint, error) {
 	err := permission.LimitCheckAny(ctx, permission.System, permission.Admin)
@@ -55,12 +67,61 @@ func (q *Query) ConfigHints(ctx context.Context) ([]graphql2.ConfigHint, error) 
 		return nil, err
 	}
 
-	return graphql2.MapConfigHints(q.ConfigStore.Config().Hints()), nil
+	cfg := q.ConfigStore.Config()
+	hints := graphql2.MapConfigHints(cfg.Hints())
+	if expiryPlatformAdmin(ctx) {
+		policy, _ := expiryrecipient.NewPolicy(cfg.IntegrationKeyExpiry.AllowedEmailDomains)
+		var invalid int
+		for _, address := range cfg.IntegrationKeyExpiry.PlatformRecipients {
+			if !policy.Allows(address) {
+				invalid++
+			}
+		}
+		if invalid > 0 {
+			hints = append(hints, graphql2.ConfigHint{
+				ID:    "IntegrationKeyExpiry.RecipientStatus",
+				Value: fmt.Sprintf("%d configured platform recipient(s) do not match the current allowed email domains.", invalid),
+			})
+		}
+	}
+	return hints, nil
+}
+
+func expiryPlatformAdmin(ctx context.Context) bool {
+	ec, err := executioncontext.CheckHumanAuthority(ctx)
+	return err == nil && ec.Privileges().PlatformAdmin()
+}
+
+func currentExpiryPlatformAdmin(ctx context.Context, tx *sql.Tx) error {
+	deny := permission.NewAccessDenied("current PlatformAdmin authority is required")
+	ec, err := executioncontext.CheckHumanAuthority(ctx)
+	if err != nil || !ec.Privileges().PlatformAdmin() {
+		return deny
+	}
+	current, err := organization.FindCurrentHumanOrganizationTx(ctx, tx, uuid.MustParse(ec.ActualActorID()))
+	if err != nil {
+		if err == organization.ErrNotFound {
+			return deny
+		}
+		return err
+	}
+	home, _ := ec.HomeOrganizationID()
+	if current.UserRole != permission.RoleAdmin || current.OrganizationID != home {
+		return deny
+	}
+	return nil
 }
 
 func (m *Mutation) SetConfig(ctx context.Context, input []graphql2.ConfigValueInput) (bool, error) {
 	err := withProductAuditTx(ctx, m.DB, productaudit.PlatformConfigUpdate, func(ctx context.Context, tx *sql.Tx, target *productAuditTarget) error {
 		id, err := m.ConfigStore.UpdateConfigTx(ctx, tx, func(current config.Config) (config.Config, error) {
+			if slices.ContainsFunc(input, func(item graphql2.ConfigValueInput) bool {
+				return strings.HasPrefix(item.ID, "IntegrationKeyExpiry.")
+			}) {
+				if err := currentExpiryPlatformAdmin(ctx, tx); err != nil {
+					return config.Config{}, err
+				}
+			}
 			next, err := graphql2.ApplyConfigValues(current, input)
 			if err == nil {
 				target.Fields = changedConfigCategories(current, next)
@@ -107,6 +168,8 @@ func changedConfigCategories(current, next config.Config) int {
 			mask |= 1 << 4
 		case "Feedback":
 			mask |= 1 << 5
+		case "IntegrationKeyExpiry":
+			mask |= 1 << 6
 		}
 	}
 	return mask

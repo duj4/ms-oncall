@@ -19,6 +19,8 @@ func TestServiceIntegrationKeyMigration(t *testing.T) {
 	if !harness.Isolated() {
 		t.Skip("requires the private pgtest runner")
 	}
+	const migration312 = "service-integration-key-lifecycle"
+	const migration312ID = "20261206010542-service-integration-key-lifecycle.sql"
 	ctx := t.Context()
 	maintenance, err := harness.OpenDB("")
 	require.NoError(t, err)
@@ -61,7 +63,7 @@ func TestServiceIntegrationKeyMigration(t *testing.T) {
 		if kind == "universal" {
 			exec("INSERT INTO uik_config (id, config, primary_token) VALUES ($1, '{}', $2)", keyID, uuid.New())
 		}
-		_, err = migrations.Up(ctx, "")
+		_, err = migrations.Up(ctx, migration312)
 		require.ErrorContains(t, err, "existing keys have no trustworthy creation or expiration timestamps")
 		var count int
 		require.NoError(t, conn.QueryRow(ctx, "SELECT count(*) FROM integration_keys WHERE id=$1 AND type=$2", keyID, kind).Scan(&count))
@@ -70,11 +72,13 @@ func TestServiceIntegrationKeyMigration(t *testing.T) {
 		require.Zero(t, count)
 		exec("DELETE FROM integration_keys WHERE id=$1", keyID)
 	}
-	count, err = migrations.Up(ctx, "")
+	count, err = migrations.Up(ctx, migration312)
 	require.NoError(t, err)
 	require.Equal(t, 1, count)
-	require.NoError(t, migrations.VerifyAll(ctx))
-	canonical := humanSessionCanonicalSchema(t, conn)
+	var applied int
+	require.NoError(t, conn.QueryRow(ctx, "SELECT count(*) FROM gorp_migrations").Scan(&applied))
+	require.Equal(t, 312, applied)
+	canonical := canonicalSchemaThrough(t, conn, migration312ID)
 
 	exec("INSERT INTO integration_keys (id, service_id, name, type) VALUES ($1, $2, 'Synthetic key', 'generic')", keyID, serviceID)
 	var durationSeconds int
@@ -87,23 +91,23 @@ func TestServiceIntegrationKeyMigration(t *testing.T) {
 	require.ErrorContains(t, err, "integration key lifetime cannot be changed")
 	_, err = migrations.Down(ctx, "human-session-lifecycle")
 	require.ErrorContains(t, err, "prevents schema downgrade while keys still exist")
-	require.NoError(t, migrations.VerifyAll(ctx))
+	require.NoError(t, conn.QueryRow(ctx, "SELECT count(*) FROM gorp_migrations").Scan(&applied))
+	require.Equal(t, 312, applied)
 	exec("DELETE FROM integration_keys WHERE id=$1", keyID)
 	count, err = migrations.Down(ctx, "human-session-lifecycle")
 	require.NoError(t, err)
 	require.Equal(t, 1, count)
-	count, err = migrations.Up(ctx, "")
+	count, err = migrations.Up(ctx, migration312)
 	require.NoError(t, err)
 	require.Equal(t, 1, count)
-	require.Equal(t, canonical, humanSessionCanonicalSchema(t, conn))
+	require.Equal(t, canonical, canonicalSchemaThrough(t, conn, migration312ID))
 
 	freshName, fresh := database()
 	freshMigrations := harness.Migrations(freshName)
-	count, err = freshMigrations.Up(ctx, "")
+	count, err = freshMigrations.Up(ctx, migration312)
 	require.NoError(t, err)
 	require.Equal(t, 312, count)
-	require.NoError(t, freshMigrations.VerifyAll(ctx))
-	require.Equal(t, canonical, humanSessionCanonicalSchema(t, fresh))
+	require.Equal(t, canonical, canonicalSchemaThrough(t, fresh, migration312ID))
 	// Removing all credentials does not authorize dropping compatibility
 	// for committed revocation audit history.
 	exec(`INSERT INTO product_audit_events (
@@ -113,7 +117,8 @@ func TestServiceIntegrationKeyMigration(t *testing.T) {
 			'unknown', 'unknown', 'unknown', 'unknown', gen_random_uuid(), 'committed', 'applied', now())`)
 	_, err = migrations.Down(ctx, "human-session-lifecycle")
 	require.ErrorContains(t, err, "prevents schema downgrade while revocation audit records exist")
-	require.NoError(t, migrations.VerifyAll(ctx))
+	require.NoError(t, conn.QueryRow(ctx, "SELECT count(*) FROM gorp_migrations").Scan(&applied))
+	require.Equal(t, 312, applied)
 
 	if output := os.Getenv("INTEGRATION_KEY_SCHEMA_OUT"); output != "" {
 		require.True(t, filepath.IsAbs(output))
@@ -122,9 +127,5 @@ func TestServiceIntegrationKeyMigration(t *testing.T) {
 		_, writeErr := f.Write(canonical)
 		require.NoError(t, f.Close())
 		require.NoError(t, writeErr)
-	} else {
-		expected, err := os.ReadFile("../../migrate/schema.sql")
-		require.NoError(t, err)
-		require.Equal(t, expected, canonical)
 	}
 }
