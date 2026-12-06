@@ -198,7 +198,7 @@ func (a *App) assessOnCall(ctx context.Context, tx *sql.Tx, input graphql2.SetSc
 		return s, err
 	}
 	p := scheduleUpdateAuditEvent(ctx, graphql2.UpdateScheduleInput{})
-	s.event = audit.Event{Version: 1, EventID: p.EventID, RequestID: p.RequestID, AttemptID: p.AttemptID, ActorKind: p.ActorKind, ActorID: p.ActorID, HomeOrganizationID: p.HomeOrganizationID, AuthoritySource: p.AuthoritySource, AuthorityRole: p.AuthorityRole, OrganizationRole: p.OrganizationRole, ScheduleID: id, OrganizationID: actual, EnvelopeID: envelope, Operation: audit.Operation, OccurredAt: time.Now(), Before: before, After: after, Effects: effects}
+	s.event = audit.Event{Version: 1, EventID: p.EventID, RequestID: p.RequestID, AttemptID: p.AttemptID, ActorKind: p.ActorKind, ActorID: p.ActorID, RepresentedHumanID: p.RepresentedHumanID, HomeOrganizationID: p.HomeOrganizationID, AuthoritySource: p.AuthoritySource, AuthorityRole: p.AuthorityRole, OrganizationRole: p.OrganizationRole, ScheduleID: id, OrganizationID: actual, EnvelopeID: envelope, Operation: audit.Operation, OccurredAt: time.Now(), Before: before, After: after, Effects: effects}
 	s.plan, err = onCallPlan(s.event, scope)
 	if err != nil {
 		return s, err

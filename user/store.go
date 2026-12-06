@@ -706,6 +706,9 @@ func (s *Store) AddAuthSubjectTx(ctx context.Context, tx *sql.Tx, a *AuthSubject
 // AddAuthSubjectReceiptTx returns the stored safe identity, or zero if the
 // existing idempotent INSERT performed no mutation.
 func (s *Store) AddAuthSubjectReceiptTx(ctx context.Context, tx *sql.Tx, a *AuthSubject) (int64, error) {
+	if err := permission.CheckCredentialIssuer(ctx); err != nil {
+		return 0, err
+	}
 	var userID string
 	if a != nil {
 		userID = a.UserID

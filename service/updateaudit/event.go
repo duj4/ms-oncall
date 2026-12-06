@@ -10,6 +10,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/target/goalert/organization"
+	"github.com/target/goalert/permission"
 )
 
 var (
@@ -35,6 +36,7 @@ const (
 // terminal rollback claims. A committed row is a transaction's durable witness;
 // it may coexist with a separately identified uncertainty observation.
 type Event struct {
+	RepresentedHumanID                               uuid.UUID `json:"represented_human_id,omitzero"`
 	EventID, AttemptID, RequestID                    uuid.UUID
 	ActorKind                                        string
 	ActorID, HomeOrganizationID                      uuid.UUID
@@ -65,9 +67,12 @@ func (e Event) valid() bool {
 	if e.Outcome == "committed" && (e.ServiceID == uuid.Nil || e.Reason != "updated") {
 		return false
 	}
+	if e.ActorKind != "machine" && e.RepresentedHumanID != uuid.Nil {
+		return false
+	}
 	switch e.ActorKind {
-	case "human":
-		if e.ActorID == uuid.Nil || e.HomeOrganizationID == uuid.Nil || e.AuthoritySource != "current_local_user_organization_at_admission" {
+	case "human", "machine":
+		if e.ActorID == uuid.Nil || e.HomeOrganizationID == uuid.Nil || !permission.ValidLocalAuditActor(e.ActorKind, e.AuthoritySource, e.ActorID, e.RepresentedHumanID) {
 			return false
 		}
 		defaultPA := e.OrganizationRole == "NONE" && e.HomeOrganizationID.String() == organization.DefaultOrganizationID &&
@@ -103,9 +108,16 @@ func Append(ctx context.Context, tx *sql.Tx, e Event) error {
 		return ErrUnavailable
 	}
 	args := []any{e.EventID, e.AttemptID, e.RequestID, e.ActorKind, nullable(e.ActorID), nullable(e.HomeOrganizationID), e.AuthoritySource, e.AuthorityRole, e.OrganizationRole, nullable(e.ServiceID), nullable(e.TargetOrganizationID), int(e.RequestedFields), e.Outcome, e.Reason, e.OccurredAt.UTC().Truncate(time.Microsecond)}
-	r, err := tx.ExecContext(ctx, `INSERT INTO service_update_audit_events
-	 (event_id,attempt_id,request_id,actor_kind,actor_id,home_organization_id,authority_source,authority_role,organization_role,service_id,target_organization_id,requested_fields,outcome,reason_code,occurred_at)
-	 VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15) ON CONFLICT(event_id) DO NOTHING`, args...)
+	cols := `event_id,attempt_id,request_id,actor_kind,actor_id,home_organization_id,authority_source,authority_role,organization_role,service_id,target_organization_id,requested_fields,outcome,reason_code,occurred_at`
+	vals := `$1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15`
+	represented := ""
+	if e.ActorKind == "machine" {
+		cols += ",represented_human_id"
+		vals += ",$16::uuid"
+		args = append(args, e.RepresentedHumanID)
+		represented = " AND represented_human_id=$16::uuid"
+	}
+	r, err := tx.ExecContext(ctx, `INSERT INTO service_update_audit_events (`+cols+`) VALUES (`+vals+`) ON CONFLICT(event_id) DO NOTHING`, args...)
 	if err != nil {
 		return ErrUnavailable
 	}
@@ -121,7 +133,7 @@ func Append(ctx context.Context, tx *sql.Tx, e Event) error {
 	 AND attempt_id=$2 AND request_id=$3 AND actor_kind=$4 AND actor_id IS NOT DISTINCT FROM $5::uuid
 	 AND home_organization_id IS NOT DISTINCT FROM $6::uuid AND authority_source=$7 AND authority_role=$8 AND organization_role=$9
 	 AND service_id IS NOT DISTINCT FROM $10::uuid AND target_organization_id IS NOT DISTINCT FROM $11::uuid
-	 AND requested_fields=$12 AND outcome=$13 AND reason_code=$14 AND occurred_at=$15)`, args...).Scan(&same)
+	 AND requested_fields=$12 AND outcome=$13 AND reason_code=$14 AND occurred_at=$15`+represented+`)`, args...).Scan(&same)
 	if err != nil {
 		return ErrUnavailable
 	}

@@ -22,6 +22,7 @@ import UserShiftsCalendar from './UserShiftsCalendar'
 import UserContactMethodCreateDialog from './UserContactMethodCreateDialog'
 import UserNotificationRuleDeleteDialog from './UserNotificationRuleDeleteDialog'
 import UserContactMethodDeleteDialog from './UserContactMethodDeleteDialog'
+import PersonalKeyManagement from './PersonalKeyManagement'
 
 const deletionQueryContext = { suspense: false }
 
@@ -269,6 +270,12 @@ export default function UserDetails(props: {
               deletionActive={deletionActive}
               onDelete={(ruleID) => setDeleteRule({ userID, ruleID })}
             />
+            {!props.readOnly && (
+              <PersonalKeyManagement
+                userID={userID}
+                own={userID === currentUserID}
+              />
+            )}
             {!mobile && (
               <Suspense>
                 <Grid item xs={12}>

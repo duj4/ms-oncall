@@ -6,10 +6,12 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/target/goalert/organization"
+	"github.com/target/goalert/permission"
 )
 
 var (
@@ -22,6 +24,7 @@ var (
 // Event is a closed projection: ResourceID is the independently random
 // audit_resource_id, never the authentication UUID. No model or free text fits.
 type Event struct {
+	RepresentedHumanID                                uuid.UUID `json:"represented_human_id,omitzero"`
 	SchemaVersion                                     int
 	EventID, RequestID, ExecutionID, AttemptID        uuid.UUID
 	RecordKind                                        string
@@ -77,9 +80,12 @@ func (e Event) Validate() error {
 			return ErrInvalid
 		}
 	}
+	if e.ActorKind != "machine" && e.RepresentedHumanID != uuid.Nil {
+		return ErrInvalid
+	}
 	switch e.ActorKind {
-	case "human":
-		if e.ActorID == uuid.Nil || e.HomeOrganizationID == uuid.Nil || e.AuthoritySource != "current_local_user_organization_at_admission" {
+	case "human", "machine":
+		if e.ActorID == uuid.Nil || e.HomeOrganizationID == uuid.Nil || !permission.ValidLocalAuditActor(e.ActorKind, e.AuthoritySource, e.ActorID, e.RepresentedHumanID) {
 			return ErrInvalid
 		}
 		if e.HomeOrganizationID.String() == organization.DefaultOrganizationID {
@@ -117,8 +123,13 @@ func Append(ctx context.Context, tx *sql.Tx, event Event) error {
 		return ErrUnavailable
 	}
 	args := []any{e.SchemaVersion, e.EventID, e.RequestID, e.ExecutionID, e.AttemptID, e.RecordKind, nullableID(e.ResourceID), nullableID(e.ParentServiceID), nullableID(e.TargetOrganizationID), e.TargetOrgResolution, nullableText(e.Provenance), nullableText(e.DeletionMechanism), nullableText(e.Cause), e.ActorKind, nullableID(e.ActorID), nullableID(e.HomeOrganizationID), e.AuthoritySource, e.AuthorityRole, e.OrganizationRole, e.Outcome, e.Reason, e.OccurredAt}
-	const cols = `schema_version,event_id,request_id,execution_id,attempt_id,record_kind,root_resource_id,parent_service_id,target_organization_id,target_org_resolution,provenance,deletion_mechanism,cause,actor_kind,actor_id,home_organization_id,authority_source,authority_role,organization_role,outcome,reason_code,occurred_at`
-	const vals = `$1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22`
+	cols := `schema_version,event_id,request_id,execution_id,attempt_id,record_kind,root_resource_id,parent_service_id,target_organization_id,target_org_resolution,provenance,deletion_mechanism,cause,actor_kind,actor_id,home_organization_id,authority_source,authority_role,organization_role,outcome,reason_code,occurred_at`
+	vals := `$1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22`
+	if e.ActorKind == "machine" {
+		args = append(args, e.RepresentedHumanID)
+		cols += ",represented_human_id"
+		vals += fmt.Sprintf(",$%d::uuid", len(args))
+	}
 	r, err := tx.ExecContext(ctx, `INSERT INTO integration_key_delete_audit_events (`+cols+`) VALUES (`+vals+`) ON CONFLICT(event_id) DO NOTHING`, args...)
 	if err != nil {
 		return ErrUnavailable

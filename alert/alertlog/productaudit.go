@@ -49,6 +49,7 @@ func WithProductAttempt(ctx context.Context, attempt *productaudit.Attempt) cont
 type alertAuditMetadata struct {
 	Operation          ProductOperation `json:"operation"`
 	ActorKind          string           `json:"actor_kind"`
+	RepresentedHumanID string           `json:"represented_human_id,omitempty"`
 	ActorID            string           `json:"actor_id,omitempty"`
 	AuthoritySource    string           `json:"authority_source"`
 	AuthorityRole      string           `json:"authority_role"`
@@ -67,10 +68,13 @@ func makeProductAudit(ctx context.Context, tx *sql.Tx, e *Entry) (pqtype.NullRaw
 	if tx == nil {
 		return pqtype.NullRawMessage{}, productaudit.ErrUnavailable
 	}
-	actor := productaudit.HumanActor(ctx)
+	actor := productaudit.BusinessActor(ctx)
 	data := alertAuditMetadata{Operation: info.operation, ActorKind: actor.Kind, AuthoritySource: actor.Source,
 		AuthorityRole: actor.Role, RequestID: info.correlation.RequestID, AttemptID: info.correlation.AttemptID, Outcome: "committed"}
-	if actor.Kind == "human" {
+	if actor.RepresentedHumanID != uuid.Nil {
+		data.RepresentedHumanID = actor.RepresentedHumanID.String()
+	}
+	if actor.Kind == "human" || actor.RepresentedHumanID != uuid.Nil {
 		data.ActorID = actor.ID.String()
 		data.HomeOrganizationID = actor.HomeOrganizationID.String()
 		data.OrganizationRole = actor.OrganizationRole

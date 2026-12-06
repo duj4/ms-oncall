@@ -18,6 +18,7 @@ import (
 	"github.com/pkg/errors"
 	"github.com/target/goalert/assignment"
 	"github.com/target/goalert/escalation"
+	"github.com/target/goalert/executioncontext"
 	"github.com/target/goalert/graphql2"
 	"github.com/target/goalert/permission"
 	"github.com/target/goalert/productaudit"
@@ -196,6 +197,9 @@ func (a *User) AssignedSchedules(ctx context.Context, obj *user.User) (schedules
 }
 
 func (a *Mutation) CreateBasicAuth(ctx context.Context, input graphql2.CreateBasicAuthInput) (bool, error) {
+	if err := permission.CheckCredentialIssuer(ctx); err != nil {
+		return false, err
+	}
 	pw, err := a.AuthBasicStore.NewHashedPassword(ctx, input.Password)
 	if err != nil {
 		return false, err
@@ -225,6 +229,9 @@ func (a *Mutation) CreateBasicAuth(ctx context.Context, input graphql2.CreateBas
 }
 
 func (a *Mutation) UpdateBasicAuth(ctx context.Context, input graphql2.UpdateBasicAuthInput) (bool, error) {
+	if err := permission.CheckCredentialIssuer(ctx); err != nil {
+		return false, err
+	}
 	var validatedPW basic.ValidatedPassword
 	var err error
 	if input.OldPassword != nil {
@@ -331,6 +338,15 @@ func (a *Mutation) CreateUser(ctx context.Context, input graphql2.CreateUserInpu
 }
 
 func (a *Mutation) UpdateUser(ctx context.Context, input graphql2.UpdateUserInput) (bool, error) {
+	if permission.IsPersonalKey(ctx) {
+		ec, err := executioncontext.CheckPersonalKeyAuthority(ctx)
+		if err != nil {
+			return false, err
+		}
+		if input.Role != nil || input.ID != executioncontext.RepresentedUserID(ec).String() {
+			return false, permission.NewAccessDenied("Personal API Key can only update its owner's profile")
+		}
+	}
 	err := withProductAuditTx(ctx, a.DB, productaudit.UserUpdate, func(ctx context.Context, tx *sql.Tx, target *productAuditTarget) error {
 		if err := authorizeDefaultUserTarget(ctx, tx, input.ID); err != nil {
 			return err

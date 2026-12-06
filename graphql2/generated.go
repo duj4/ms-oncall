@@ -531,6 +531,13 @@ type ComplexityRoot struct {
 		UserDetails    func(childComplexity int) int
 	}
 
+	MemberPersonalKey struct {
+		CreatedAt func(childComplexity int) int
+		ExpiresAt func(childComplexity int) int
+		ID        func(childComplexity int) int
+		Status    func(childComplexity int) int
+	}
+
 	MessageLogConnection struct {
 		Nodes    func(childComplexity int) int
 		PageInfo func(childComplexity int) int
@@ -558,6 +565,7 @@ type ComplexityRoot struct {
 		CreateGQLAPIKey                    func(childComplexity int, input CreateGQLAPIKeyInput) int
 		CreateHeartbeatMonitor             func(childComplexity int, input CreateHeartbeatMonitorInput) int
 		CreateIntegrationKey               func(childComplexity int, input CreateIntegrationKeyInput) int
+		CreatePersonalKey                  func(childComplexity int, name string, lifetimeDays *int) int
 		CreateRotation                     func(childComplexity int, input CreateRotationInput) int
 		CreateSchedule                     func(childComplexity int, input CreateScheduleInput) int
 		CreateService                      func(childComplexity int, input CreateServiceInput) int
@@ -579,6 +587,7 @@ type ComplexityRoot struct {
 		PromoteSecondaryToken              func(childComplexity int, id string) int
 		ReEncryptKeyringsAndConfig         func(childComplexity int) int
 		RevokeIntegrationKey               func(childComplexity int, id string) int
+		RevokePersonalKey                  func(childComplexity int, id string, userID *string) int
 		SendContactMethodVerification      func(childComplexity int, input SendContactMethodVerificationInput) int
 		SendSignal                         func(childComplexity int, input SendSignalInput) int
 		SetAlertNoiseReason                func(childComplexity int, input SetAlertNoiseReasonInput) int
@@ -686,6 +695,22 @@ type ComplexityRoot struct {
 		HasNextPage func(childComplexity int) int
 	}
 
+	PersonalKey struct {
+		CreatedAt        func(childComplexity int) int
+		ExpiresAt        func(childComplexity int) int
+		ID               func(childComplexity int) int
+		LastUsedAt       func(childComplexity int) int
+		Name             func(childComplexity int) int
+		RemainingSeconds func(childComplexity int) int
+		RevokedAt        func(childComplexity int) int
+		Status           func(childComplexity int) int
+	}
+
+	PersonalKeyReceipt struct {
+		Key   func(childComplexity int) int
+		Token func(childComplexity int) int
+	}
+
 	PhoneNumberInfo struct {
 		CountryCode func(childComplexity int) int
 		Error       func(childComplexity int) int
@@ -728,8 +753,11 @@ type ComplexityRoot struct {
 		Labels                                    func(childComplexity int, input *LabelSearchOptions) int
 		LinkAccountInfo                           func(childComplexity int, token string) int
 		ManageableOrganizations                   func(childComplexity int, first *int, after *string, search *string) int
+		MemberPersonalKeys                        func(childComplexity int, userID string) int
 		MessageLogs                               func(childComplexity int, input *MessageLogSearchOptions) int
 		MessageStatusHistory                      func(childComplexity int, id string) int
+		PersonalKey                               func(childComplexity int, id string) int
+		PersonalKeys                              func(childComplexity int) int
 		PhoneNumberInfo                           func(childComplexity int, number string) int
 		PreviewClearTemporarySchedules            func(childComplexity int, input ClearTemporarySchedulesInput) int
 		PreviewSetScheduleOnCallNotificationRules func(childComplexity int, input SetScheduleOnCallNotificationRulesInput) int
@@ -1191,6 +1219,8 @@ type MutationResolver interface {
 	DeleteGQLAPIKey(ctx context.Context, id string) (bool, error)
 	SetIntegrationKeyExpiryRecipients(ctx context.Context, target IntegrationKeyExpiryRecipientTarget, revision int, addresses []string) (*IntegrationKeyExpiryRecipients, error)
 	RevokeIntegrationKey(ctx context.Context, id string) (bool, error)
+	CreatePersonalKey(ctx context.Context, name string, lifetimeDays *int) (*PersonalKeyReceipt, error)
+	RevokePersonalKey(ctx context.Context, id string, userID *string) (bool, error)
 	SendSignal(ctx context.Context, input SendSignalInput) (bool, error)
 	UpdateKeyConfig(ctx context.Context, input UpdateKeyConfigInput) (bool, error)
 	PromoteSecondaryToken(ctx context.Context, id string) (bool, error)
@@ -1258,6 +1288,9 @@ type QueryResolver interface {
 	Expr(ctx context.Context) (*Expr, error)
 	GqlAPIKeys(ctx context.Context) ([]GQLAPIKey, error)
 	IntegrationKeyExpiryRecipients(ctx context.Context, target IntegrationKeyExpiryRecipientTarget) (*IntegrationKeyExpiryRecipients, error)
+	PersonalKeys(ctx context.Context) ([]PersonalKey, error)
+	PersonalKey(ctx context.Context, id string) (*PersonalKey, error)
+	MemberPersonalKeys(ctx context.Context, userID string) ([]MemberPersonalKey, error)
 	ActionInputValidate(ctx context.Context, input gadb.UIKActionV1) (bool, error)
 	PreviewUpdateEscalationPolicy(ctx context.Context, input UpdateEscalationPolicyInput) (*UpdateDeletionPreview, error)
 	PreviewUpdateEscalationPolicyStep(ctx context.Context, input UpdateEscalationPolicyStepInput) (*UpdateDeletionPreview, error)
@@ -3059,6 +3092,31 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 
 		return e.ComplexityRoot.LinkAccountInfo.UserDetails(childComplexity), true
 
+	case "MemberPersonalKey.createdAt":
+		if e.ComplexityRoot.MemberPersonalKey.CreatedAt == nil {
+			break
+		}
+
+		return e.ComplexityRoot.MemberPersonalKey.CreatedAt(childComplexity), true
+	case "MemberPersonalKey.expiresAt":
+		if e.ComplexityRoot.MemberPersonalKey.ExpiresAt == nil {
+			break
+		}
+
+		return e.ComplexityRoot.MemberPersonalKey.ExpiresAt(childComplexity), true
+	case "MemberPersonalKey.id":
+		if e.ComplexityRoot.MemberPersonalKey.ID == nil {
+			break
+		}
+
+		return e.ComplexityRoot.MemberPersonalKey.ID(childComplexity), true
+	case "MemberPersonalKey.status":
+		if e.ComplexityRoot.MemberPersonalKey.Status == nil {
+			break
+		}
+
+		return e.ComplexityRoot.MemberPersonalKey.Status(childComplexity), true
+
 	case "MessageLogConnection.nodes":
 		if e.ComplexityRoot.MessageLogConnection.Nodes == nil {
 			break
@@ -3219,6 +3277,17 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 		}
 
 		return e.ComplexityRoot.Mutation.CreateIntegrationKey(childComplexity, args["input"].(CreateIntegrationKeyInput)), true
+	case "Mutation.createPersonalKey":
+		if e.ComplexityRoot.Mutation.CreatePersonalKey == nil {
+			break
+		}
+
+		args, err := ec.field_Mutation_createPersonalKey_args(ctx, rawArgs)
+		if err != nil {
+			return 0, false
+		}
+
+		return e.ComplexityRoot.Mutation.CreatePersonalKey(childComplexity, args["name"].(string), args["lifetimeDays"].(*int)), true
 	case "Mutation.createRotation":
 		if e.ComplexityRoot.Mutation.CreateRotation == nil {
 			break
@@ -3440,6 +3509,17 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 		}
 
 		return e.ComplexityRoot.Mutation.RevokeIntegrationKey(childComplexity, args["id"].(string)), true
+	case "Mutation.revokePersonalKey":
+		if e.ComplexityRoot.Mutation.RevokePersonalKey == nil {
+			break
+		}
+
+		args, err := ec.field_Mutation_revokePersonalKey_args(ctx, rawArgs)
+		if err != nil {
+			return 0, false
+		}
+
+		return e.ComplexityRoot.Mutation.RevokePersonalKey(childComplexity, args["id"].(string), args["userID"].(*string)), true
 	case "Mutation.sendContactMethodVerification":
 		if e.ComplexityRoot.Mutation.SendContactMethodVerification == nil {
 			break
@@ -4012,6 +4092,68 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 
 		return e.ComplexityRoot.PageInfo.HasNextPage(childComplexity), true
 
+	case "PersonalKey.createdAt":
+		if e.ComplexityRoot.PersonalKey.CreatedAt == nil {
+			break
+		}
+
+		return e.ComplexityRoot.PersonalKey.CreatedAt(childComplexity), true
+	case "PersonalKey.expiresAt":
+		if e.ComplexityRoot.PersonalKey.ExpiresAt == nil {
+			break
+		}
+
+		return e.ComplexityRoot.PersonalKey.ExpiresAt(childComplexity), true
+	case "PersonalKey.id":
+		if e.ComplexityRoot.PersonalKey.ID == nil {
+			break
+		}
+
+		return e.ComplexityRoot.PersonalKey.ID(childComplexity), true
+	case "PersonalKey.lastUsedAt":
+		if e.ComplexityRoot.PersonalKey.LastUsedAt == nil {
+			break
+		}
+
+		return e.ComplexityRoot.PersonalKey.LastUsedAt(childComplexity), true
+	case "PersonalKey.name":
+		if e.ComplexityRoot.PersonalKey.Name == nil {
+			break
+		}
+
+		return e.ComplexityRoot.PersonalKey.Name(childComplexity), true
+	case "PersonalKey.remainingSeconds":
+		if e.ComplexityRoot.PersonalKey.RemainingSeconds == nil {
+			break
+		}
+
+		return e.ComplexityRoot.PersonalKey.RemainingSeconds(childComplexity), true
+	case "PersonalKey.revokedAt":
+		if e.ComplexityRoot.PersonalKey.RevokedAt == nil {
+			break
+		}
+
+		return e.ComplexityRoot.PersonalKey.RevokedAt(childComplexity), true
+	case "PersonalKey.status":
+		if e.ComplexityRoot.PersonalKey.Status == nil {
+			break
+		}
+
+		return e.ComplexityRoot.PersonalKey.Status(childComplexity), true
+
+	case "PersonalKeyReceipt.key":
+		if e.ComplexityRoot.PersonalKeyReceipt.Key == nil {
+			break
+		}
+
+		return e.ComplexityRoot.PersonalKeyReceipt.Key(childComplexity), true
+	case "PersonalKeyReceipt.token":
+		if e.ComplexityRoot.PersonalKeyReceipt.Token == nil {
+			break
+		}
+
+		return e.ComplexityRoot.PersonalKeyReceipt.Token(childComplexity), true
+
 	case "PhoneNumberInfo.countryCode":
 		if e.ComplexityRoot.PhoneNumberInfo.CountryCode == nil {
 			break
@@ -4367,6 +4509,17 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 		}
 
 		return e.ComplexityRoot.Query.ManageableOrganizations(childComplexity, args["first"].(*int), args["after"].(*string), args["search"].(*string)), true
+	case "Query.memberPersonalKeys":
+		if e.ComplexityRoot.Query.MemberPersonalKeys == nil {
+			break
+		}
+
+		args, err := ec.field_Query_memberPersonalKeys_args(ctx, rawArgs)
+		if err != nil {
+			return 0, false
+		}
+
+		return e.ComplexityRoot.Query.MemberPersonalKeys(childComplexity, args["userID"].(string)), true
 	case "Query.messageLogs":
 		if e.ComplexityRoot.Query.MessageLogs == nil {
 			break
@@ -4389,6 +4542,23 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 		}
 
 		return e.ComplexityRoot.Query.MessageStatusHistory(childComplexity, args["id"].(string)), true
+	case "Query.personalKey":
+		if e.ComplexityRoot.Query.PersonalKey == nil {
+			break
+		}
+
+		args, err := ec.field_Query_personalKey_args(ctx, rawArgs)
+		if err != nil {
+			return 0, false
+		}
+
+		return e.ComplexityRoot.Query.PersonalKey(childComplexity, args["id"].(string)), true
+	case "Query.personalKeys":
+		if e.ComplexityRoot.Query.PersonalKeys == nil {
+			break
+		}
+
+		return e.ComplexityRoot.Query.PersonalKeys(childComplexity), true
 	case "Query.phoneNumberInfo":
 		if e.ComplexityRoot.Query.PhoneNumberInfo == nil {
 			break
@@ -6053,7 +6223,7 @@ func newExecutionContext(
 	}
 }
 
-//go:embed "schema.graphql" "graph/_Mutation.graphqls" "graph/_Query.graphqls" "graph/_directives.graphqls" "graph/alerts.graphqls" "graph/deletionpreview.graphqls" "graph/destinations.graphqls" "graph/errorcodes.graphqls" "graph/escalationpolicy.graphqls" "graph/expr.graphqls" "graph/gqlapikeys.graphqls" "graph/integrationKeyExpiry.graphqls" "graph/integrationKeyLifecycle.graphqls" "graph/service.graphqls" "graph/signals.graphqls" "graph/univkeys.graphqls" "graph/updatepreview.graphqls"
+//go:embed "schema.graphql" "graph/_Mutation.graphqls" "graph/_Query.graphqls" "graph/_directives.graphqls" "graph/alerts.graphqls" "graph/deletionpreview.graphqls" "graph/destinations.graphqls" "graph/errorcodes.graphqls" "graph/escalationpolicy.graphqls" "graph/expr.graphqls" "graph/gqlapikeys.graphqls" "graph/integrationKeyExpiry.graphqls" "graph/integrationKeyLifecycle.graphqls" "graph/personalKey.graphqls" "graph/service.graphqls" "graph/signals.graphqls" "graph/univkeys.graphqls" "graph/updatepreview.graphqls"
 var sourcesFS embed.FS
 
 func sourceData(filename string) string {
@@ -6078,6 +6248,7 @@ var sources = []*ast.Source{
 	{Name: "graph/gqlapikeys.graphqls", Input: sourceData("graph/gqlapikeys.graphqls"), BuiltIn: false},
 	{Name: "graph/integrationKeyExpiry.graphqls", Input: sourceData("graph/integrationKeyExpiry.graphqls"), BuiltIn: false},
 	{Name: "graph/integrationKeyLifecycle.graphqls", Input: sourceData("graph/integrationKeyLifecycle.graphqls"), BuiltIn: false},
+	{Name: "graph/personalKey.graphqls", Input: sourceData("graph/personalKey.graphqls"), BuiltIn: false},
 	{Name: "graph/service.graphqls", Input: sourceData("graph/service.graphqls"), BuiltIn: false},
 	{Name: "graph/signals.graphqls", Input: sourceData("graph/signals.graphqls"), BuiltIn: false},
 	{Name: "graph/univkeys.graphqls", Input: sourceData("graph/univkeys.graphqls"), BuiltIn: false},
@@ -6941,6 +7112,20 @@ func (ec *executionContext) childFields_LinkAccountInfo(ctx context.Context, fie
 	return nil, fmt.Errorf("no field named %q was found under type LinkAccountInfo", field.Name)
 }
 
+func (ec *executionContext) childFields_MemberPersonalKey(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+	switch field.Name {
+	case "id":
+		return ec.fieldContext_MemberPersonalKey_id(ctx, field)
+	case "createdAt":
+		return ec.fieldContext_MemberPersonalKey_createdAt(ctx, field)
+	case "expiresAt":
+		return ec.fieldContext_MemberPersonalKey_expiresAt(ctx, field)
+	case "status":
+		return ec.fieldContext_MemberPersonalKey_status(ctx, field)
+	}
+	return nil, fmt.Errorf("no field named %q was found under type MemberPersonalKey", field.Name)
+}
+
 func (ec *executionContext) childFields_MessageLogConnection(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
 	switch field.Name {
 	case "nodes":
@@ -7123,6 +7308,38 @@ func (ec *executionContext) childFields_PageInfo(ctx context.Context, field grap
 		return ec.fieldContext_PageInfo_hasNextPage(ctx, field)
 	}
 	return nil, fmt.Errorf("no field named %q was found under type PageInfo", field.Name)
+}
+
+func (ec *executionContext) childFields_PersonalKey(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+	switch field.Name {
+	case "id":
+		return ec.fieldContext_PersonalKey_id(ctx, field)
+	case "name":
+		return ec.fieldContext_PersonalKey_name(ctx, field)
+	case "createdAt":
+		return ec.fieldContext_PersonalKey_createdAt(ctx, field)
+	case "expiresAt":
+		return ec.fieldContext_PersonalKey_expiresAt(ctx, field)
+	case "remainingSeconds":
+		return ec.fieldContext_PersonalKey_remainingSeconds(ctx, field)
+	case "status":
+		return ec.fieldContext_PersonalKey_status(ctx, field)
+	case "lastUsedAt":
+		return ec.fieldContext_PersonalKey_lastUsedAt(ctx, field)
+	case "revokedAt":
+		return ec.fieldContext_PersonalKey_revokedAt(ctx, field)
+	}
+	return nil, fmt.Errorf("no field named %q was found under type PersonalKey", field.Name)
+}
+
+func (ec *executionContext) childFields_PersonalKeyReceipt(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+	switch field.Name {
+	case "key":
+		return ec.fieldContext_PersonalKeyReceipt_key(ctx, field)
+	case "token":
+		return ec.fieldContext_PersonalKeyReceipt_token(ctx, field)
+	}
+	return nil, fmt.Errorf("no field named %q was found under type PersonalKeyReceipt", field.Name)
 }
 
 func (ec *executionContext) childFields_PhoneNumberInfo(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
@@ -8091,6 +8308,28 @@ func (ec *executionContext) field_Mutation_createIntegrationKey_args(ctx context
 	return args, nil
 }
 
+func (ec *executionContext) field_Mutation_createPersonalKey_args(ctx context.Context, rawArgs map[string]any) (map[string]any, error) {
+	var err error
+	args := map[string]any{}
+	arg0, err := graphql.ProcessArgField(ctx, rawArgs, "name",
+		func(ctx context.Context, v any) (string, error) {
+			return ec.unmarshalNString2string(ctx, v)
+		})
+	if err != nil {
+		return nil, err
+	}
+	args["name"] = arg0
+	arg1, err := graphql.ProcessArgField(ctx, rawArgs, "lifetimeDays",
+		func(ctx context.Context, v any) (*int, error) {
+			return ec.unmarshalOInt2ᚖint(ctx, v)
+		})
+	if err != nil {
+		return nil, err
+	}
+	args["lifetimeDays"] = arg1
+	return args, nil
+}
+
 func (ec *executionContext) field_Mutation_createRotation_args(ctx context.Context, rawArgs map[string]any) (map[string]any, error) {
 	var err error
 	args := map[string]any{}
@@ -8362,6 +8601,28 @@ func (ec *executionContext) field_Mutation_revokeIntegrationKey_args(ctx context
 		return nil, err
 	}
 	args["id"] = arg0
+	return args, nil
+}
+
+func (ec *executionContext) field_Mutation_revokePersonalKey_args(ctx context.Context, rawArgs map[string]any) (map[string]any, error) {
+	var err error
+	args := map[string]any{}
+	arg0, err := graphql.ProcessArgField(ctx, rawArgs, "id",
+		func(ctx context.Context, v any) (string, error) {
+			return ec.unmarshalNID2string(ctx, v)
+		})
+	if err != nil {
+		return nil, err
+	}
+	args["id"] = arg0
+	arg1, err := graphql.ProcessArgField(ctx, rawArgs, "userID",
+		func(ctx context.Context, v any) (*string, error) {
+			return ec.unmarshalOID2ᚖstring(ctx, v)
+		})
+	if err != nil {
+		return nil, err
+	}
+	args["userID"] = arg1
 	return args, nil
 }
 
@@ -9199,6 +9460,20 @@ func (ec *executionContext) field_Query_manageableOrganizations_args(ctx context
 	return args, nil
 }
 
+func (ec *executionContext) field_Query_memberPersonalKeys_args(ctx context.Context, rawArgs map[string]any) (map[string]any, error) {
+	var err error
+	args := map[string]any{}
+	arg0, err := graphql.ProcessArgField(ctx, rawArgs, "userID",
+		func(ctx context.Context, v any) (string, error) {
+			return ec.unmarshalNID2string(ctx, v)
+		})
+	if err != nil {
+		return nil, err
+	}
+	args["userID"] = arg0
+	return args, nil
+}
+
 func (ec *executionContext) field_Query_messageLogs_args(ctx context.Context, rawArgs map[string]any) (map[string]any, error) {
 	var err error
 	args := map[string]any{}
@@ -9214,6 +9489,20 @@ func (ec *executionContext) field_Query_messageLogs_args(ctx context.Context, ra
 }
 
 func (ec *executionContext) field_Query_messageStatusHistory_args(ctx context.Context, rawArgs map[string]any) (map[string]any, error) {
+	var err error
+	args := map[string]any{}
+	arg0, err := graphql.ProcessArgField(ctx, rawArgs, "id",
+		func(ctx context.Context, v any) (string, error) {
+			return ec.unmarshalNID2string(ctx, v)
+		})
+	if err != nil {
+		return nil, err
+	}
+	args["id"] = arg0
+	return args, nil
+}
+
+func (ec *executionContext) field_Query_personalKey_args(ctx context.Context, rawArgs map[string]any) (map[string]any, error) {
 	var err error
 	args := map[string]any{}
 	arg0, err := graphql.ProcessArgField(ctx, rawArgs, "id",
@@ -16514,6 +16803,98 @@ func (ec *executionContext) fieldContext_LinkAccountInfo_alertNewStatus(_ contex
 	return graphql.NewScalarFieldContext("LinkAccountInfo", field, false, false, errors.New("field of type AlertStatus does not have child fields"))
 }
 
+func (ec *executionContext) _MemberPersonalKey_id(ctx context.Context, field graphql.CollectedField, obj *MemberPersonalKey) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_MemberPersonalKey_id(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.ID, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v string) graphql.Marshaler {
+			return ec.marshalNID2string(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_MemberPersonalKey_id(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("MemberPersonalKey", field, false, false, errors.New("field of type ID does not have child fields"))
+}
+
+func (ec *executionContext) _MemberPersonalKey_createdAt(ctx context.Context, field graphql.CollectedField, obj *MemberPersonalKey) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_MemberPersonalKey_createdAt(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.CreatedAt, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v time.Time) graphql.Marshaler {
+			return ec.marshalNISOTimestamp2timeᚐTime(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_MemberPersonalKey_createdAt(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("MemberPersonalKey", field, false, false, errors.New("field of type ISOTimestamp does not have child fields"))
+}
+
+func (ec *executionContext) _MemberPersonalKey_expiresAt(ctx context.Context, field graphql.CollectedField, obj *MemberPersonalKey) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_MemberPersonalKey_expiresAt(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.ExpiresAt, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v time.Time) graphql.Marshaler {
+			return ec.marshalNISOTimestamp2timeᚐTime(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_MemberPersonalKey_expiresAt(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("MemberPersonalKey", field, false, false, errors.New("field of type ISOTimestamp does not have child fields"))
+}
+
+func (ec *executionContext) _MemberPersonalKey_status(ctx context.Context, field graphql.CollectedField, obj *MemberPersonalKey) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_MemberPersonalKey_status(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.Status, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v PersonalKeyStatus) graphql.Marshaler {
+			return ec.marshalNPersonalKeyStatus2githubᚗcomᚋtargetᚋgoalertᚋgraphql2ᚐPersonalKeyStatus(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_MemberPersonalKey_status(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("MemberPersonalKey", field, false, false, errors.New("field of type PersonalKeyStatus does not have child fields"))
+}
+
 func (ec *executionContext) _MessageLogConnection_nodes(ctx context.Context, field graphql.CollectedField, obj *MessageLogConnection) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
@@ -19101,6 +19482,94 @@ func (ec *executionContext) fieldContext_Mutation_revokeIntegrationKey(ctx conte
 	return fc, nil
 }
 
+func (ec *executionContext) _Mutation_createPersonalKey(ctx context.Context, field graphql.CollectedField) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_Mutation_createPersonalKey(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			fc := graphql.GetFieldContext(ctx)
+			return ec.Resolvers.Mutation().CreatePersonalKey(ctx, fc.Args["name"].(string), fc.Args["lifetimeDays"].(*int))
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v *PersonalKeyReceipt) graphql.Marshaler {
+			return ec.marshalOPersonalKeyReceipt2ᚖgithubᚗcomᚋtargetᚋgoalertᚋgraphql2ᚐPersonalKeyReceipt(ctx, selections, v)
+		},
+		true,
+		false,
+	)
+}
+func (ec *executionContext) fieldContext_Mutation_createPersonalKey(ctx context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "Mutation",
+		Field:      field,
+		IsMethod:   true,
+		IsResolver: true,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.childFields_PersonalKeyReceipt(ctx, field)
+		},
+	}
+	defer func() {
+		if r := recover(); r != nil {
+			err = ec.Recover(ctx, r)
+			ec.Error(ctx, err)
+		}
+	}()
+	ctx = graphql.WithFieldContext(ctx, fc)
+	if fc.Args, err = ec.field_Mutation_createPersonalKey_args(ctx, field.ArgumentMap(ec.Variables)); err != nil {
+		ec.Error(ctx, err)
+		return fc, err
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _Mutation_revokePersonalKey(ctx context.Context, field graphql.CollectedField) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_Mutation_revokePersonalKey(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			fc := graphql.GetFieldContext(ctx)
+			return ec.Resolvers.Mutation().RevokePersonalKey(ctx, fc.Args["id"].(string), fc.Args["userID"].(*string))
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v bool) graphql.Marshaler {
+			return ec.marshalNBoolean2bool(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_Mutation_revokePersonalKey(ctx context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "Mutation",
+		Field:      field,
+		IsMethod:   true,
+		IsResolver: true,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type Boolean does not have child fields")
+		},
+	}
+	defer func() {
+		if r := recover(); r != nil {
+			err = ec.Recover(ctx, r)
+			ec.Error(ctx, err)
+		}
+	}()
+	ctx = graphql.WithFieldContext(ctx, fc)
+	if fc.Args, err = ec.field_Mutation_revokePersonalKey_args(ctx, field.ArgumentMap(ec.Variables)); err != nil {
+		ec.Error(ctx, err)
+		return fc, err
+	}
+	return fc, nil
+}
+
 func (ec *executionContext) _Mutation_sendSignal(ctx context.Context, field graphql.CollectedField) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
@@ -20392,6 +20861,245 @@ func (ec *executionContext) _PageInfo_hasNextPage(ctx context.Context, field gra
 }
 func (ec *executionContext) fieldContext_PageInfo_hasNextPage(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
 	return graphql.NewScalarFieldContext("PageInfo", field, false, false, errors.New("field of type Boolean does not have child fields"))
+}
+
+func (ec *executionContext) _PersonalKey_id(ctx context.Context, field graphql.CollectedField, obj *PersonalKey) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_PersonalKey_id(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.ID, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v string) graphql.Marshaler {
+			return ec.marshalNID2string(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_PersonalKey_id(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("PersonalKey", field, false, false, errors.New("field of type ID does not have child fields"))
+}
+
+func (ec *executionContext) _PersonalKey_name(ctx context.Context, field graphql.CollectedField, obj *PersonalKey) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_PersonalKey_name(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.Name, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v string) graphql.Marshaler {
+			return ec.marshalNString2string(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_PersonalKey_name(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("PersonalKey", field, false, false, errors.New("field of type String does not have child fields"))
+}
+
+func (ec *executionContext) _PersonalKey_createdAt(ctx context.Context, field graphql.CollectedField, obj *PersonalKey) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_PersonalKey_createdAt(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.CreatedAt, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v time.Time) graphql.Marshaler {
+			return ec.marshalNISOTimestamp2timeᚐTime(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_PersonalKey_createdAt(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("PersonalKey", field, false, false, errors.New("field of type ISOTimestamp does not have child fields"))
+}
+
+func (ec *executionContext) _PersonalKey_expiresAt(ctx context.Context, field graphql.CollectedField, obj *PersonalKey) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_PersonalKey_expiresAt(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.ExpiresAt, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v time.Time) graphql.Marshaler {
+			return ec.marshalNISOTimestamp2timeᚐTime(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_PersonalKey_expiresAt(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("PersonalKey", field, false, false, errors.New("field of type ISOTimestamp does not have child fields"))
+}
+
+func (ec *executionContext) _PersonalKey_remainingSeconds(ctx context.Context, field graphql.CollectedField, obj *PersonalKey) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_PersonalKey_remainingSeconds(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.RemainingSeconds, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v int) graphql.Marshaler {
+			return ec.marshalNInt2int(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_PersonalKey_remainingSeconds(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("PersonalKey", field, false, false, errors.New("field of type Int does not have child fields"))
+}
+
+func (ec *executionContext) _PersonalKey_status(ctx context.Context, field graphql.CollectedField, obj *PersonalKey) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_PersonalKey_status(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.Status, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v PersonalKeyStatus) graphql.Marshaler {
+			return ec.marshalNPersonalKeyStatus2githubᚗcomᚋtargetᚋgoalertᚋgraphql2ᚐPersonalKeyStatus(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_PersonalKey_status(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("PersonalKey", field, false, false, errors.New("field of type PersonalKeyStatus does not have child fields"))
+}
+
+func (ec *executionContext) _PersonalKey_lastUsedAt(ctx context.Context, field graphql.CollectedField, obj *PersonalKey) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_PersonalKey_lastUsedAt(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.LastUsedAt, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v *time.Time) graphql.Marshaler {
+			return ec.marshalOISOTimestamp2ᚖtimeᚐTime(ctx, selections, v)
+		},
+		true,
+		false,
+	)
+}
+func (ec *executionContext) fieldContext_PersonalKey_lastUsedAt(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("PersonalKey", field, false, false, errors.New("field of type ISOTimestamp does not have child fields"))
+}
+
+func (ec *executionContext) _PersonalKey_revokedAt(ctx context.Context, field graphql.CollectedField, obj *PersonalKey) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_PersonalKey_revokedAt(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.RevokedAt, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v *time.Time) graphql.Marshaler {
+			return ec.marshalOISOTimestamp2ᚖtimeᚐTime(ctx, selections, v)
+		},
+		true,
+		false,
+	)
+}
+func (ec *executionContext) fieldContext_PersonalKey_revokedAt(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("PersonalKey", field, false, false, errors.New("field of type ISOTimestamp does not have child fields"))
+}
+
+func (ec *executionContext) _PersonalKeyReceipt_key(ctx context.Context, field graphql.CollectedField, obj *PersonalKeyReceipt) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_PersonalKeyReceipt_key(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.Key, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v *PersonalKey) graphql.Marshaler {
+			return ec.marshalNPersonalKey2ᚖgithubᚗcomᚋtargetᚋgoalertᚋgraphql2ᚐPersonalKey(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_PersonalKeyReceipt_key(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "PersonalKeyReceipt",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.childFields_PersonalKey(ctx, field)
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _PersonalKeyReceipt_token(ctx context.Context, field graphql.CollectedField, obj *PersonalKeyReceipt) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_PersonalKeyReceipt_token(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.Token, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v string) graphql.Marshaler {
+			return ec.marshalNString2string(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_PersonalKeyReceipt_token(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("PersonalKeyReceipt", field, false, false, errors.New("field of type String does not have child fields"))
 }
 
 func (ec *executionContext) _PhoneNumberInfo_id(ctx context.Context, field graphql.CollectedField, obj *PhoneNumberInfo) (ret graphql.Marshaler) {
@@ -22750,6 +23458,126 @@ func (ec *executionContext) fieldContext_Query_integrationKeyExpiryRecipients(ct
 	}()
 	ctx = graphql.WithFieldContext(ctx, fc)
 	if fc.Args, err = ec.field_Query_integrationKeyExpiryRecipients_args(ctx, field.ArgumentMap(ec.Variables)); err != nil {
+		ec.Error(ctx, err)
+		return fc, err
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _Query_personalKeys(ctx context.Context, field graphql.CollectedField) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_Query_personalKeys(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return ec.Resolvers.Query().PersonalKeys(ctx)
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v []PersonalKey) graphql.Marshaler {
+			return ec.marshalNPersonalKey2ᚕgithubᚗcomᚋtargetᚋgoalertᚋgraphql2ᚐPersonalKeyᚄ(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_Query_personalKeys(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "Query",
+		Field:      field,
+		IsMethod:   true,
+		IsResolver: true,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.childFields_PersonalKey(ctx, field)
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _Query_personalKey(ctx context.Context, field graphql.CollectedField) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_Query_personalKey(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			fc := graphql.GetFieldContext(ctx)
+			return ec.Resolvers.Query().PersonalKey(ctx, fc.Args["id"].(string))
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v *PersonalKey) graphql.Marshaler {
+			return ec.marshalOPersonalKey2ᚖgithubᚗcomᚋtargetᚋgoalertᚋgraphql2ᚐPersonalKey(ctx, selections, v)
+		},
+		true,
+		false,
+	)
+}
+func (ec *executionContext) fieldContext_Query_personalKey(ctx context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "Query",
+		Field:      field,
+		IsMethod:   true,
+		IsResolver: true,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.childFields_PersonalKey(ctx, field)
+		},
+	}
+	defer func() {
+		if r := recover(); r != nil {
+			err = ec.Recover(ctx, r)
+			ec.Error(ctx, err)
+		}
+	}()
+	ctx = graphql.WithFieldContext(ctx, fc)
+	if fc.Args, err = ec.field_Query_personalKey_args(ctx, field.ArgumentMap(ec.Variables)); err != nil {
+		ec.Error(ctx, err)
+		return fc, err
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _Query_memberPersonalKeys(ctx context.Context, field graphql.CollectedField) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_Query_memberPersonalKeys(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			fc := graphql.GetFieldContext(ctx)
+			return ec.Resolvers.Query().MemberPersonalKeys(ctx, fc.Args["userID"].(string))
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v []MemberPersonalKey) graphql.Marshaler {
+			return ec.marshalNMemberPersonalKey2ᚕgithubᚗcomᚋtargetᚋgoalertᚋgraphql2ᚐMemberPersonalKeyᚄ(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_Query_memberPersonalKeys(ctx context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "Query",
+		Field:      field,
+		IsMethod:   true,
+		IsResolver: true,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.childFields_MemberPersonalKey(ctx, field)
+		},
+	}
+	defer func() {
+		if r := recover(); r != nil {
+			err = ec.Recover(ctx, r)
+			ec.Error(ctx, err)
+		}
+	}()
+	ctx = graphql.WithFieldContext(ctx, fc)
+	if fc.Args, err = ec.field_Query_memberPersonalKeys_args(ctx, field.ArgumentMap(ec.Variables)); err != nil {
 		ec.Error(ctx, err)
 		return fc, err
 	}
@@ -38866,6 +39694,60 @@ func (ec *executionContext) _LinkAccountInfo(ctx context.Context, sel ast.Select
 	return out
 }
 
+var memberPersonalKeyImplementors = []string{"MemberPersonalKey"}
+
+func (ec *executionContext) _MemberPersonalKey(ctx context.Context, sel ast.SelectionSet, obj *MemberPersonalKey) graphql.Marshaler {
+	fields := graphql.CollectFields(ec.OperationContext, sel, memberPersonalKeyImplementors)
+
+	out := graphql.NewFieldSet(fields)
+	deferred := make(map[string]*graphql.FieldSet)
+	for i, field := range fields {
+		switch field.Name {
+		case "__typename":
+			out.Values[i] = graphql.MarshalString("MemberPersonalKey")
+		case "id":
+			out.Values[i] = ec._MemberPersonalKey_id(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "createdAt":
+			out.Values[i] = ec._MemberPersonalKey_createdAt(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "expiresAt":
+			out.Values[i] = ec._MemberPersonalKey_expiresAt(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "status":
+			out.Values[i] = ec._MemberPersonalKey_status(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		default:
+			panic("unknown field " + strconv.Quote(field.Name))
+		}
+	}
+	out.Dispatch(ctx)
+	if out.Invalids > 0 {
+		return graphql.Null
+	}
+
+	atomic.AddInt32(&ec.Deferred, int32(min(len(deferred), math.MaxInt32)))
+
+	for label, dfs := range deferred {
+		ec.ProcessDeferredGroup(graphql.DeferredGroup{
+			Label:    label,
+			Path:     graphql.GetPath(ctx),
+			FieldSet: dfs,
+			Context:  ctx,
+		})
+	}
+
+	return out
+}
+
 var messageLogConnectionImplementors = []string{"MessageLogConnection"}
 
 func (ec *executionContext) _MessageLogConnection(ctx context.Context, sel ast.SelectionSet, obj *MessageLogConnection) graphql.Marshaler {
@@ -39434,6 +40316,20 @@ func (ec *executionContext) _Mutation(ctx context.Context, sel ast.SelectionSet)
 		case "revokeIntegrationKey":
 			out.Values[i] = ec.OperationContext.RootResolverMiddleware(innerCtx, func(ctx context.Context) (res graphql.Marshaler) {
 				return ec._Mutation_revokeIntegrationKey(ctx, field)
+			})
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "createPersonalKey":
+			out.Values[i] = ec.OperationContext.RootResolverMiddleware(innerCtx, func(ctx context.Context) (res graphql.Marshaler) {
+				return ec._Mutation_createPersonalKey(ctx, field)
+			})
+			if out.Values[i] == graphql.RequiredNull {
+				out.Invalids++
+			}
+		case "revokePersonalKey":
+			out.Values[i] = ec.OperationContext.RootResolverMiddleware(innerCtx, func(ctx context.Context) (res graphql.Marshaler) {
+				return ec._Mutation_revokePersonalKey(ctx, field)
 			})
 			if out.Values[i] == graphql.Null {
 				out.Invalids++
@@ -40171,6 +41067,124 @@ func (ec *executionContext) _PageInfo(ctx context.Context, sel ast.SelectionSet,
 			}
 		case "hasNextPage":
 			out.Values[i] = ec._PageInfo_hasNextPage(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		default:
+			panic("unknown field " + strconv.Quote(field.Name))
+		}
+	}
+	out.Dispatch(ctx)
+	if out.Invalids > 0 {
+		return graphql.Null
+	}
+
+	atomic.AddInt32(&ec.Deferred, int32(min(len(deferred), math.MaxInt32)))
+
+	for label, dfs := range deferred {
+		ec.ProcessDeferredGroup(graphql.DeferredGroup{
+			Label:    label,
+			Path:     graphql.GetPath(ctx),
+			FieldSet: dfs,
+			Context:  ctx,
+		})
+	}
+
+	return out
+}
+
+var personalKeyImplementors = []string{"PersonalKey"}
+
+func (ec *executionContext) _PersonalKey(ctx context.Context, sel ast.SelectionSet, obj *PersonalKey) graphql.Marshaler {
+	fields := graphql.CollectFields(ec.OperationContext, sel, personalKeyImplementors)
+
+	out := graphql.NewFieldSet(fields)
+	deferred := make(map[string]*graphql.FieldSet)
+	for i, field := range fields {
+		switch field.Name {
+		case "__typename":
+			out.Values[i] = graphql.MarshalString("PersonalKey")
+		case "id":
+			out.Values[i] = ec._PersonalKey_id(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "name":
+			out.Values[i] = ec._PersonalKey_name(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "createdAt":
+			out.Values[i] = ec._PersonalKey_createdAt(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "expiresAt":
+			out.Values[i] = ec._PersonalKey_expiresAt(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "remainingSeconds":
+			out.Values[i] = ec._PersonalKey_remainingSeconds(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "status":
+			out.Values[i] = ec._PersonalKey_status(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "lastUsedAt":
+			out.Values[i] = ec._PersonalKey_lastUsedAt(ctx, field, obj)
+			if out.Values[i] == graphql.RequiredNull {
+				out.Invalids++
+			}
+		case "revokedAt":
+			out.Values[i] = ec._PersonalKey_revokedAt(ctx, field, obj)
+			if out.Values[i] == graphql.RequiredNull {
+				out.Invalids++
+			}
+		default:
+			panic("unknown field " + strconv.Quote(field.Name))
+		}
+	}
+	out.Dispatch(ctx)
+	if out.Invalids > 0 {
+		return graphql.Null
+	}
+
+	atomic.AddInt32(&ec.Deferred, int32(min(len(deferred), math.MaxInt32)))
+
+	for label, dfs := range deferred {
+		ec.ProcessDeferredGroup(graphql.DeferredGroup{
+			Label:    label,
+			Path:     graphql.GetPath(ctx),
+			FieldSet: dfs,
+			Context:  ctx,
+		})
+	}
+
+	return out
+}
+
+var personalKeyReceiptImplementors = []string{"PersonalKeyReceipt"}
+
+func (ec *executionContext) _PersonalKeyReceipt(ctx context.Context, sel ast.SelectionSet, obj *PersonalKeyReceipt) graphql.Marshaler {
+	fields := graphql.CollectFields(ec.OperationContext, sel, personalKeyReceiptImplementors)
+
+	out := graphql.NewFieldSet(fields)
+	deferred := make(map[string]*graphql.FieldSet)
+	for i, field := range fields {
+		switch field.Name {
+		case "__typename":
+			out.Values[i] = graphql.MarshalString("PersonalKeyReceipt")
+		case "key":
+			out.Values[i] = ec._PersonalKeyReceipt_key(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "token":
+			out.Values[i] = ec._PersonalKeyReceipt_token(ctx, field, obj)
 			if out.Values[i] == graphql.Null {
 				out.Invalids++
 			}
@@ -41434,6 +42448,72 @@ func (ec *executionContext) _Query(ctx context.Context, sel ast.SelectionSet) gr
 					}
 				}()
 				res = ec._Query_integrationKeyExpiryRecipients(ctx, field)
+				if res == graphql.Null {
+					atomic.AddUint32(&fs.Invalids, 1)
+				}
+				return res
+			}
+
+			rrm := func(ctx context.Context) graphql.Marshaler {
+				return ec.OperationContext.RootResolverMiddleware(ctx,
+					func(ctx context.Context) graphql.Marshaler { return innerFunc(ctx, out) })
+			}
+
+			out.Concurrently(i, func(ctx context.Context) graphql.Marshaler { return rrm(innerCtx) })
+		case "personalKeys":
+			field := field
+
+			innerFunc := func(ctx context.Context, fs *graphql.FieldSet) (res graphql.Marshaler) {
+				defer func() {
+					if r := recover(); r != nil {
+						ec.Error(ctx, ec.Recover(ctx, r))
+					}
+				}()
+				res = ec._Query_personalKeys(ctx, field)
+				if res == graphql.Null {
+					atomic.AddUint32(&fs.Invalids, 1)
+				}
+				return res
+			}
+
+			rrm := func(ctx context.Context) graphql.Marshaler {
+				return ec.OperationContext.RootResolverMiddleware(ctx,
+					func(ctx context.Context) graphql.Marshaler { return innerFunc(ctx, out) })
+			}
+
+			out.Concurrently(i, func(ctx context.Context) graphql.Marshaler { return rrm(innerCtx) })
+		case "personalKey":
+			field := field
+
+			innerFunc := func(ctx context.Context, fs *graphql.FieldSet) (res graphql.Marshaler) {
+				defer func() {
+					if r := recover(); r != nil {
+						ec.Error(ctx, ec.Recover(ctx, r))
+					}
+				}()
+				res = ec._Query_personalKey(ctx, field)
+				if res == graphql.RequiredNull {
+					atomic.AddUint32(&fs.Invalids, 1)
+				}
+				return res
+			}
+
+			rrm := func(ctx context.Context) graphql.Marshaler {
+				return ec.OperationContext.RootResolverMiddleware(ctx,
+					func(ctx context.Context) graphql.Marshaler { return innerFunc(ctx, out) })
+			}
+
+			out.Concurrently(i, func(ctx context.Context) graphql.Marshaler { return rrm(innerCtx) })
+		case "memberPersonalKeys":
+			field := field
+
+			innerFunc := func(ctx context.Context, fs *graphql.FieldSet) (res graphql.Marshaler) {
+				defer func() {
+					if r := recover(); r != nil {
+						ec.Error(ctx, ec.Recover(ctx, r))
+					}
+				}()
+				res = ec._Query_memberPersonalKeys(ctx, field)
 				if res == graphql.Null {
 					atomic.AddUint32(&fs.Invalids, 1)
 				}
@@ -47588,6 +48668,26 @@ func (ec *executionContext) marshalNLabelConnection2ᚖgithubᚗcomᚋtargetᚋg
 	return ec._LabelConnection(ctx, sel, v)
 }
 
+func (ec *executionContext) marshalNMemberPersonalKey2githubᚗcomᚋtargetᚋgoalertᚋgraphql2ᚐMemberPersonalKey(ctx context.Context, sel ast.SelectionSet, v MemberPersonalKey) graphql.Marshaler {
+	return ec._MemberPersonalKey(ctx, sel, &v)
+}
+
+func (ec *executionContext) marshalNMemberPersonalKey2ᚕgithubᚗcomᚋtargetᚋgoalertᚋgraphql2ᚐMemberPersonalKeyᚄ(ctx context.Context, sel ast.SelectionSet, v []MemberPersonalKey) graphql.Marshaler {
+	ret := graphql.MarshalSliceConcurrently(ctx, len(v), 0, false, func(ctx context.Context, i int) graphql.Marshaler {
+		fc := graphql.GetFieldContext(ctx)
+		fc.Result = &v[i]
+		return ec.marshalNMemberPersonalKey2githubᚗcomᚋtargetᚋgoalertᚋgraphql2ᚐMemberPersonalKey(ctx, sel, v[i])
+	})
+
+	for _, e := range ret {
+		if e == graphql.Null {
+			return graphql.Null
+		}
+	}
+
+	return ret
+}
+
 func (ec *executionContext) marshalNMessageLogConnection2githubᚗcomᚋtargetᚋgoalertᚋgraphql2ᚐMessageLogConnection(ctx context.Context, sel ast.SelectionSet, v MessageLogConnection) graphql.Marshaler {
 	return ec._MessageLogConnection(ctx, sel, &v)
 }
@@ -47858,6 +48958,46 @@ func (ec *executionContext) marshalNPageInfo2ᚖgithubᚗcomᚋtargetᚋgoalert�
 		return graphql.Null
 	}
 	return ec._PageInfo(ctx, sel, v)
+}
+
+func (ec *executionContext) marshalNPersonalKey2githubᚗcomᚋtargetᚋgoalertᚋgraphql2ᚐPersonalKey(ctx context.Context, sel ast.SelectionSet, v PersonalKey) graphql.Marshaler {
+	return ec._PersonalKey(ctx, sel, &v)
+}
+
+func (ec *executionContext) marshalNPersonalKey2ᚕgithubᚗcomᚋtargetᚋgoalertᚋgraphql2ᚐPersonalKeyᚄ(ctx context.Context, sel ast.SelectionSet, v []PersonalKey) graphql.Marshaler {
+	ret := graphql.MarshalSliceConcurrently(ctx, len(v), 0, false, func(ctx context.Context, i int) graphql.Marshaler {
+		fc := graphql.GetFieldContext(ctx)
+		fc.Result = &v[i]
+		return ec.marshalNPersonalKey2githubᚗcomᚋtargetᚋgoalertᚋgraphql2ᚐPersonalKey(ctx, sel, v[i])
+	})
+
+	for _, e := range ret {
+		if e == graphql.Null {
+			return graphql.Null
+		}
+	}
+
+	return ret
+}
+
+func (ec *executionContext) marshalNPersonalKey2ᚖgithubᚗcomᚋtargetᚋgoalertᚋgraphql2ᚐPersonalKey(ctx context.Context, sel ast.SelectionSet, v *PersonalKey) graphql.Marshaler {
+	if v == nil {
+		if !graphql.HasFieldError(ctx, graphql.GetFieldContext(ctx)) {
+			graphql.AddErrorf(ctx, "the requested element is null which the schema does not allow")
+		}
+		return graphql.Null
+	}
+	return ec._PersonalKey(ctx, sel, v)
+}
+
+func (ec *executionContext) unmarshalNPersonalKeyStatus2githubᚗcomᚋtargetᚋgoalertᚋgraphql2ᚐPersonalKeyStatus(ctx context.Context, v any) (PersonalKeyStatus, error) {
+	var res PersonalKeyStatus
+	err := res.UnmarshalGQL(v)
+	return res, graphql.ErrorOnPath(ctx, err)
+}
+
+func (ec *executionContext) marshalNPersonalKeyStatus2githubᚗcomᚋtargetᚋgoalertᚋgraphql2ᚐPersonalKeyStatus(ctx context.Context, sel ast.SelectionSet, v PersonalKeyStatus) graphql.Marshaler {
+	return v
 }
 
 func (ec *executionContext) marshalNRotation2githubᚗcomᚋtargetᚋgoalertᚋscheduleᚋrotationᚐRotation(ctx context.Context, sel ast.SelectionSet, v rotation.Rotation) graphql.Marshaler {
@@ -49798,6 +50938,20 @@ func (ec *executionContext) marshalOOnCallJSONUpdatePreview2ᚖgithubᚗcomᚋta
 		return graphql.Null
 	}
 	return ec._OnCallJSONUpdatePreview(ctx, sel, v)
+}
+
+func (ec *executionContext) marshalOPersonalKey2ᚖgithubᚗcomᚋtargetᚋgoalertᚋgraphql2ᚐPersonalKey(ctx context.Context, sel ast.SelectionSet, v *PersonalKey) graphql.Marshaler {
+	if v == nil {
+		return graphql.Null
+	}
+	return ec._PersonalKey(ctx, sel, v)
+}
+
+func (ec *executionContext) marshalOPersonalKeyReceipt2ᚖgithubᚗcomᚋtargetᚋgoalertᚋgraphql2ᚐPersonalKeyReceipt(ctx context.Context, sel ast.SelectionSet, v *PersonalKeyReceipt) graphql.Marshaler {
+	if v == nil {
+		return graphql.Null
+	}
+	return ec._PersonalKeyReceipt(ctx, sel, v)
 }
 
 func (ec *executionContext) marshalOPhoneNumberInfo2ᚖgithubᚗcomᚋtargetᚋgoalertᚋgraphql2ᚐPhoneNumberInfo(ctx context.Context, sel ast.SelectionSet, v *PhoneNumberInfo) graphql.Marshaler {

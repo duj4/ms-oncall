@@ -249,7 +249,7 @@ func (s *Service) IntegrationKeys(ctx context.Context, raw *service.Service) ([]
 }
 
 func (s *Service) HeartbeatMonitors(ctx context.Context, raw *service.Service) ([]heartbeat.Monitor, error) {
-	if ec, err := executioncontext.CheckHumanAuthority(ctx); err == nil {
+	if ec, err := executioncontext.CheckBusinessAuthority(ctx); err == nil {
 		home, _ := ec.HomeOrganizationID()
 		if raw.OrganizationID != home {
 			return nil, permission.NewAccessDenied("Heartbeat projection is outside Global Root management")
@@ -259,6 +259,11 @@ func (s *Service) HeartbeatMonitors(ctx context.Context, raw *service.Service) (
 }
 
 func (m *Mutation) CreateService(ctx context.Context, input graphql2.CreateServiceInput) (result *service.Service, err error) {
+	if len(input.NewIntegrationKeys) != 0 {
+		if err := permission.CheckCredentialIssuer(ctx); err != nil {
+			return nil, err
+		}
+	}
 	plan := newRootCreatePlan(ctx, m.DB, "service")
 	defer func() { err = plan.finish(err) }()
 	for _, key := range input.NewIntegrationKeys {

@@ -104,6 +104,9 @@ func (b *Store) NewHashedPassword(ctx context.Context, password string) (HashedP
 // An error is returned if the username is not unique or the userID is invalid.
 // Must have same user or admin role.
 func (b *Store) CreateTx(ctx context.Context, tx *sql.Tx, userID, username string, password HashedPassword) error {
+	if err := permission.CheckCredentialIssuer(ctx); err != nil {
+		return err
+	}
 	err := ValidateBasicAuth(ctx)
 	if err != nil {
 		return err
@@ -128,6 +131,9 @@ func (b *Store) CreateTx(ctx context.Context, tx *sql.Tx, userID, username strin
 
 // UpdateTx updates a user's password. oldPass is required if the current context is not an admin.
 func (b *Store) UpdateTx(ctx context.Context, tx *sql.Tx, userID string, oldPass ValidatedPassword, newPass HashedPassword) error {
+	if err := permission.CheckCredentialIssuer(ctx); err != nil {
+		return err
+	}
 	err := ValidateBasicAuth(ctx)
 	if err != nil {
 		return err

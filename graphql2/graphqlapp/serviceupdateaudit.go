@@ -75,6 +75,13 @@ func serviceUpdateAuditEvent(ctx context.Context, input graphql2.UpdateServiceIn
 		}
 		return e
 	}
+	if permission.IsPersonalKey(ctx) {
+		actor := productaudit.BusinessActor(ctx)
+		e.ActorKind, e.ActorID, e.RepresentedHumanID = actor.Kind, actor.ID, actor.RepresentedHumanID
+		e.HomeOrganizationID, e.AuthoritySource = actor.HomeOrganizationID, actor.Source
+		e.OrganizationRole, e.AuthorityRole = actor.OrganizationRole, actor.Role
+		return e
+	}
 	ec := executioncontext.ExecutionContextFromContext(ctx)
 	if permission.System(ctx) || permission.Service(ctx) || !permission.User(ctx) || ec == nil || ec.Privileges() == nil || ec.Privileges().PlatformAdmin() != permission.Admin(ctx) {
 		return e

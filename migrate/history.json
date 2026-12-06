@@ -2368,6 +2368,35 @@
           "sha256": "b6c2a5ce94a8020632b570e57555b216de404a826016679d30712f1d3542b9e3"
         }
       ]
+    },
+    {
+      "id": "ms-oncall-personal-graphql-api-key",
+      "first_position": 314,
+      "provenance": "MS_ONCALL",
+      "source": {
+        "kind": "MS_ONCALL_CHECKPOINT_BASE",
+        "repository": "https://github.com/duj4/ms-oncall",
+        "checkpoint": "PERSONAL-GRAPHQL-API-KEY",
+        "base_commit": "d3dc5509b760368f01a50f15671380c9beb71163",
+        "base_tree": "5c9bb33cce8121fafb94ef1bca876e611a587b4e",
+        "authorization_repository": "https://github.com/duj4/ms-oncall-project",
+        "authorization_commit": "ef05ca6bc27a9df3250f36cbe5bcb552e298d6be",
+        "authorization_tree": "a1176aaefa1708253344335a36dcf4c7f81b9932"
+      },
+      "depends_on": {
+        "bundle_id": "ms-oncall-service-integration-key-expiry-notification",
+        "migration_id": "20261206115044-service-integration-key-expiry-notification.sql",
+        "sha256": "b6c2a5ce94a8020632b570e57555b216de404a826016679d30712f1d3542b9e3",
+        "evidence": "DIRECT_OWNER_PERSONAL_KEY_LIFECYCLE_APPEND_AFTER_EXACT_POSITION_313"
+      },
+      "adaptation_evidence": "OWNER_APPROVED_PERSONAL_KEY_LIFECYCLE_AND_FRESH_DEPLOYMENT",
+      "entries": [
+        {
+          "id": "20261206154550-personal-graphql-api-key.sql",
+          "original_id": "20261206154550-personal-graphql-api-key.sql",
+          "sha256": "ceca2f7ea5496c4cc132b7630fde3ebe385a18c6051f6baefde5caae176292a3"
+        }
+      ]
     }
   ]
 }

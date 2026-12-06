@@ -145,7 +145,7 @@ func (e Event) Validate() error {
 			return ErrInvalid
 		}
 	}
-	if e.EventID == uuid.Nil || e.RequestID == uuid.Nil || e.ExecutionID == uuid.Nil || e.AttemptID == uuid.Nil || e.OccurredAt.IsZero() || e.OccurredAt.Year() < 1 || e.OccurredAt.Year() > 9999 || e.RepresentedHumanID != uuid.Nil {
+	if e.EventID == uuid.Nil || e.RequestID == uuid.Nil || e.ExecutionID == uuid.Nil || e.AttemptID == uuid.Nil || e.OccurredAt.IsZero() || e.OccurredAt.Year() < 1 || e.OccurredAt.Year() > 9999 || (e.ActorKind == "machine") != (e.RepresentedHumanID != uuid.Nil) {
 		return ErrInvalid
 	}
 	if !validOrg(e.TargetOrganizationID, e.TargetOrgResolution) {
@@ -212,8 +212,15 @@ func (e Event) Validate() error {
 		}
 	}
 	switch e.ActorKind {
-	case "human":
-		if e.ActorID == uuid.Nil || e.HomeOrganizationID == uuid.Nil || e.AuthoritySource != "current_local_user_organization_at_admission" {
+	case "human", "machine":
+		owner, expectedSource := e.ActorID, "current_local_user_organization_at_admission"
+		if e.ActorKind == "machine" {
+			if version != 1 || e.RepresentedHumanID == e.ActorID {
+				return ErrInvalid
+			}
+			owner, expectedSource = e.RepresentedHumanID, "personal_key_current_local_authority"
+		}
+		if e.ActorID == uuid.Nil || e.HomeOrganizationID == uuid.Nil || e.AuthoritySource != expectedSource {
 			return ErrInvalid
 		}
 		if e.HomeOrganizationID.String() == organization.DefaultOrganizationID {
@@ -223,7 +230,7 @@ func (e Event) Validate() error {
 		} else if (e.OrganizationRole != "ORG_ADMIN" && e.OrganizationRole != "ORG_MEMBER") || (e.AuthorityRole != "platform_admin" && (e.AuthorityRole != "org_admin" || e.OrganizationRole != "ORG_ADMIN") && (e.AuthorityRole != "org_member" || e.OrganizationRole != "ORG_MEMBER")) {
 			return ErrInvalid
 		}
-		if success && version == 1 && (e.TargetOrgResolution != "known_normal" || e.AuthorityRole != "platform_admin" && (e.ActorID != e.RootOwnerUserID || e.HomeOrganizationID != e.TargetOrganizationID || e.AuthorityRole == "none")) {
+		if success && version == 1 && (e.TargetOrgResolution != "known_normal" || e.AuthorityRole != "platform_admin" && (owner != e.RootOwnerUserID || e.HomeOrganizationID != e.TargetOrganizationID || e.AuthorityRole == "none")) {
 			return ErrInvalid
 		}
 	case "internal_system":

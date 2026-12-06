@@ -4,11 +4,13 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"fmt"
 	"reflect"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/target/goalert/organization"
+	"github.com/target/goalert/permission"
 )
 
 const (
@@ -33,6 +35,7 @@ func (c Coverage) valid() bool {
 // envelope nor request headers, destinations, display names or credentials enter
 // this contract. It is a staged success witness until the owning Tx commits.
 type Event struct {
+	RepresentedHumanID                                          uuid.UUID `json:"represented_human_id,omitzero"`
 	Version                                                     int
 	EventID, RequestID, AttemptID                               uuid.UUID
 	ActorID, HomeOrganizationID                                 uuid.UUID
@@ -50,12 +53,15 @@ func (e Event) Validate() error {
 	if e.Version != 1 || !validOperation(e.Operation) || (e.Operation == Set && e.Mode != "set" && e.Mode != "set_clear" || e.Operation == Clear && e.Mode != "clear") || e.EventID == uuid.Nil || e.RequestID == uuid.Nil || e.AttemptID == uuid.Nil || e.ScheduleID == uuid.Nil || e.OrganizationID == uuid.Nil || e.EnvelopeID <= 0 || e.OccurredAt.IsZero() || e.OccurredAt.Year() < 1 || e.OccurredAt.Year() > 9999 {
 		return ErrInvalid
 	}
+	if e.ActorKind != "machine" && e.RepresentedHumanID != uuid.Nil {
+		return ErrInvalid
+	}
 	switch e.ActorKind {
-	case "human":
+	case "human", "machine":
 		defaultPA := e.HomeOrganizationID.String() == organization.DefaultOrganizationID && e.OrganizationRole == "NONE" && e.AuthorityRole == "platform_admin" && e.OrganizationID != e.HomeOrganizationID
 		organizationRoleValid := defaultPA || e.OrganizationRole == "ORG_ADMIN" || e.AuthorityRole == "platform_admin" && e.OrganizationRole == "ORG_MEMBER"
 		scopeValid := e.AuthorityRole == "platform_admin" || e.AuthorityRole == "org_admin" && e.HomeOrganizationID == e.OrganizationID
-		if e.ActorID == uuid.Nil || e.HomeOrganizationID == uuid.Nil || e.AuthoritySource != "current_local_user_organization_at_admission" || !organizationRoleValid || !scopeValid {
+		if e.ActorID == uuid.Nil || e.HomeOrganizationID == uuid.Nil || !permission.ValidLocalAuditActor(e.ActorKind, e.AuthoritySource, e.ActorID, e.RepresentedHumanID) || !organizationRoleValid || !scopeValid {
 			return ErrInvalid
 		}
 
@@ -108,8 +114,13 @@ func Append(ctx context.Context, tx *sql.Tx, e Event) error {
 		home = e.HomeOrganizationID.String()
 	}
 	args := []any{e.EventID, e.RequestID, e.AttemptID, e.Version, e.Operation, e.ActorKind, actor, home, e.AuthoritySource, e.AuthorityRole, e.OrganizationRole, e.ScheduleID, e.OrganizationID, e.EnvelopeID, e.OccurredAt.UTC().Truncate(time.Microsecond), b, a, effects, len(e.Effects), e.Mode}
-	const columns = `event_id,request_id,attempt_id,schema_version,operation,actor_kind,actor_id,home_organization_id,authority_source,authority_role,organization_role,schedule_id,organization_id,envelope_id,occurred_at,before_coverage,after_coverage,effects,effect_count,update_mode`
-	const values = `$1::uuid,$2::uuid,$3::uuid,$4::smallint,$5::text,$6::text,$7::uuid,$8::uuid,$9::text,$10::text,$11::text,$12::uuid,$13::uuid,$14::bigint,$15::timestamptz,$16::jsonb,$17::jsonb,$18::jsonb,$19::integer,$20::text`
+	columns := `event_id,request_id,attempt_id,schema_version,operation,actor_kind,actor_id,home_organization_id,authority_source,authority_role,organization_role,schedule_id,organization_id,envelope_id,occurred_at,before_coverage,after_coverage,effects,effect_count,update_mode`
+	values := `$1::uuid,$2::uuid,$3::uuid,$4::smallint,$5::text,$6::text,$7::uuid,$8::uuid,$9::text,$10::text,$11::text,$12::uuid,$13::uuid,$14::bigint,$15::timestamptz,$16::jsonb,$17::jsonb,$18::jsonb,$19::integer,$20::text`
+	if e.ActorKind == "machine" {
+		args = append(args, e.RepresentedHumanID)
+		columns += ",represented_human_id"
+		values += fmt.Sprintf(",$%d::uuid", len(args))
+	}
 	r, err := tx.ExecContext(ctx, `INSERT INTO schedule_json_update_audit_events (`+columns+`) VALUES (`+values+`) ON CONFLICT(event_id) DO NOTHING`, args...)
 	if err != nil {
 		return ErrInvalid

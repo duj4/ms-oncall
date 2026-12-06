@@ -124,6 +124,9 @@ func (a *Mutation) SetFavorite(ctx context.Context, input graphql2.SetFavoriteIn
 }
 
 func (a *Mutation) LinkAccount(ctx context.Context, token string) (bool, error) {
+	if err := permission.CheckCredentialIssuer(ctx); err != nil {
+		return false, err
+	}
 	err := a.AuthLinkStore.LinkAccount(ctx, token)
 	return err == nil, err
 }
@@ -228,6 +231,9 @@ func (a *Mutation) TestContactMethod(ctx context.Context, id string) (bool, erro
 }
 
 func (a *Mutation) AddAuthSubject(ctx context.Context, input user.AuthSubject) (bool, error) {
+	if err := permission.CheckCredentialIssuer(ctx); err != nil {
+		return false, err
+	}
 	if _, err := isDefaultHuman(ctx); err != nil {
 		return false, err
 	}
@@ -271,6 +277,17 @@ func (a *Mutation) DeleteAll(ctx context.Context, input []assignment.RawTarget) 
 }
 
 func (a *Mutation) deleteAllConfirmed(ctx context.Context, input []assignment.RawTarget, confirmation *graphql2.DeletionSafetyConfirmationInput) (ok bool, err error) {
+	if permission.IsPersonalKey(ctx) {
+		for _, target := range input {
+			switch target.TargetType() {
+			case assignment.TargetTypeService, assignment.TargetTypeEscalationPolicy, assignment.TargetTypeSchedule,
+				assignment.TargetTypeRotation, assignment.TargetTypeIntegrationKey, assignment.TargetTypeUserOverride,
+				assignment.TargetTypeContactMethod, assignment.TargetTypeNotificationRule:
+			default:
+				return false, permission.NewAccessDenied("delete target is outside approved Personal API Key delegation")
+			}
+		}
+	}
 	audit := newDeleteAllAudit(ctx, a.DB, input)
 	if audit != nil {
 		audit.confirmation = confirmation

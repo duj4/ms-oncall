@@ -13,6 +13,7 @@ import (
 	"github.com/target/goalert/graphql2"
 	"github.com/target/goalert/integrationkey"
 	"github.com/target/goalert/organization"
+	"github.com/target/goalert/permission"
 	"github.com/target/goalert/productaudit"
 	"github.com/target/goalert/search"
 	"github.com/target/goalert/validation"
@@ -79,6 +80,9 @@ func authorizeUIK(ctx context.Context, dbtx gadb.DBTX, id uuid.UUID) error {
 }
 
 func (m *Mutation) GenerateKeyToken(ctx context.Context, keyID string) (string, error) {
+	if err := permission.CheckCredentialIssuer(ctx); err != nil {
+		return "", err
+	}
 	if _, err := integrationKeyManagementAuthority(ctx); err != nil {
 		return "", err
 	}
@@ -237,6 +241,9 @@ func (m *Mutation) UpdateKeyConfig(ctx context.Context, input graphql2.UpdateKey
 }
 
 func (m *Mutation) CreateIntegrationKey(ctx context.Context, input graphql2.CreateIntegrationKeyInput) (key *integrationkey.IntegrationKey, err error) {
+	if err := permission.CheckCredentialIssuer(ctx); err != nil {
+		return nil, err
+	}
 	authority, err := integrationKeyManagementAuthority(ctx)
 	if err != nil {
 		return nil, err

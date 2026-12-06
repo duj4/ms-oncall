@@ -14,6 +14,17 @@ import (
 // Organization for an ordinary authenticated-human request. A nil result is
 // the existing non-human compatibility path.
 func rootStoreOrganizationID(ctx context.Context) (*uuid.UUID, error) {
+	if permission.IsPersonalKey(ctx) {
+		ec, err := executioncontext.CheckPersonalKeyAuthority(ctx)
+		if err != nil {
+			return nil, err
+		}
+		id, ok := ec.EffectiveOrganizationID()
+		if !ok {
+			return nil, permission.NewAccessDenied("normal Organization scoped authority is required")
+		}
+		return &id, nil
+	}
 	source := permission.Source(ctx)
 	requester := auth.RequesterFromContext(ctx)
 

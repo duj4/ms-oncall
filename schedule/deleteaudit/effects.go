@@ -223,7 +223,7 @@ func (e Event) validateEffects() error {
 			}
 			// Internal System preserves historical cross-Org compatibility, while the
 			// existing Human dependency guard remains the authority for rejection.
-			if e.ActorKind == "human" && d.ScheduleOrganizationID != e.TargetOrganizationID {
+			if (e.ActorKind == "human" || e.ActorKind == "machine") && d.ScheduleOrganizationID != e.TargetOrganizationID {
 				return ErrInvalid
 			}
 			want.ResourceUUID, want.Rule = f.ResourceUUID, d
@@ -259,7 +259,7 @@ func (e Event) validateEffects() error {
 			want.ResourceUUID, want.Participant, want.Change = f.ResourceUUID, d, "relationship_removed"
 		case Action:
 			d := f.Action
-			if !validID(f.ResourceUUID) || d == nil || d.PolicyID == uuid.Nil || d.PolicyOrganizationID == uuid.Nil || d.StepID == uuid.Nil || e.ActorKind == "human" && d.PolicyOrganizationID != e.TargetOrganizationID {
+			if !validID(f.ResourceUUID) || d == nil || d.PolicyID == uuid.Nil || d.PolicyOrganizationID == uuid.Nil || d.StepID == uuid.Nil || (e.ActorKind == "human" || e.ActorKind == "machine") && d.PolicyOrganizationID != e.TargetOrganizationID {
 				return ErrInvalid
 			}
 			want.ResourceUUID, want.Action = f.ResourceUUID, d

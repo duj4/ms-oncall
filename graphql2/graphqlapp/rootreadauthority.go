@@ -17,10 +17,10 @@ import (
 // helpers only. A Default Home is never a Store business scope: each caller
 // must resolve its approved operation's actual Normal target before Store I/O.
 func rootManagementHome(ctx context.Context) (*uuid.UUID, error) {
-	if auth.RequesterFromContext(ctx) == nil {
+	if auth.RequesterFromContext(ctx) == nil && !permission.IsPersonalKey(ctx) {
 		return rootStoreOrganizationID(ctx)
 	}
-	ec, err := executioncontext.CheckHumanAuthority(ctx)
+	ec, err := executioncontext.CheckBusinessAuthority(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -65,7 +65,7 @@ func (a *App) rootReadScope(ctx context.Context, typ assignment.TargetType, id s
 	if err != nil || home == nil {
 		return home, err
 	}
-	ec, err := executioncontext.CheckHumanAuthority(ctx)
+	ec, err := executioncontext.CheckBusinessAuthority(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -88,7 +88,7 @@ func (a *App) rootListScope(ctx context.Context, target *string) (*uuid.UUID, er
 		}
 		return nil, nil
 	}
-	ec, err := executioncontext.CheckHumanAuthority(ctx)
+	ec, err := executioncontext.CheckBusinessAuthority(ctx)
 	if err != nil {
 		return nil, err
 	}

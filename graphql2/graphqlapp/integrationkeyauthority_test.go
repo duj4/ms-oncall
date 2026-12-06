@@ -84,7 +84,7 @@ func (r *ikAuthorityRows) Next(dest []driver.Value) error {
 func (c ikAuthorityConn) QueryContext(_ context.Context, query string, _ []driver.NamedValue) (driver.Rows, error) {
 	f := c.f
 	f.queries++
-	if strings.Contains(query, "SELECT u.id, u.role, o.id, o.classification, a.organization_role") {
+	if strings.Contains(query, "SELECT u.id AS user_id, u.role AS user_role,") {
 		role := "user"
 		if f.platformAdmin {
 			role = "admin"

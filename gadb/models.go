@@ -1149,6 +1149,7 @@ type EscalationPolicyDeleteAuditEvent struct {
 	ReasonCode           string
 	RecordKind           string
 	RecordedAt           time.Time
+	RepresentedHumanID   uuid.NullUUID
 	RequestID            uuid.UUID
 	RootID               uuid.NullUUID
 	RootType             string
@@ -1193,6 +1194,7 @@ type GlobalRootCreateAuditEvent struct {
 	ParentStepID         uuid.NullUUID
 	ReasonCode           string
 	RecordedAt           time.Time
+	RepresentedHumanID   uuid.NullUUID
 	RequestID            uuid.UUID
 	RootID               uuid.NullUUID
 	RootType             string
@@ -1270,6 +1272,7 @@ type IntegrationKeyDeleteAuditEvent struct {
 	ReasonCode           string
 	RecordKind           string
 	RecordedAt           time.Time
+	RepresentedHumanID   uuid.NullUUID
 	RequestID            uuid.UUID
 	RootResourceID       uuid.NullUUID
 	RootType             string
@@ -1426,6 +1429,21 @@ type PendingSignal struct {
 	ServiceID uuid.UUID
 }
 
+type PersonalGraphqlApiKey struct {
+	AuthorityVersion   int64
+	CreatedAt          time.Time
+	ExpiresAt          time.Time
+	HomeOrganizationID uuid.UUID
+	ID                 uuid.UUID
+	LastUsedAt         sql.NullTime
+	Name               string
+	OrganizationRole   MsOncallUserOrganizationRole
+	PlatformAdmin      bool
+	RevokedAt          sql.NullTime
+	TokenDigest        []byte
+	UserID             uuid.UUID
+}
+
 type PgStatActivity struct {
 	State           sql.NullString
 	XactStart       time.Time
@@ -1450,6 +1468,7 @@ type ProductAuditEvent struct {
 	RecordedAt              time.Time
 	RelatedID               uuid.NullUUID
 	RelatedType             sql.NullString
+	RepresentedHumanID      uuid.NullUUID
 	RequestID               uuid.UUID
 	ResourceVersion         sql.NullInt32
 	TargetID                uuid.NullUUID
@@ -1583,6 +1602,7 @@ type ScheduleJsonUpdateAuditEvent struct {
 	Operation          string
 	OrganizationID     uuid.UUID
 	OrganizationRole   string
+	RepresentedHumanID uuid.NullUUID
 	RequestID          uuid.UUID
 	RootType           string
 	ScheduleID         uuid.UUID
@@ -1615,6 +1635,7 @@ type ScheduleOncallUpdateAuditEvent struct {
 	Operation          string
 	OrganizationID     uuid.UUID
 	OrganizationRole   string
+	RepresentedHumanID uuid.NullUUID
 	RequestID          uuid.UUID
 	RootType           string
 	ScheduleID         uuid.UUID
@@ -1643,6 +1664,7 @@ type ScheduleRotationDeleteAuditEvent struct {
 	ReasonCode           string
 	RecordKind           string
 	RecordedAt           time.Time
+	RepresentedHumanID   uuid.NullUUID
 	RequestID            uuid.UUID
 	RootID               uuid.NullUUID
 	RootType             string
@@ -1683,6 +1705,7 @@ type ScheduleRotationUpdateAuditEvent struct {
 	Outcome                  string
 	ReasonCode               string
 	RecordedAt               time.Time
+	RepresentedHumanID       uuid.NullUUID
 	RequestID                uuid.UUID
 	RequestedFields          int16
 	RotationRowWritten       bool
@@ -1737,6 +1760,7 @@ type ServiceDeleteAuditEvent struct {
 	Outcome              string
 	ReasonCode           string
 	RecordedAt           time.Time
+	RepresentedHumanID   uuid.NullUUID
 	RequestID            uuid.UUID
 	SchemaVersion        int16
 	ServiceID            uuid.NullUUID
@@ -1765,6 +1789,7 @@ type ServiceUpdateAuditEvent struct {
 	Outcome              string
 	ReasonCode           string
 	RecordedAt           time.Time
+	RepresentedHumanID   uuid.NullUUID
 	RequestID            uuid.UUID
 	RequestedFields      int16
 	SchemaVersion        int16
@@ -1826,6 +1851,7 @@ type User struct {
 	Email                         string
 	ID                            uuid.UUID
 	Name                          string
+	PersonalKeyAuthorityVersion   int64
 	Role                          EnumUserRole
 }
 
@@ -1996,6 +2022,7 @@ type UserOverrideDeleteAuditEvent struct {
 	ReasonCode           string
 	RecordKind           string
 	RecordedAt           time.Time
+	RepresentedHumanID   uuid.NullUUID
 	RequestID            uuid.UUID
 	RootID               uuid.NullUUID
 	RootType             string

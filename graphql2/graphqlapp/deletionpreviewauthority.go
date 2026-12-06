@@ -29,7 +29,7 @@ func newPreviewAuthority(ctx context.Context) (previewAuthority, error) {
 		a.system = true
 		return a, nil
 	}
-	authority, err := executioncontext.CheckHumanAuthority(ctx)
+	authority, err := executioncontext.CheckBusinessAuthority(ctx)
 	if err != nil {
 		return a, previewUnavailable()
 	}
@@ -52,7 +52,7 @@ func (a previewAuthority) authorizeTarget(_ context.Context, tx *sql.Tx, t colle
 }
 
 func (a previewAuthority) isPlatformAdmin() bool {
-	authority, err := executioncontext.CheckHumanAuthority(a.ctx)
+	authority, err := executioncontext.CheckBusinessAuthority(a.ctx)
 	return err == nil && authority.Privileges().PlatformAdmin()
 }
 
@@ -75,7 +75,7 @@ func (a previewAuthority) canModify(obj, owner ds.Resource) bool {
 		_, err := integrationKeyManagementAuthority(a.ctx)
 		return err == nil
 	case ds.ResourceUser:
-		return a.system || a.isPlatformAdmin()
+		return a.system || !permission.IsPersonalKey(a.ctx) && a.isPlatformAdmin()
 	case ds.ResourceContactMethod, ds.ResourceNotificationRule:
 		if _, err := executioncontext.CheckCMNRMutationAuthority(a.ctx); err != nil {
 			return false

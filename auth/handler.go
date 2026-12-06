@@ -491,6 +491,9 @@ func (h *Handler) handleProvider(id string, p IdentityProvider, refU *url.URL, w
 
 // CreateSession will start a new session for the given UserID, returning a newly signed token.
 func (h *Handler) CreateSession(ctx context.Context, userAgent, userID string) (*authtoken.Token, error) {
+	if err := permission.CheckCredentialIssuer(ctx); err != nil {
+		return nil, err
+	}
 	tok := newHumanSessionToken(uuid.New())
 	_, err := h.startSession.ExecContext(ctx, tok.ID.String(), userAgent, userID, sessionDigest(tok))
 	if err != nil {

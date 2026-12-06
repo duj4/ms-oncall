@@ -5,6 +5,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/lib/pq"
+	"github.com/target/goalert/executioncontext"
 	"github.com/target/goalert/gadb"
 	"github.com/target/goalert/permission"
 )
@@ -12,6 +13,10 @@ import (
 // RawVisible is independent of human administrative roles. System execution
 // retains its existing internal delivery authority.
 func (c ContactMethod) RawVisible(ctx context.Context) bool {
+	if permission.IsPersonalKey(ctx) {
+		owner, ok := permission.PersonalKeyOwner(ctx)
+		return !c.Private || (ok && c.UserID == owner.String())
+	}
 	return !c.Private || permission.System(ctx) || c.UserID == permission.UserID(ctx)
 }
 
@@ -28,10 +33,21 @@ func contactOrganizationScope(ctx context.Context, scope []*uuid.UUID) (uuid.Nul
 	if len(scope) > 0 && scope[0] != nil {
 		return uuid.NullUUID{UUID: *scope[0], Valid: true}, nil
 	}
-	if src := permission.Source(ctx); src != nil && src.Type == permission.SourceTypeAuthProvider {
+	if src := permission.Source(ctx); src != nil && (src.Type == permission.SourceTypeAuthProvider || src.Type == permission.SourceTypePersonalKey) {
 		return uuid.NullUUID{}, permission.NewAccessDenied("Contact Method Organization scope is required")
 	}
 	return uuid.NullUUID{}, nil
+}
+
+func scopedBusinessAdmin(ctx context.Context, scope []*uuid.UUID) bool {
+	if !permission.IsPersonalKey(ctx) {
+		return permission.Admin(ctx)
+	}
+	if len(scope) == 0 || scope[0] == nil || *scope[0] == uuid.Nil {
+		return false
+	}
+	ec, err := executioncontext.CheckPersonalKeyAuthority(ctx)
+	return err == nil && ec.Privileges().PlatformAdmin()
 }
 
 // AuthorizeUser applies the domain boundary before private projection or
@@ -97,7 +113,7 @@ func (s *Store) FindOneForUpdate(ctx context.Context, db gadb.DBTX, id uuid.UUID
 		err := db.QueryRowContext(ctx, `SELECT cm.id,cm.name,cm.dest,cm.disabled,cm.user_id,cm.pending,cm.private,cm.enable_status_updates,cm.last_test_verify_at
 FROM user_contact_methods cm WHERE cm.id=$1 AND ($3 OR cm.user_id=$4)
 AND EXISTS(SELECT 1 FROM user_organization_assignments a JOIN normal_organizations n ON n.organization_id=a.effective_normal_organization_id WHERE a.user_id=cm.user_id AND a.effective_organization_id=$2 AND a.effective_normal_organization_id=$2)
-FOR UPDATE OF cm`, id, org, permission.Admin(ctx), permission.UserNullUUID(ctx)).Scan(&cm.ID, &cm.Name, &cm.Dest, &cm.Disabled, &cm.UserID, &cm.Pending, &cm.Private, &cm.StatusUpdates, &cm.lastTestVerifyAt)
+FOR UPDATE OF cm`, id, org, scopedBusinessAdmin(ctx, scope), permission.UserNullUUID(ctx)).Scan(&cm.ID, &cm.Name, &cm.Dest, &cm.Disabled, &cm.UserID, &cm.Pending, &cm.Private, &cm.StatusUpdates, &cm.lastTestVerifyAt)
 		if err != nil {
 			return nil, err
 		}

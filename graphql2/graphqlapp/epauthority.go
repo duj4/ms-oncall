@@ -47,7 +47,7 @@ func epManagementAuthority(ctx context.Context, operation epManagementOperation)
 		return nil, deny
 	}
 	p := ec.Privileges()
-	if p.PlatformAdmin() != permission.Admin(ctx) ||
+	if p.PlatformAdmin() != permission.BusinessAdmin(ctx) ||
 		(p.OrganizationRole() != organization.OrganizationRoleAdmin && !p.PlatformAdmin()) {
 		return nil, deny
 	}

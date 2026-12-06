@@ -149,7 +149,7 @@ func (s *Schedule) OnCallNotificationRules(ctx context.Context, raw *schedule.Sc
 	if err != nil {
 		return nil, err
 	}
-	if ec, err := executioncontext.CheckHumanAuthority(ctx); err == nil && len(rules) > 0 {
+	if ec, err := executioncontext.CheckBusinessAuthority(ctx); err == nil && len(rules) > 0 {
 		home, _ := ec.HomeOrganizationID()
 		if raw.OrganizationID != home {
 			return nil, permission.NewAccessDenied("Foreign Schedule destination/channel ownership policy is not defined")
@@ -159,7 +159,7 @@ func (s *Schedule) OnCallNotificationRules(ctx context.Context, raw *schedule.Sc
 }
 
 func (s *Schedule) validateReadTarget(ctx context.Context, raw *schedule.Schedule, target assignment.RawTarget) error {
-	if _, err := executioncontext.CheckHumanAuthority(ctx); err != nil {
+	if _, err := executioncontext.CheckBusinessAuthority(ctx); err != nil {
 		return nil
 	}
 	switch target.Type {

@@ -8,10 +8,12 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/target/goalert/organization"
+	"github.com/target/goalert/permission"
 )
 
 var (
@@ -23,6 +25,7 @@ var (
 
 // Event contains historical business identities and a closed safe effects projection.
 type Event struct {
+	RepresentedHumanID                               uuid.UUID `json:"represented_human_id,omitzero"`
 	SchemaVersion                                    int
 	EventID, RequestID, ExecutionID, AttemptID       uuid.UUID
 	RecordKind                                       string
@@ -109,9 +112,12 @@ func (e Event) Validate() error {
 			return ErrInvalid
 		}
 	}
+	if e.ActorKind != "machine" && e.RepresentedHumanID != uuid.Nil {
+		return ErrInvalid
+	}
 	switch e.ActorKind {
-	case "human":
-		if e.ActorID == uuid.Nil || e.HomeOrganizationID == uuid.Nil || e.AuthoritySource != "current_local_user_organization_at_admission" {
+	case "human", "machine":
+		if e.ActorID == uuid.Nil || e.HomeOrganizationID == uuid.Nil || !permission.ValidLocalAuditActor(e.ActorKind, e.AuthoritySource, e.ActorID, e.RepresentedHumanID) {
 			return ErrInvalid
 		}
 		if e.HomeOrganizationID.String() == organization.DefaultOrganizationID {
@@ -164,6 +170,11 @@ func Append(ctx context.Context, tx *sql.Tx, event Event) error {
 		args = append(args, e.Operation, e.RootType(), nullableID(e.ParentPolicyID))
 		cols += `,operation,root_type,parent_policy_id`
 		vals += `,$24,$25,$26`
+	}
+	if e.ActorKind == "machine" {
+		args = append(args, e.RepresentedHumanID)
+		cols += ",represented_human_id"
+		vals += fmt.Sprintf(",$%d::uuid", len(args))
 	}
 	r, err := tx.ExecContext(ctx, `INSERT INTO escalation_policy_delete_audit_events (`+cols+`) VALUES (`+vals+`) ON CONFLICT(event_id) DO NOTHING`, args...)
 	if err != nil {

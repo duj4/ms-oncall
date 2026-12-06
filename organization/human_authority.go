@@ -43,7 +43,9 @@ const currentHumanAuthorityFilter = `u.role IN ('user','admin') AND (
       OR (a.mapping_outcome='MULTIPLE' AND a.matched_count>1)))
  )`
 
-const currentHumanOrganizationsQuery = `SELECT u.id, u.role, o.id, o.classification, a.organization_role` +
+// CurrentHumanOrganizationsQuery is the canonical valid Human/Home relation.
+const CurrentHumanOrganizationsQuery = `SELECT u.id AS user_id, u.role AS user_role,
+ o.id AS organization_id, o.classification, a.organization_role` +
 	currentHumanAuthorityFrom + " WHERE " + currentHumanAuthorityFilter
 
 // FindCurrentHumanOrganization observes current user role and the complete Home
@@ -65,7 +67,7 @@ func findCurrentHumanOrganization(ctx context.Context, db interface {
 		return nil, ErrInvalidInput
 	}
 	var value CurrentHumanOrganization
-	err := db.QueryRowContext(ctx, currentHumanOrganizationsQuery+" AND u.id=$1", id).Scan(&value.UserID, &value.UserRole, &value.OrganizationID, &value.Classification, &value.Role)
+	err := db.QueryRowContext(ctx, CurrentHumanOrganizationsQuery+" AND u.id=$1", id).Scan(&value.UserID, &value.UserRole, &value.OrganizationID, &value.Classification, &value.Role)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	}

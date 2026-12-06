@@ -236,8 +236,10 @@ func (m *Mutation) UpdateUserContactMethod(ctx context.Context, input graphql2.U
 		if err != nil {
 			return err
 		}
-		if err := permission.LimitCheckAny(ctx, permission.Admin, permission.MatchUser(cm.UserID)); err != nil {
-			return err
+		if org == nil || !pa {
+			if err := permission.LimitCheckAny(ctx, permission.Admin, permission.MatchUser(cm.UserID)); err != nil {
+				return err
+			}
 		}
 		identity, err := auditedCMTarget(ctx, tx, cm.ID, cm.UserID, org)
 		if err != nil {

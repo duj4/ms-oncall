@@ -823,7 +823,7 @@ func (s *Store) UpdateStatusTx(ctx context.Context, tx *sql.Tx, id int, stat Sta
 }
 
 func (s *Store) logStatusUpdate(ctx context.Context, tx *sql.Tx, id int, event alertlog.Type, op alertlog.ProductOperation) error {
-	if productaudit.HumanActor(ctx).Kind == "human" {
+	if actor := productaudit.BusinessActor(ctx); actor.Kind == "human" || actor.RepresentedHumanID != uuid.Nil {
 		ctx = alertlog.WithProductOperation(ctx, op)
 	}
 	if err := s.logDB.LogTx(ctx, tx, id, event, nil); err != nil {
@@ -1064,7 +1064,7 @@ func (s *Store) productAttempt(ctx context.Context, op alertlog.ProductOperation
 	ctx = productaudit.WithCorrelation(ctx, correlation)
 	ctx = alertlog.WithProductOperation(ctx, op)
 	attempt := productaudit.NewAttempt(ctx, s.db, productaudit.Event{
-		Operation: productaudit.Operation(op), Correlation: correlation, Actor: productaudit.HumanActor(ctx),
+		Operation: productaudit.Operation(op), Correlation: correlation, Actor: productaudit.BusinessActor(ctx),
 	})
 	return alertlog.WithProductAttempt(ctx, attempt), attempt
 }

@@ -1,0 +1,42 @@
+enum PersonalKeyStatus {
+  ACTIVE
+  EXPIRING
+  EXPIRED
+  REVOKED
+  INVALIDATED
+}
+
+type PersonalKey {
+  id: ID!
+  name: String!
+  createdAt: ISOTimestamp!
+  expiresAt: ISOTimestamp!
+  remainingSeconds: Int!
+  status: PersonalKeyStatus!
+  lastUsedAt: ISOTimestamp
+  revokedAt: ISOTimestamp
+}
+
+type MemberPersonalKey {
+  id: ID!
+  createdAt: ISOTimestamp!
+  expiresAt: ISOTimestamp!
+  status: PersonalKeyStatus!
+}
+
+type PersonalKeyReceipt {
+  key: PersonalKey!
+  """The credential is available only in this creation response."""
+  token: String!
+}
+
+extend type Query {
+  personalKeys: [PersonalKey!]!
+  personalKey(id: ID!): PersonalKey
+  memberPersonalKeys(userID: ID!): [MemberPersonalKey!]!
+}
+
+extend type Mutation {
+  createPersonalKey(name: String!, lifetimeDays: Int): PersonalKeyReceipt
+  revokePersonalKey(id: ID!, userID: ID): Boolean!
+}

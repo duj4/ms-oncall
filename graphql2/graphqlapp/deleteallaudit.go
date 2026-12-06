@@ -18,6 +18,7 @@ import (
 	"github.com/target/goalert/organization"
 	uoaudit "github.com/target/goalert/override/deleteaudit"
 	"github.com/target/goalert/permission"
+	"github.com/target/goalert/productaudit"
 	"github.com/target/goalert/retry"
 	sraudit "github.com/target/goalert/schedule/deleteaudit"
 	"github.com/target/goalert/service/deleteaudit"
@@ -81,7 +82,12 @@ func newDeleteAllAudit(ctx context.Context, db *sql.DB, input []assignment.RawTa
 		if id, err := uuid.Parse(log.RequestID(ctx)); err == nil && id != uuid.Nil {
 			e.RequestID = id
 		}
-		if ec, err := executioncontext.CheckHumanAuthority(ctx); err == nil {
+		if permission.IsPersonalKey(ctx) {
+			actor := productaudit.BusinessActor(ctx)
+			e.ActorKind, e.ActorID, e.RepresentedHumanID = actor.Kind, actor.ID, actor.RepresentedHumanID
+			e.HomeOrganizationID, e.AuthoritySource = actor.HomeOrganizationID, actor.Source
+			e.OrganizationRole, e.AuthorityRole = actor.OrganizationRole, actor.Role
+		} else if ec, err := executioncontext.CheckHumanAuthority(ctx); err == nil {
 			e.ActorKind, e.ActorID = "human", uuid.MustParse(ec.ActualActorID())
 			e.HomeOrganizationID, _ = ec.HomeOrganizationID()
 			e.AuthoritySource = "current_local_user_organization_at_admission"
@@ -147,7 +153,7 @@ func (p *deleteAllAudit) nextAttempt() *deleteAllAttempt {
 		a.userBase = useraudit.Event{SchemaVersion: 1, EventID: uuid.New(), RequestID: e.RequestID, ExecutionID: e.ExecutionID, AttemptID: e.AttemptID, OccurredAt: e.OccurredAt, Operation: "user.delete", RootType: "user", ActorKind: e.ActorKind, ActorID: useraudit.ID(e.ActorID), HomeOrganizationID: useraudit.ID(e.HomeOrganizationID), AuthoritySource: e.AuthoritySource, AuthorityRole: e.AuthorityRole, OrganizationRole: e.OrganizationRole, TargetOrgResolution: "unknown"}
 	}
 	if p.hasUO {
-		a.uoBase = uoaudit.Event{SchemaVersion: 1, Operation: "user_override.delete", RootType: "user_override", EventID: uuid.New(), RequestID: e.RequestID, ExecutionID: e.ExecutionID, AttemptID: e.AttemptID, OccurredAt: e.OccurredAt, ActorKind: e.ActorKind, ActorID: e.ActorID, HomeOrganizationID: e.HomeOrganizationID, AuthoritySource: e.AuthoritySource, AuthorityRole: e.AuthorityRole, OrganizationRole: e.OrganizationRole, TargetOrgResolution: "unknown"}
+		a.uoBase = uoaudit.Event{SchemaVersion: 1, Operation: "user_override.delete", RootType: "user_override", EventID: uuid.New(), RequestID: e.RequestID, ExecutionID: e.ExecutionID, AttemptID: e.AttemptID, OccurredAt: e.OccurredAt, ActorKind: e.ActorKind, ActorID: e.ActorID, RepresentedHumanID: e.RepresentedHumanID, HomeOrganizationID: e.HomeOrganizationID, AuthoritySource: e.AuthoritySource, AuthorityRole: e.AuthorityRole, OrganizationRole: e.OrganizationRole, TargetOrgResolution: "unknown"}
 		if e.ActorKind == "internal_system" {
 			scope, err := epManagementAuthority(p.ctx, epManagementDelete)
 			if err != nil || scope != nil {
@@ -156,7 +162,7 @@ func (p *deleteAllAudit) nextAttempt() *deleteAllAttempt {
 		}
 	}
 	if p.hasKey {
-		a.keyEvent = keyaudit.Event{SchemaVersion: 1, EventID: uuid.New(), RequestID: e.RequestID, ExecutionID: e.ExecutionID, AttemptID: e.AttemptID, OccurredAt: e.OccurredAt, ActorKind: e.ActorKind, ActorID: e.ActorID, HomeOrganizationID: e.HomeOrganizationID, AuthoritySource: e.AuthoritySource, AuthorityRole: e.AuthorityRole, OrganizationRole: e.OrganizationRole, TargetOrgResolution: "unknown"}
+		a.keyEvent = keyaudit.Event{SchemaVersion: 1, EventID: uuid.New(), RequestID: e.RequestID, ExecutionID: e.ExecutionID, AttemptID: e.AttemptID, OccurredAt: e.OccurredAt, ActorKind: e.ActorKind, ActorID: e.ActorID, RepresentedHumanID: e.RepresentedHumanID, HomeOrganizationID: e.HomeOrganizationID, AuthoritySource: e.AuthoritySource, AuthorityRole: e.AuthorityRole, OrganizationRole: e.OrganizationRole, TargetOrgResolution: "unknown"}
 		// System classification must satisfy this capability's stricter authority.
 		if e.ActorKind == "internal_system" {
 			auth, err := integrationKeyManagementAuthority(p.ctx)
@@ -166,7 +172,7 @@ func (p *deleteAllAudit) nextAttempt() *deleteAllAttempt {
 		}
 	}
 	if p.hasEP {
-		a.epEvent = epaudit.Event{SchemaVersion: 1, EffectsVersion: 1, EventID: uuid.New(), RequestID: e.RequestID, ExecutionID: e.ExecutionID, AttemptID: e.AttemptID, OccurredAt: e.OccurredAt, ActorKind: e.ActorKind, ActorID: e.ActorID, HomeOrganizationID: e.HomeOrganizationID, AuthoritySource: e.AuthoritySource, AuthorityRole: e.AuthorityRole, OrganizationRole: e.OrganizationRole, TargetOrgResolution: "unknown"}
+		a.epEvent = epaudit.Event{SchemaVersion: 1, EffectsVersion: 1, EventID: uuid.New(), RequestID: e.RequestID, ExecutionID: e.ExecutionID, AttemptID: e.AttemptID, OccurredAt: e.OccurredAt, ActorKind: e.ActorKind, ActorID: e.ActorID, RepresentedHumanID: e.RepresentedHumanID, HomeOrganizationID: e.HomeOrganizationID, AuthoritySource: e.AuthoritySource, AuthorityRole: e.AuthorityRole, OrganizationRole: e.OrganizationRole, TargetOrgResolution: "unknown"}
 		if e.ActorKind == "internal_system" {
 			scope, err := epManagementAuthority(p.ctx, epManagementDelete)
 			if err != nil || scope != nil {
@@ -179,7 +185,7 @@ func (p *deleteAllAudit) nextAttempt() *deleteAllAttempt {
 		if typ == sraudit.Schedule && !p.hasSchedule || typ == sraudit.Rotation && !p.hasRotation {
 			continue
 		}
-		ev := sraudit.Event{SchemaVersion: 1, EffectsVersion: 1, RootType: typ, Operation: typ + ".delete", EventID: uuid.New(), RequestID: e.RequestID, ExecutionID: e.ExecutionID, AttemptID: e.AttemptID, OccurredAt: e.OccurredAt, ActorKind: e.ActorKind, ActorID: e.ActorID, HomeOrganizationID: e.HomeOrganizationID, AuthoritySource: e.AuthoritySource, AuthorityRole: e.AuthorityRole, OrganizationRole: e.OrganizationRole, TargetOrgResolution: "unknown"}
+		ev := sraudit.Event{SchemaVersion: 1, EffectsVersion: 1, RootType: typ, Operation: typ + ".delete", EventID: uuid.New(), RequestID: e.RequestID, ExecutionID: e.ExecutionID, AttemptID: e.AttemptID, OccurredAt: e.OccurredAt, ActorKind: e.ActorKind, ActorID: e.ActorID, RepresentedHumanID: e.RepresentedHumanID, HomeOrganizationID: e.HomeOrganizationID, AuthoritySource: e.AuthoritySource, AuthorityRole: e.AuthorityRole, OrganizationRole: e.OrganizationRole, TargetOrgResolution: "unknown"}
 		if e.ActorKind == "internal_system" {
 			scope, err := epManagementAuthority(p.ctx, epManagementDelete)
 			if err != nil || scope != nil {

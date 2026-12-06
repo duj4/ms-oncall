@@ -12,6 +12,7 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/target/goalert/executioncontext"
 	"github.com/target/goalert/organization"
+	"github.com/target/goalert/permission"
 	"github.com/target/goalert/util/log"
 )
 
@@ -53,6 +54,8 @@ const (
 	BasicAuthUpdate               Operation = "basic_auth.update"
 	IntegrationKeyCreate          Operation = "integration_key.create"
 	IntegrationKeyRevoke          Operation = "integration_key.revoke"
+	PersonalKeyCreate             Operation = "personal_key.create"
+	PersonalKeyRevoke             Operation = "personal_key.revoke"
 	FavoriteSet                   Operation = "favorite.set"
 	FavoriteUnset                 Operation = "favorite.unset"
 	PlatformConfigUpdate          Operation = "platform_config.update"
@@ -67,6 +70,7 @@ const (
 type Actor struct {
 	Kind, Source, Role, OrganizationRole string
 	ID, HomeOrganizationID               uuid.UUID
+	RepresentedHumanID                   uuid.UUID
 }
 
 // HumanActor uses current request admission. Unknown authority must never be
@@ -76,17 +80,46 @@ func HumanActor(ctx context.Context) Actor {
 	if err != nil {
 		return Actor{Kind: "unknown", Source: "unknown", Role: "unknown", OrganizationRole: "unknown"}
 	}
+	return actorFromContext(ec)
+}
+
+// BusinessActor records the actual principal of an authorized business request.
+func BusinessActor(ctx context.Context) Actor {
+	if !permission.IsPersonalKey(ctx) {
+		return HumanActor(ctx)
+	}
+	ec, err := executioncontext.CheckPersonalKeyAuthority(ctx)
+	if err != nil {
+		return Actor{Kind: "unknown", Source: "unknown", Role: "unknown", OrganizationRole: "unknown"}
+	}
+	return actorFromContext(ec)
+}
+
+const PersonalKeyAuthoritySource = permission.PersonalKeyAuthoritySource
+
+func actorFromContext(ec *executioncontext.ExecutionContext) Actor {
 	home, _ := ec.HomeOrganizationID()
-	priv := ec.Privileges()
+	represented, _ := executioncontext.RepresentedHumanID(ec)
+	return ActorFromCurrentAuthority(uuid.MustParse(ec.ActualActorID()), represented, home,
+		ec.Privileges().OrganizationRole(), ec.Privileges().PlatformAdmin())
+}
+
+// ActorFromCurrentAuthority builds an audit projection from corroborated
+// authority. A represented User is set only for an actual Personal Key.
+func ActorFromCurrentAuthority(actorID, represented, home uuid.UUID, orgRole organization.OrganizationRole, platform bool) Actor {
 	role := "org_member"
 	switch {
-	case priv.PlatformAdmin():
+	case platform:
 		role = "platform_admin"
-	case priv.OrganizationRole() == organization.OrganizationRoleAdmin:
+	case orgRole == organization.OrganizationRoleAdmin:
 		role = "org_admin"
 	}
-	return Actor{Kind: "human", Source: "current_local_user_organization_at_admission", Role: role,
-		OrganizationRole: string(priv.OrganizationRole()), ID: uuid.MustParse(ec.ActualActorID()), HomeOrganizationID: home}
+	kind, source := "human", "current_local_user_organization_at_admission"
+	if represented != uuid.Nil {
+		kind, source = "machine", PersonalKeyAuthoritySource
+	}
+	return Actor{Kind: kind, Source: source, Role: role, OrganizationRole: string(orgRole),
+		ID: actorID, HomeOrganizationID: home, RepresentedHumanID: represented}
 }
 
 type Correlation struct {
@@ -159,12 +192,12 @@ func Append(ctx context.Context, tx *sql.Tx, e Event) error {
 		(event_id, request_id, attempt_id, operation, actor_kind, actor_id,
 		 authority_source, authority_role, organization_role, actor_home_organization_id,
 		 target_id, target_organization_id, target_owner_id, parent_id,
-		 related_type, resource_version, field_mask, outcome, reason_code, occurred_at, target_sequence_id, related_id)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,nullif($15,''),$16,$17,$18,$19,$20,$21,$22)`,
+		 related_type, resource_version, field_mask, outcome, reason_code, occurred_at, target_sequence_id, related_id, represented_human_id)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,nullif($15,''),$16,$17,$18,$19,$20,$21,$22,$23)`,
 		uuid.New(), e.RequestID, e.AttemptID, e.Operation, e.Kind, Nullable(e.Actor.ID),
 		e.Source, e.Role, e.OrganizationRole, Nullable(e.HomeOrganizationID), Nullable(e.Target.ID),
 		Nullable(e.OrganizationID), Nullable(e.OwnerID), Nullable(e.ParentID), e.RelatedType, revision, e.Fields,
-		e.Outcome, e.Reason, time.Now(), sequence, Nullable(e.RelatedID))
+		e.Outcome, e.Reason, time.Now(), sequence, Nullable(e.RelatedID), Nullable(e.RepresentedHumanID))
 	if err != nil {
 		return ErrUnavailable
 	}
@@ -172,6 +205,6 @@ func Append(ctx context.Context, tx *sql.Tx, e Event) error {
 }
 
 func Committed(ctx context.Context, tx *sql.Tx, op Operation, c Correlation, target Target) error {
-	return Append(ctx, tx, Event{Operation: op, Actor: HumanActor(ctx), Correlation: c, Target: target,
+	return Append(ctx, tx, Event{Operation: op, Actor: BusinessActor(ctx), Correlation: c, Target: target,
 		Outcome: "committed", Reason: "applied"})
 }

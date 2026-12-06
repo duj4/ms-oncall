@@ -125,9 +125,10 @@ func (s *Store) DisableByDest(ctx context.Context, dbtx gadb.DBTX, dest gadb.Des
 
 // CreateTx inserts the new ContactMethod into the database. A new ID is always created.
 func (s *Store) Create(ctx context.Context, dbtx gadb.DBTX, c *ContactMethod, scope ...*uuid.UUID) (*ContactMethod, error) {
-	err := permission.LimitCheckAny(ctx, permission.System, permission.Admin, permission.MatchUser(c.UserID))
-	if err != nil {
-		return nil, err
+	if !scopedBusinessAdmin(ctx, scope) {
+		if err := permission.LimitCheckAny(ctx, permission.System, permission.MatchUser(c.UserID)); err != nil {
+			return nil, err
+		}
 	}
 
 	if err := s.AuthorizeUser(ctx, dbtx, c.UserID, scope...); err != nil {
@@ -217,7 +218,7 @@ func (s *Store) Update(ctx context.Context, dbtx gadb.DBTX, c *ContactMethod, sc
 		return permission.NewAccessDenied("only the Contact Method owner can change privacy")
 	}
 
-	if permission.Admin(ctx) {
+	if scopedBusinessAdmin(ctx, scope) {
 		err = gadb.New(dbtx).ContactMethodUpdate(ctx, gadb.ContactMethodUpdateParams{ID: n.ID, Name: n.Name, Disabled: n.Disabled, EnableStatusUpdates: n.StatusUpdates, Private: n.Private})
 		return err
 	}

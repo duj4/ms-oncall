@@ -24,7 +24,7 @@ func scheduleTargetUpdateAuditEvent(ctx context.Context) sraudit.Event {
 	p := scheduleUpdateAuditEvent(ctx, graphql2.UpdateScheduleInput{})
 	return sraudit.Event{SchemaVersion: 2, EffectsVersion: 2, Operation: sraudit.ScheduleTargetUpdate, RootType: sraudit.Schedule,
 		EventID: p.EventID, RequestID: p.RequestID, ExecutionID: uuid.New(), AttemptID: p.AttemptID,
-		ActorKind: p.ActorKind, ActorID: p.ActorID, HomeOrganizationID: p.HomeOrganizationID,
+		ActorKind: p.ActorKind, ActorID: p.ActorID, RepresentedHumanID: p.RepresentedHumanID, HomeOrganizationID: p.HomeOrganizationID,
 		AuthoritySource: p.AuthoritySource, AuthorityRole: p.AuthorityRole, OrganizationRole: p.OrganizationRole,
 		OccurredAt: p.OccurredAt, TargetOrgResolution: "unknown", RecordKind: "attempt_observation",
 		Outcome: "denied", Reason: "authority_denied"}

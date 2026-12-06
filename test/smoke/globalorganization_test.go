@@ -14,6 +14,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"github.com/target/goalert/auth"
 	"github.com/target/goalert/executioncontext"
+	"github.com/target/goalert/expflag"
 	"github.com/target/goalert/graphql2/graphqlapp"
 	"github.com/target/goalert/organization"
 	"github.com/target/goalert/permission"
@@ -98,7 +99,12 @@ func TestGlobalOrganizationClientCannotSupplyAuthority(t *testing.T) {
 
 func globalOrganizationFixture(t *testing.T) *s2Fixture {
 	t.Helper()
-	f := s2New(t)
+	return globalOrganizationFixtureWithFlags(t, nil)
+}
+
+func globalOrganizationFixtureWithFlags(t *testing.T, flags expflag.FlagSet) *s2Fixture {
+	t.Helper()
+	f := s2NewWithFlags(t, flags)
 	for _, actor := range []string{"pd0", "pdm", "od"} {
 		role, outcome, count := "admin", "ZERO", 0
 		if actor == "pdm" {

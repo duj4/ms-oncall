@@ -209,7 +209,7 @@ func updateScope(ctx context.Context, tx *sql.Tx, target string, lock bool) (str
 		}
 		return updateDigest("system:" + permission.SystemComponentName(ctx) + ":" + target), nil
 	}
-	ec, err := executioncontext.CheckHumanAuthority(ctx)
+	ec, err := executioncontext.CheckBusinessAuthority(ctx)
 	if err != nil {
 		return "", unavailable()
 	}
@@ -238,7 +238,7 @@ func updateScope(ctx context.Context, tx *sql.Tx, target string, lock bool) (str
 		return "", unavailable()
 	}
 	expectedRole := "user"
-	if permission.Admin(ctx) {
+	if ec.Privileges().PlatformAdmin() {
 		expectedRole = "admin"
 	}
 	if org != home.String() || role != expectedRole || organizationRole != string(ec.Privileges().OrganizationRole()) {

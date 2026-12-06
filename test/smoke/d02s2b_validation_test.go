@@ -23,6 +23,7 @@ import (
 	"github.com/target/goalert/alert"
 	"github.com/target/goalert/app"
 	"github.com/target/goalert/auth"
+	"github.com/target/goalert/expflag"
 	"github.com/target/goalert/keyring"
 	"github.com/target/goalert/test/smoke/harness"
 )
@@ -81,6 +82,10 @@ func s2Snapshot(t *testing.T, f *s2Fixture) map[string]string {
 	return out
 }
 func s2New(t *testing.T) *s2Fixture {
+	return s2NewWithFlags(t, nil)
+}
+
+func s2NewWithFlags(t *testing.T, flags expflag.FlagSet) *s2Fixture {
 	t.Helper()
 	var endpoint string
 	t.Cleanup(func() {
@@ -96,7 +101,7 @@ func s2New(t *testing.T) *s2Fixture {
 		s2Save(t, "HTTP-cleanup", map[string]any{"test_pid": os.Getpid(), "url": endpoint, "listener_closed_after_harness_cleanup": dialErr != nil})
 		assert.Error(t, dialErr, "task HTTP listener must be closed before PG cleanup")
 	})
-	h := harness.NewStoppedHarness(t, "", nil, "")
+	h := harness.NewStoppedHarnessWithFlags(t, "", nil, "", flags)
 	testKey := make([]byte, 32)
 	_, e := rand.Read(testKey)
 	require.NoError(t, e)
