@@ -1444,6 +1444,24 @@ type PersonalGraphqlApiKey struct {
 	UserID             uuid.UUID
 }
 
+type PersonalKeyExpiryReminder struct {
+	Attempts          int16
+	DestinationDigest []byte
+	ID                uuid.UUID
+	KeyID             uuid.UUID
+	NextAttemptAt     sql.NullTime
+	RetainUntil       time.Time
+	Stage             int16
+	StageEnd          time.Time
+	State             string
+}
+
+type PersonalKeyExpiryScan struct {
+	AfterExpiration time.Time
+	AfterKey        uuid.UUID
+	Singleton       bool
+}
+
 type PgStatActivity struct {
 	State           sql.NullString
 	XactStart       time.Time

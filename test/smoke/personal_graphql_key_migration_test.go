@@ -25,6 +25,8 @@ func TestPersonalGraphQLKeyMigration(t *testing.T) {
 	}
 
 	const baseline = "service-integration-key-expiry-notification"
+	const migration314 = "personal-graphql-api-key"
+	const migration314ID = "20261206154550-personal-graphql-api-key.sql"
 	migrations, conn := database()
 	n, err := migrations.Up(ctx, baseline)
 	require.NoError(t, err)
@@ -42,7 +44,7 @@ func TestPersonalGraphQLKeyMigration(t *testing.T) {
 	exec(`INSERT INTO gql_api_key_usage (api_key_id, ip_address, user_agent) VALUES ($1,'192.0.2.1','Synthetic')`, key)
 
 	exec(`CREATE TABLE personal_graphql_api_keys (sentinel int)`)
-	_, err = migrations.Up(ctx, "")
+	_, err = migrations.Up(ctx, migration314)
 	require.Error(t, err)
 	var found bool
 	require.NoError(t, conn.QueryRow(ctx, `SELECT EXISTS(SELECT FROM information_schema.columns
@@ -50,11 +52,11 @@ func TestPersonalGraphQLKeyMigration(t *testing.T) {
 	require.False(t, found)
 	exec(`DROP TABLE personal_graphql_api_keys`)
 
-	n, err = migrations.Up(ctx, "")
+	n, err = migrations.Up(ctx, migration314)
 	require.NoError(t, err)
 	require.Equal(t, 1, n)
-	require.NoError(t, migrations.VerifyAll(ctx))
-	canonical := canonicalSchemaThrough(t, conn, "")
+	require.ErrorContains(t, migrations.VerifyIsLatest(ctx), "latest migration in DB is '"+migration314ID+"' but expected")
+	canonical := canonicalSchemaThrough(t, conn, migration314ID)
 	require.NoError(t, conn.QueryRow(ctx, `SELECT EXISTS (SELECT FROM gql_api_keys k JOIN gql_api_key_usage u ON u.api_key_id=k.id
 		WHERE k.id=$1 AND k.created_by=$2 AND u.ip_address='192.0.2.1' AND u.user_agent='Synthetic')
 		AND NOT EXISTS (SELECT FROM personal_graphql_api_keys)`, key, previousID).Scan(&found))
@@ -66,16 +68,16 @@ func TestPersonalGraphQLKeyMigration(t *testing.T) {
 			'Synthetic lifecycle',now(),now()+interval '24 hours')`, previousID)
 	_, err = migrations.Down(ctx, baseline)
 	require.ErrorContains(t, err, "downgrade would lose")
-	require.NoError(t, migrations.VerifyAll(ctx))
+	require.ErrorContains(t, migrations.VerifyIsLatest(ctx), "latest migration in DB is '"+migration314ID+"' but expected")
 	exec("DELETE FROM personal_graphql_api_keys")
 
 	n, err = migrations.Down(ctx, baseline)
 	require.NoError(t, err)
 	require.Equal(t, 1, n)
-	n, err = migrations.Up(ctx, "")
+	n, err = migrations.Up(ctx, migration314)
 	require.NoError(t, err)
 	require.Equal(t, 1, n)
-	require.Equal(t, canonical, canonicalSchemaThrough(t, conn, ""))
+	require.Equal(t, canonical, canonicalSchemaThrough(t, conn, migration314ID))
 
 	exec(`INSERT INTO product_audit_events (event_id,request_id,attempt_id,operation,actor_kind,
 		actor_id,authority_source,authority_role,organization_role,actor_home_organization_id,target_id,
@@ -85,16 +87,20 @@ func TestPersonalGraphQLKeyMigration(t *testing.T) {
 			gen_random_uuid(),'committed','applied',now())`, previousID)
 	_, err = migrations.Down(ctx, baseline)
 	require.ErrorContains(t, err, "downgrade would lose")
-	require.NoError(t, migrations.VerifyAll(ctx))
+	require.ErrorContains(t, migrations.VerifyIsLatest(ctx), "latest migration in DB is '"+migration314ID+"' but expected")
 
 	freshMigrations, fresh := database()
-	n, err = freshMigrations.Up(ctx, "")
+	n, err = freshMigrations.Up(ctx, migration314)
 	require.NoError(t, err)
 	require.Equal(t, 314, n)
-	require.NoError(t, freshMigrations.VerifyAll(ctx))
-	require.Equal(t, canonical, canonicalSchemaThrough(t, fresh, ""))
+	require.ErrorContains(t, freshMigrations.VerifyIsLatest(ctx), "latest migration in DB is '"+migration314ID+"' but expected")
+	require.Equal(t, canonical, canonicalSchemaThrough(t, fresh, migration314ID))
 
 	expected, err := os.ReadFile("../../migrate/schema.sql")
 	require.NoError(t, err)
-	require.True(t, bytes.Equal(expected, canonical), "PostgreSQL-generated canonical schema differs")
+	n, err = freshMigrations.Up(ctx, "")
+	require.NoError(t, err)
+	require.Equal(t, len(migrate.Names())-314, n)
+	require.NoError(t, freshMigrations.VerifyAll(ctx))
+	require.True(t, bytes.Equal(expected, canonicalSchemaThrough(t, fresh, "")), "PostgreSQL-generated canonical schema differs")
 }

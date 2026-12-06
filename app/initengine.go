@@ -6,6 +6,7 @@ import (
 
 	"github.com/target/goalert/engine"
 	"github.com/target/goalert/engine/integrationkeyexpiry"
+	"github.com/target/goalert/engine/personalkeyexpiry"
 	"github.com/target/goalert/expflag"
 	"github.com/target/goalert/notification"
 
@@ -34,6 +35,11 @@ func (app *App) initEngine(ctx context.Context) error {
 	expiry.Register(app.RiverWorkers)
 	if err := expiry.Start(app.River); err != nil {
 		return errors.Wrap(err, "init integration key expiry worker")
+	}
+	personalExpiry := personalkeyexpiry.New(app.db, app.ConfigStore, app.notificationManager, app.RiverDBSQL)
+	personalExpiry.Register(app.RiverWorkers)
+	if err := personalExpiry.Start(app.River); err != nil {
+		return errors.Wrap(err, "init personal key expiry worker")
 	}
 	app.Engine, err = engine.NewEngine(ctx, app.db, &engine.Config{
 		AlertStore:          app.AlertStore,

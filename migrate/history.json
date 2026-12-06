@@ -2397,6 +2397,35 @@
           "sha256": "ceca2f7ea5496c4cc132b7630fde3ebe385a18c6051f6baefde5caae176292a3"
         }
       ]
+    },
+    {
+      "id": "ms-oncall-personal-key-expiry-notification",
+      "first_position": 315,
+      "provenance": "MS_ONCALL",
+      "source": {
+        "kind": "MS_ONCALL_CHECKPOINT_BASE",
+        "repository": "https://github.com/duj4/ms-oncall",
+        "checkpoint": "PERSONAL-KEY-EXPIRY-NOTIFICATION",
+        "base_commit": "bb5625b0cbe0d67a98e628ead37aeaa8dcb0fc58",
+        "base_tree": "08720bd637dcbc9d287f2a4ed2fae1b5da41f35a",
+        "authorization_repository": "https://github.com/duj4/ms-oncall-project",
+        "authorization_commit": "67b6135be3ba6b0f535e5a2950f6d01e6a129b53",
+        "authorization_tree": "d2e555b2d0c9d33e44524d74b81f58cae258aaef"
+      },
+      "depends_on": {
+        "bundle_id": "ms-oncall-personal-graphql-api-key",
+        "migration_id": "20261206154550-personal-graphql-api-key.sql",
+        "sha256": "ceca2f7ea5496c4cc132b7630fde3ebe385a18c6051f6baefde5caae176292a3",
+        "evidence": "DIRECT_OWNER_PERSONAL_KEY_EXPIRY_APPEND_AFTER_EXACT_POSITION_314"
+      },
+      "adaptation_evidence": "OWNER_APPROVED_PERSONAL_KEY_EXPIRY_NOTIFICATIONS",
+      "entries": [
+        {
+          "id": "20261206205033-personal-key-expiry-notification.sql",
+          "original_id": "20261206205033-personal-key-expiry-notification.sql",
+          "sha256": "673f1db89b52fab8f614498577fd4f469ea6fa103c4ce3b040cbe357d07dc023"
+        }
+      ]
     }
   ]
 }

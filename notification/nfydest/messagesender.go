@@ -49,7 +49,7 @@ func (r *Registry) SendMessage(ctx context.Context, msg nfymsg.Message) (*nfymsg
 		if !info.SupportsUserVerification {
 			return nil, ErrUnsupported
 		}
-	case nfymsg.IntegrationKeyExpiry:
+	case nfymsg.IntegrationKeyExpiry, nfymsg.PersonalKeyExpiry:
 		if info.Type != "builtin-smtp-email" {
 			return nil, ErrUnsupported
 		}
@@ -75,7 +75,7 @@ func (r *Registry) SendMessage(ctx context.Context, msg nfymsg.Message) (*nfymsg
 
 	sent, err := s.SendMessage(ctx, msg)
 	if err != nil {
-		if _, ok := msg.(nfymsg.IntegrationKeyExpiry); ok {
+		if nfymsg.IsKeyExpiry(msg) {
 			for _, result := range []nfymsg.ExpirySendError{
 				nfymsg.ExpirySMTPUnavailable, nfymsg.ExpirySMTPTemporary, nfymsg.ExpirySMTPPermanent, nfymsg.ExpirySMTPUncertain,
 			} {
