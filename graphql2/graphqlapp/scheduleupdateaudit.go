@@ -15,6 +15,7 @@ import (
 	"github.com/target/goalert/graphql2"
 	"github.com/target/goalert/organization"
 	"github.com/target/goalert/permission"
+	"github.com/target/goalert/productaudit"
 	"github.com/target/goalert/schedule/updateaudit"
 	"github.com/target/goalert/util/log"
 	"github.com/target/goalert/validation"
@@ -61,6 +62,13 @@ func scheduleUpdateAuditEvent(ctx context.Context, input graphql2.UpdateSchedule
 		if permission.System(ctx) && permission.UserID(ctx) == "" && !permission.Service(ctx) && auth.RequesterFromContext(ctx) == nil && executioncontext.ExecutionContextFromContext(ctx) == nil && permission.Source(ctx) == nil {
 			e.ActorKind, e.AuthoritySource, e.AuthorityRole = "internal_system", "trusted_internal_system", "internal_system"
 		}
+		return e
+	}
+	if permission.IsPersonalKey(ctx) {
+		actor := productaudit.BusinessActor(ctx)
+		e.ActorKind, e.ActorID, e.RepresentedHumanID = actor.Kind, actor.ID, actor.RepresentedHumanID
+		e.HomeOrganizationID, e.AuthoritySource = actor.HomeOrganizationID, actor.Source
+		e.OrganizationRole, e.AuthorityRole = actor.OrganizationRole, actor.Role
 		return e
 	}
 	ec := executioncontext.ExecutionContextFromContext(ctx)

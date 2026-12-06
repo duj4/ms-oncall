@@ -46,7 +46,7 @@ func integrationKeyManagementAuthority(ctx context.Context) (*integrationKeyAuth
 		return nil, integrationKeyAccessDenied()
 	}
 	p := ec.Privileges()
-	if p.PlatformAdmin() != permission.Admin(ctx) ||
+	if p.PlatformAdmin() != permission.BusinessAdmin(ctx) ||
 		(p.OrganizationRole() != organization.OrganizationRoleAdmin && !p.PlatformAdmin()) {
 		return nil, integrationKeyAccessDenied()
 	}

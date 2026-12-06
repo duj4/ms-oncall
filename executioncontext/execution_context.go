@@ -106,6 +106,7 @@ func (p *PrivilegeMetadata) PlatformAdmin() bool {
 // compiled Core code remains inside the TCB.
 type ExecutionContext struct {
 	valid                    bool
+	representedHumanID       uuid.UUID
 	principalKind            PrincipalKind
 	principalID              string
 	actualActorID            string
@@ -188,10 +189,18 @@ func (c *ExecutionContext) EffectiveOrganizationID() (uuid.UUID, bool) {
 	return c.effectiveOrganizationID, true
 }
 
+// RepresentedHumanID returns the User behind a verified Personal Key.
+func RepresentedHumanID(c *ExecutionContext) (uuid.UUID, bool) {
+	if !c.Valid() || c.representedHumanID == uuid.Nil {
+		return uuid.Nil, false
+	}
+	return c.representedHumanID, true
+}
+
 // HomeOrganizationID identifies a validated Human's persisted Home. It does
 // not grant Normal business scope or operational membership to Default users.
 func (c *ExecutionContext) HomeOrganizationID() (uuid.UUID, bool) {
-	if !c.Valid() || c.PrincipalKind() != PrincipalKindHuman {
+	if !c.Valid() || (c.PrincipalKind() != PrincipalKindHuman && c.representedHumanID == uuid.Nil) {
 		return uuid.Nil, false
 	}
 	if id, ok := c.EffectiveOrganizationID(); ok {
@@ -206,6 +215,7 @@ func (c *ExecutionContext) HomeOrganizationID() (uuid.UUID, bool) {
 // executionContextSpec is the package construction input. Production
 // constructors must derive it from their principal-specific trusted inputs.
 type executionContextSpec struct {
+	representedHumanID       uuid.UUID
 	principalKind            PrincipalKind
 	principalID              string
 	actualActorID            string
@@ -273,10 +283,11 @@ func newExecutionContext(spec executionContextSpec) (ExecutionContext, error) {
 	}
 
 	return ExecutionContext{
-		valid:         true,
-		principalKind: spec.principalKind,
-		principalID:   spec.principalID,
-		actualActorID: spec.actualActorID,
+		valid:              true,
+		representedHumanID: spec.representedHumanID,
+		principalKind:      spec.principalKind,
+		principalID:        spec.principalID,
+		actualActorID:      spec.actualActorID,
 		authenticationSource: AuthenticationSource{
 			sourceType: spec.authenticationSourceType,
 			sourceID:   spec.authenticationSourceID,
@@ -294,6 +305,18 @@ func newExecutionContext(spec executionContextSpec) (ExecutionContext, error) {
 // validPrincipalAuthorityCombination is the structural principal/privilege
 // matrix. It deliberately makes no operation or capability decision.
 func validPrincipalAuthorityCombination(spec executionContextSpec) bool {
+	if spec.representedHumanID != uuid.Nil {
+		return spec.principalKind == PrincipalKindMachine &&
+			spec.authenticationSourceType == personalKeySource &&
+			spec.principalID == spec.actualActorID &&
+			spec.principalID == spec.authenticationSourceID &&
+			spec.principalID != spec.representedHumanID.String() &&
+			spec.authorityMode != AuthorityModeDefaultRestricted &&
+			validHumanAuthorityCombination(spec)
+	}
+	if spec.authenticationSourceType == personalKeySource {
+		return false
+	}
 	switch spec.principalKind {
 	case PrincipalKindHuman:
 		return validHumanAuthorityCombination(spec)

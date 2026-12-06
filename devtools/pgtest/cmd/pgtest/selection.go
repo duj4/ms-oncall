@@ -25,6 +25,12 @@ type suiteSpec struct {
 // Each entry specifies a reviewed top-level test and its exact subtests.
 // Extend this list when a test is reviewed for the strict runner.
 var suites = map[string]suiteSpec{
+	"personal-graphql-api-key": {target: "./test/smoke", tests: map[string][]string{
+		"TestPersonalGraphQLKeyMigration":   nil,
+		"TestPersonalGraphQLKeyLifecycle":   nil,
+		"TestPersonalGraphQLKeyAuthority":   nil,
+		"TestPersonalGraphQLKeyCompetition": nil,
+	}},
 	"smoke": {target: "./test/smoke", tests: map[string][]string{
 		"TestAlertMetadata":                          nil,
 		"TestGraphQLAlert":                           nil,

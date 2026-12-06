@@ -35,7 +35,7 @@ func (t *productAuditTarget) existingOwner() {
 // withProductAuditTx is for one approved mutation. A nested call stages its
 // fact on the outer business transaction and never starts another writer.
 func withProductAuditTx(ctx context.Context, db *sql.DB, op productaudit.Operation, fn func(context.Context, *sql.Tx, *productAuditTarget) error) (err error) {
-	e := productaudit.Event{Operation: op, Actor: productaudit.HumanActor(ctx), Correlation: productaudit.CorrelationFor(ctx)}
+	e := productaudit.Event{Operation: op, Actor: productaudit.BusinessActor(ctx), Correlation: productaudit.CorrelationFor(ctx)}
 	ctx = productaudit.WithCorrelation(ctx, e.Correlation)
 	var target productAuditTarget
 	run := func(ctx context.Context, tx *sql.Tx) error {
@@ -226,7 +226,7 @@ func productAuditDiagnosticField(name string) bool {
 	switch name {
 	case "createAlert", "updateAlerts", "updateAlertsByService", "closeMatchingAlert", "escalateAlerts",
 		"createService", "createEscalationPolicy", "createEscalationPolicyStep", "createSchedule", "createRotation",
-		"createIntegrationKey", "createUser", "updateUser", "createBasicAuth", "updateBasicAuth", "addAuthSubject",
+		"createIntegrationKey", "createPersonalKey", "revokePersonalKey", "createUser", "updateUser", "createBasicAuth", "updateBasicAuth", "addAuthSubject",
 		"createUserContactMethod", "updateUserContactMethod", "createUserNotificationRule", "sendContactMethodVerification",
 		"verifyContactMethod", "testContactMethod", "createUserOverride", "updateUserOverride",
 		"setFavorite", "setConfig", "setSystemLimits", "setIntegrationKeyExpiryRecipients":
@@ -237,6 +237,9 @@ func productAuditDiagnosticField(name string) bool {
 }
 
 func productAuditDiagnosticsSelected(ctx context.Context) bool {
+	if permission.IsPersonalKey(ctx) {
+		return true
+	}
 	if f := graphql.GetFieldContext(ctx); f != nil && f.Object == "Mutation" && productAuditDiagnosticField(f.Field.Name) {
 		return true
 	}

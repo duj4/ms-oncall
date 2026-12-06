@@ -165,7 +165,7 @@ func (r *Rotation) UserIDs(ctx context.Context, rot *rotation.Rotation) ([]strin
 	for i, p := range parts {
 		ids[i] = p.Target.TargetID()
 	}
-	if _, err := executioncontext.CheckHumanAuthority(ctx); err == nil {
+	if _, err := executioncontext.CheckBusinessAuthority(ctx); err == nil {
 		for _, id := range ids {
 			if err := organization.NewStore(r.DB).ValidateUserOrganizationTx(ctx, nil, uuid.MustParse(id), rot.OrganizationID); err != nil {
 				return nil, permission.NewAccessDenied("Rotation participant relationship is unavailable")

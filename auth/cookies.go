@@ -49,6 +49,17 @@ func SetCookieAge(w http.ResponseWriter, req *http.Request, name, value string, 
 	})
 }
 
+// IsSessionCookie reports whether a cookie participates in Human Session
+// authentication or its browser identity binding.
+func IsSessionCookie(name string) bool {
+	switch name {
+	case CookieName, v1CookieName, sessionIdentityCookie:
+		return true
+	default:
+		return false
+	}
+}
+
 // ClearCookie will clear and expire the cookie with the given name, for all API prefixes.
 func ClearCookie(w http.ResponseWriter, req *http.Request, name string, isSession bool) {
 	SetCookieAge(w, req, name, "", -time.Second, isSession)

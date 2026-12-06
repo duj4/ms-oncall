@@ -661,6 +661,9 @@ func (m *Mutation) EscalateAlerts(ctx context.Context, ids []int) ([]alert.Alert
 }
 
 func (m *Mutation) UpdateAlerts(ctx context.Context, args graphql2.UpdateAlertsInput) ([]alert.Alert, error) {
+	if permission.IsPersonalKey(ctx) && (args.NewStatus == nil || args.NoiseReason != nil) {
+		return nil, permission.NewAccessDenied("Personal API keys require an explicit alert status change")
+	}
 	organizationID, scopeErr := rootStoreOrganizationID(ctx)
 	if scopeErr != nil {
 		return nil, scopeErr

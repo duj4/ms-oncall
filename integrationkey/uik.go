@@ -91,6 +91,9 @@ func (s *Store) TokenHints(ctx context.Context, db gadb.DBTX, id uuid.UUID) (pri
 }
 
 func (s *Store) GenerateToken(ctx context.Context, db gadb.DBTX, id uuid.UUID) (string, error) {
+	if err := permission.CheckCredentialIssuer(ctx); err != nil {
+		return "", err
+	}
 	err := permission.LimitCheckAny(ctx, permission.User)
 	if err != nil {
 		return "", err

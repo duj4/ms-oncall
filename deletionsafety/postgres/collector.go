@@ -148,7 +148,7 @@ func collect(ctx context.Context, tx *sql.Tx, root ds.Resource, purpose Purpose,
 		c.global = true
 		fingerprint = "internal-system:" + permission.SystemComponentName(ctx)
 	} else {
-		authority, err = executioncontext.CheckHumanAuthority(ctx)
+		authority, err = executioncontext.CheckBusinessAuthority(ctx)
 		if err != nil {
 			return bad, unavailable()
 		}
@@ -179,7 +179,7 @@ func collect(ctx context.Context, tx *sql.Tx, root ds.Resource, purpose Purpose,
 		// Re-observe the actor's persisted Home inside this snapshot. Admission
 		// outside the owning transaction is not silently treated as fresh state.
 		var org, role, organizationRole string
-		if err := c.queryRow(userOrganizations+` SELECT organization_id::text,user_role::text,organization_role::text FROM user_org WHERE user_id=$1::uuid`, authority.ActualActorID()).Scan(&org, &role, &organizationRole); err != nil {
+		if err := c.queryRow(userOrganizations+` SELECT organization_id::text,user_role::text,organization_role::text FROM user_org WHERE user_id=$1::uuid`, executioncontext.RepresentedUserID(authority)).Scan(&org, &role, &organizationRole); err != nil {
 			return bad, safeError(err)
 		}
 		expectedRole := "user"

@@ -9,6 +9,7 @@ import (
 
 	"github.com/pkg/errors"
 	"github.com/prometheus/client_golang/prometheus/promhttp"
+	"github.com/target/goalert/apikey/personal"
 	"github.com/target/goalert/app/csp"
 	"github.com/target/goalert/auth"
 	"github.com/target/goalert/config"
@@ -102,11 +103,12 @@ func (app *App) initHTTP(ctx context.Context) error {
 		// limit max request size
 		maxBodySizeMiddleware(app.cfg.MaxReqBodyBytes),
 
-		// authenticate requests
-		app.AuthHandler.WrapHandler,
-
-		// compose current ordinary-human authority from authenticated identity
-		humanExecutionContext.WrapHandler,
+		// Admit Personal Keys directly to finite GraphQL HTTP requests. Other
+		// requests keep the existing authentication and Human authority flow.
+		func(next http.Handler) http.Handler {
+			ordinary := app.AuthHandler.WrapHandler(humanExecutionContext.WrapHandler(next))
+			return personal.NewStore(app.db).WrapGraphQLAdmission(next, ordinary)
+		},
 
 		// add auth info to request logs
 		logRequestAuth,
@@ -133,7 +135,11 @@ func (app *App) initHTTP(ctx context.Context) error {
 		UserStore:           app.UserStore,
 	})
 
-	mux.Handle("POST /api/graphql", app.graphql2.Handler())
+	graphQL := app.graphql2.Handler()
+	mux.HandleFunc("POST /api/graphql", func(w http.ResponseWriter, req *http.Request) {
+		w.Header().Set("Cache-Control", "no-store")
+		graphQL.ServeHTTP(w, req)
+	})
 
 	mux.HandleFunc("GET /api/v2/config", app.ConfigStore.ServeConfig)
 	mux.HandleFunc("PUT /api/v2/config", app.ConfigStore.ServeConfig)

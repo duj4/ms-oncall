@@ -18,7 +18,7 @@ import (
 )
 
 func (q *Query) CurrentOrganizationContext(ctx context.Context) (*graphql2.CurrentOrganizationContext, error) {
-	ec, err := executioncontext.CheckHumanAuthority(ctx)
+	ec, err := executioncontext.CheckBusinessAuthority(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -29,7 +29,7 @@ func (q *Query) CurrentOrganizationContext(ctx context.Context) (*graphql2.Curre
 	}
 	pa := ec.Privileges().PlatformAdmin()
 	return &graphql2.CurrentOrganizationContext{
-		UserID: ec.ActualActorID(), HomeOrganization: &graphql2.OrganizationSummary{ID: org.ID.String(), DisplayName: org.DisplayName},
+		UserID: executioncontext.RepresentedUserID(ec).String(), HomeOrganization: &graphql2.OrganizationSummary{ID: org.ID.String(), DisplayName: org.DisplayName},
 		HomeClassification: string(org.Classification), HomeOrgRole: string(ec.Privileges().OrganizationRole()),
 		IsPlatformAdmin: pa, CanManageOrganizations: pa, CanReadGlobalRoots: pa,
 		CanCreateGlobalRoots: pa,
@@ -39,7 +39,7 @@ func (q *Query) CurrentOrganizationContext(ctx context.Context) (*graphql2.Curre
 type organizationDirectoryCursor struct{ Name, ID, Search string }
 
 func (q *Query) ManageableOrganizations(ctx context.Context, first *int, after, filter *string) (*graphql2.OrganizationDirectoryConnection, error) {
-	ec, err := executioncontext.CheckHumanAuthority(ctx)
+	ec, err := executioncontext.CheckBusinessAuthority(ctx)
 	if err != nil {
 		return nil, err
 	}

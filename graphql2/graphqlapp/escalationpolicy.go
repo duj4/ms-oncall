@@ -651,7 +651,7 @@ func (a *EscalationPolicyStep) Actions(ctx context.Context, raw *escalation.Step
 	if err != nil {
 		return nil, err
 	}
-	if _, err := executioncontext.CheckHumanAuthority(ctx); err == nil {
+	if _, err := executioncontext.CheckBusinessAuthority(ctx); err == nil {
 		for _, action := range actions {
 			if err := (*Mutation)(a).validateEscalationPolicyActionTargetTx(ctx, nil, action, &policy.OrganizationID); err != nil {
 				return nil, err

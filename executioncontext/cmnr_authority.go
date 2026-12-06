@@ -43,6 +43,14 @@ func CheckCMNRMutationAuthority(ctx context.Context) (CMNRMutationAuthority, err
 	if err != nil || owner == uuid.Nil {
 		return zero, permission.NewAccessDenied("")
 	}
+	if permission.IsPersonalKey(ctx) {
+		ec, err := CheckPersonalKeyAuthority(ctx)
+		if err != nil {
+			return zero, err
+		}
+		home, _ := ec.HomeOrganizationID()
+		return CMNRMutationAuthority{valid: true, owner: owner, home: home, platformAdmin: ec.Privileges().PlatformAdmin()}, nil
+	}
 	requester := auth.RequesterFromContext(ctx)
 	value := ExecutionContextFromContext(ctx)
 	source := permission.Source(ctx)

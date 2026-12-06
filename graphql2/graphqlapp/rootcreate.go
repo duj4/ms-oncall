@@ -60,14 +60,14 @@ type rootCreatePlan struct {
 
 func newRootCreatePlan(ctx context.Context, db *sql.DB, typ string) *rootCreatePlan {
 	p := &rootCreatePlan{ctx: ctx, db: db}
-	p.ec, p.identityErr = executioncontext.CheckHumanAuthority(ctx)
+	p.ec, p.identityErr = executioncontext.CheckBusinessAuthority(ctx)
 	_, p.nested = inheritedCreationTarget(ctx)
 	if p.identityErr == nil && (p.ec.Privileges().PlatformAdmin() || p.ec.Privileges().OrganizationRole() == organization.OrganizationRoleAdmin) {
 		p.audited = true
 		home, _ := p.ec.HomeOrganizationID()
 		c := productaudit.CorrelationFor(ctx)
-		actor := productaudit.HumanActor(ctx)
-		p.event = rootcreateaudit.Event{EventID: uuid.New(), AttemptID: c.AttemptID, RequestID: c.RequestID, AuthorityRole: actor.Role, ActorID: uuid.MustParse(p.ec.ActualActorID()), HomeOrganizationID: home, OrganizationRole: string(p.ec.Privileges().OrganizationRole()), RootType: typ, Outcome: "validation_failed", Reason: "invalid_fields", OccurredAt: time.Now()}
+		actor := productaudit.BusinessActor(ctx)
+		p.event = rootcreateaudit.Event{EventID: uuid.New(), AttemptID: c.AttemptID, RequestID: c.RequestID, AuthorityRole: actor.Role, RepresentedHumanID: actor.RepresentedHumanID, ActorID: uuid.MustParse(p.ec.ActualActorID()), HomeOrganizationID: home, OrganizationRole: string(p.ec.Privileges().OrganizationRole()), RootType: typ, Outcome: "validation_failed", Reason: "invalid_fields", OccurredAt: time.Now()}
 	}
 	return p
 }

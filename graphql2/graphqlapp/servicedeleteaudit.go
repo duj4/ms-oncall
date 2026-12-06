@@ -15,6 +15,7 @@ import (
 	"github.com/target/goalert/executioncontext"
 	"github.com/target/goalert/organization"
 	"github.com/target/goalert/permission"
+	"github.com/target/goalert/productaudit"
 	"github.com/target/goalert/retry"
 	"github.com/target/goalert/service"
 	"github.com/target/goalert/service/deleteaudit"
@@ -46,7 +47,12 @@ func newServiceDeleteAudit(ctx context.Context, db *sql.DB, input []assignment.R
 		if id, err := uuid.Parse(log.RequestID(ctx)); err == nil && id != uuid.Nil {
 			e.RequestID = id
 		}
-		if ec, err := executioncontext.CheckHumanAuthority(ctx); err == nil {
+		if permission.IsPersonalKey(ctx) {
+			actor := productaudit.BusinessActor(ctx)
+			e.ActorKind, e.ActorID, e.RepresentedHumanID = actor.Kind, actor.ID, actor.RepresentedHumanID
+			e.HomeOrganizationID, e.AuthoritySource = actor.HomeOrganizationID, actor.Source
+			e.OrganizationRole, e.AuthorityRole = actor.OrganizationRole, actor.Role
+		} else if ec, err := executioncontext.CheckHumanAuthority(ctx); err == nil {
 			e.ActorKind, e.ActorID = "human", uuid.MustParse(ec.ActualActorID())
 			e.HomeOrganizationID, _ = ec.HomeOrganizationID()
 			e.AuthoritySource = "current_local_user_organization_at_admission"

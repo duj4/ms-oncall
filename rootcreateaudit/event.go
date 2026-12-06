@@ -18,6 +18,7 @@ var ErrUnavailable = errors.New("global Root Create audit persistence unavailabl
 type Event struct {
 	EventID, AttemptID, RequestID   uuid.UUID
 	ActorID, HomeOrganizationID     uuid.UUID
+	RepresentedHumanID              uuid.UUID
 	OrganizationRole, AuthorityRole string
 	RootType                        string
 	RootID, TargetOrganizationID    uuid.UUID
@@ -27,6 +28,9 @@ type Event struct {
 }
 
 func (e Event) valid() bool {
+	if e.RepresentedHumanID != uuid.Nil && e.RepresentedHumanID == e.ActorID {
+		return false
+	}
 	if e.EventID == uuid.Nil || e.AttemptID == uuid.Nil || e.RequestID == uuid.Nil || e.ActorID == uuid.Nil || e.HomeOrganizationID == uuid.Nil || e.OccurredAt.IsZero() || e.OccurredAt.Year() < 1 || e.OccurredAt.Year() > 9999 {
 		return false
 	}
@@ -80,8 +84,10 @@ func Append(ctx context.Context, tx *sql.Tx, e Event) error {
 		return ErrUnavailable
 	}
 	_, err := tx.ExecContext(ctx, `INSERT INTO global_root_create_audit_events
-	 (event_id,attempt_id,request_id,actor_id,home_organization_id,organization_role,root_type,root_id,target_organization_id,outcome,reason_code,occurred_at,authority_role,parent_step_id)
-	 VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)`, e.EventID, e.AttemptID, e.RequestID, e.ActorID, e.HomeOrganizationID, e.OrganizationRole, e.RootType, nullable(e.RootID), nullable(e.TargetOrganizationID), e.Outcome, e.Reason, e.OccurredAt.UTC(), e.AuthorityRole, nullable(e.ParentStepID))
+	 (event_id,attempt_id,request_id,actor_id,home_organization_id,organization_role,root_type,root_id,target_organization_id,outcome,reason_code,occurred_at,authority_role,parent_step_id,actor_kind,authority_source,represented_human_id)
+	 VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,
+	 CASE WHEN $15::uuid IS NULL THEN 'human' ELSE 'machine' END,
+	 CASE WHEN $15::uuid IS NULL THEN 'current_local_user_organization_at_admission' ELSE 'personal_key_current_local_authority' END,$15)`, e.EventID, e.AttemptID, e.RequestID, e.ActorID, e.HomeOrganizationID, e.OrganizationRole, e.RootType, nullable(e.RootID), nullable(e.TargetOrganizationID), e.Outcome, e.Reason, e.OccurredAt.UTC(), e.AuthorityRole, nullable(e.ParentStepID), nullable(e.RepresentedHumanID))
 	if err != nil {
 		return ErrUnavailable
 	}

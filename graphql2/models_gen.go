@@ -665,6 +665,13 @@ type LinkAccountInfo struct {
 	AlertNewStatus *AlertStatus `json:"alertNewStatus,omitempty"`
 }
 
+type MemberPersonalKey struct {
+	ID        string            `json:"id"`
+	CreatedAt time.Time         `json:"createdAt"`
+	ExpiresAt time.Time         `json:"expiresAt"`
+	Status    PersonalKeyStatus `json:"status"`
+}
+
 type MessageLogConnection struct {
 	Nodes    []DebugMessage              `json:"nodes"`
 	PageInfo *PageInfo                   `json:"pageInfo"`
@@ -744,6 +751,23 @@ type OrganizationSummary struct {
 type PageInfo struct {
 	EndCursor   *string `json:"endCursor,omitempty"`
 	HasNextPage bool    `json:"hasNextPage"`
+}
+
+type PersonalKey struct {
+	ID               string            `json:"id"`
+	Name             string            `json:"name"`
+	CreatedAt        time.Time         `json:"createdAt"`
+	ExpiresAt        time.Time         `json:"expiresAt"`
+	RemainingSeconds int               `json:"remainingSeconds"`
+	Status           PersonalKeyStatus `json:"status"`
+	LastUsedAt       *time.Time        `json:"lastUsedAt,omitempty"`
+	RevokedAt        *time.Time        `json:"revokedAt,omitempty"`
+}
+
+type PersonalKeyReceipt struct {
+	Key *PersonalKey `json:"key"`
+	// The credential is available only in this creation response.
+	Token string `json:"token"`
 }
 
 type PhoneNumberInfo struct {
@@ -1960,6 +1984,67 @@ func (e *NotificationStatus) UnmarshalJSON(b []byte) error {
 }
 
 func (e NotificationStatus) MarshalJSON() ([]byte, error) {
+	var buf bytes.Buffer
+	e.MarshalGQL(&buf)
+	return buf.Bytes(), nil
+}
+
+type PersonalKeyStatus string
+
+const (
+	PersonalKeyStatusActive      PersonalKeyStatus = "ACTIVE"
+	PersonalKeyStatusExpiring    PersonalKeyStatus = "EXPIRING"
+	PersonalKeyStatusExpired     PersonalKeyStatus = "EXPIRED"
+	PersonalKeyStatusRevoked     PersonalKeyStatus = "REVOKED"
+	PersonalKeyStatusInvalidated PersonalKeyStatus = "INVALIDATED"
+)
+
+var AllPersonalKeyStatus = []PersonalKeyStatus{
+	PersonalKeyStatusActive,
+	PersonalKeyStatusExpiring,
+	PersonalKeyStatusExpired,
+	PersonalKeyStatusRevoked,
+	PersonalKeyStatusInvalidated,
+}
+
+func (e PersonalKeyStatus) IsValid() bool {
+	switch e {
+	case PersonalKeyStatusActive, PersonalKeyStatusExpiring, PersonalKeyStatusExpired, PersonalKeyStatusRevoked, PersonalKeyStatusInvalidated:
+		return true
+	}
+	return false
+}
+
+func (e PersonalKeyStatus) String() string {
+	return string(e)
+}
+
+func (e *PersonalKeyStatus) UnmarshalGQL(v any) error {
+	str, ok := v.(string)
+	if !ok {
+		return fmt.Errorf("enums must be strings")
+	}
+
+	*e = PersonalKeyStatus(str)
+	if !e.IsValid() {
+		return fmt.Errorf("%s is not a valid PersonalKeyStatus", str)
+	}
+	return nil
+}
+
+func (e PersonalKeyStatus) MarshalGQL(w io.Writer) {
+	fmt.Fprint(w, strconv.Quote(e.String()))
+}
+
+func (e *PersonalKeyStatus) UnmarshalJSON(b []byte) error {
+	s, err := strconv.Unquote(string(b))
+	if err != nil {
+		return err
+	}
+	return e.UnmarshalGQL(s)
+}
+
+func (e PersonalKeyStatus) MarshalJSON() ([]byte, error) {
 	var buf bytes.Buffer
 	e.MarshalGQL(&buf)
 	return buf.Bytes(), nil

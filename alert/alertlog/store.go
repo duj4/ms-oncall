@@ -322,6 +322,8 @@ func (s *Store) logEntry(ctx context.Context, tx *sql.Tx, _type Type, meta inter
 
 			r.subject.channelID.UUID = id
 			r.subject.channelID.Valid = true
+		case permission.SourceTypePersonalKey:
+			r.subject.classifier = "Personal API Key"
 		case permission.SourceTypeAuthProvider:
 			r.subject.classifier = "Web"
 			r.subject._type = SubjectTypeUser

@@ -888,6 +888,13 @@ export interface LinkAccountInfo {
   userDetails: string
 }
 
+export interface MemberPersonalKey {
+  createdAt: ISOTimestamp
+  expiresAt: ISOTimestamp
+  id: string
+  status: PersonalKeyStatus
+}
+
 export interface MessageLogConnection {
   nodes: DebugMessage[]
   pageInfo: PageInfo
@@ -924,6 +931,7 @@ export interface Mutation {
   createGQLAPIKey: CreatedGQLAPIKey
   createHeartbeatMonitor?: null | HeartbeatMonitor
   createIntegrationKey?: null | IntegrationKey
+  createPersonalKey?: null | PersonalKeyReceipt
   createRotation?: null | Rotation
   createSchedule?: null | Schedule
   createService?: null | Service
@@ -945,6 +953,7 @@ export interface Mutation {
   promoteSecondaryToken: boolean
   reEncryptKeyringsAndConfig: boolean
   revokeIntegrationKey: boolean
+  revokePersonalKey: boolean
   sendContactMethodVerification: boolean
   sendSignal: boolean
   setAlertNoiseReason: boolean
@@ -1064,6 +1073,29 @@ export interface PageInfo {
   hasNextPage: boolean
 }
 
+export interface PersonalKey {
+  createdAt: ISOTimestamp
+  expiresAt: ISOTimestamp
+  id: string
+  lastUsedAt?: null | ISOTimestamp
+  name: string
+  remainingSeconds: number
+  revokedAt?: null | ISOTimestamp
+  status: PersonalKeyStatus
+}
+
+export interface PersonalKeyReceipt {
+  key: PersonalKey
+  token: string
+}
+
+export type PersonalKeyStatus =
+  | 'ACTIVE'
+  | 'EXPIRED'
+  | 'EXPIRING'
+  | 'INVALIDATED'
+  | 'REVOKED'
+
 export interface PhoneNumberInfo {
   countryCode: string
   error: string
@@ -1108,8 +1140,11 @@ export interface Query {
   labels: LabelConnection
   linkAccountInfo?: null | LinkAccountInfo
   manageableOrganizations: OrganizationDirectoryConnection
+  memberPersonalKeys: MemberPersonalKey[]
   messageLogs: MessageLogConnection
   messageStatusHistory: MessageStatusHistory[]
+  personalKey?: null | PersonalKey
+  personalKeys: PersonalKey[]
   phoneNumberInfo?: null | PhoneNumberInfo
   previewClearTemporarySchedules: UpdateDeletionPreview
   previewSetScheduleOnCallNotificationRules: UpdateDeletionPreview

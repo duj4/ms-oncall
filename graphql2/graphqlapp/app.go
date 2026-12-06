@@ -211,10 +211,13 @@ func (a *App) Handler() http.Handler {
 	type hasTraceKey int
 	h.Use(apolloTracer{Tracer: apollotracing.Tracer{}, shouldTrace: func(ctx context.Context) bool {
 		enabled, ok := ctx.Value(hasTraceKey(1)).(bool)
-		return ok && enabled && graphql.HasOperationContext(ctx) && !authSubjectDeleteOperation(ctx) && !sessionDiagnosticOperation(ctx) && !productAuditDiagnosticsSelected(ctx)
+		return ok && enabled && graphql.HasOperationContext(ctx) && !permission.IsPersonalKey(ctx) && !authSubjectDeleteOperation(ctx) && !sessionDiagnosticOperation(ctx) && !productAuditDiagnosticsSelected(ctx)
 	}})
 
 	h.SetRecoverFunc(func(ctx context.Context, recovered any) error {
+		if permission.IsPersonalKey(ctx) {
+			return errors.New("GraphQL operation failed")
+		}
 		if f := graphql.GetFieldContext(ctx); f != nil && f.Object == "Query" && (f.Field.Name == "deletionPreview" || f.Field.Name == "previewUpdateEscalationPolicy" || f.Field.Name == "previewUpdateEscalationPolicyStep" || f.Field.Name == "previewUpdateScheduleTarget" || f.Field.Name == "previewUpdateRotation" || f.Field.Name == "previewUpdateService" || f.Field.Name == "previewSetTemporarySchedule" || f.Field.Name == "previewClearTemporarySchedules") {
 			return previewUnavailable()
 		}
@@ -245,6 +248,11 @@ func (a *App) Handler() http.Handler {
 		if authSubjectDeleteField(ctx) || authSubjectDeleteOperation(ctx) {
 			if state, ok := ctx.Value(authSubjectDeleteLogKey{}).(*atomic.Bool); ok {
 				state.Store(true)
+			}
+		}
+		if permission.IsPersonalKey(ctx) && fieldCtx.Object != "Query" && fieldCtx.Object != "Mutation" {
+			if err := personalField(fieldCtx.Object, fieldCtx.Field.Name); err != nil {
+				return nil, err
 			}
 		}
 		if err := defaultHumanOperation(ctx, fieldCtx.Object, fieldCtx.Field.Name, fieldCtx.Args); err != nil {

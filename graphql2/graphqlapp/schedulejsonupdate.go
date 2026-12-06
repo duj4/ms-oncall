@@ -81,7 +81,7 @@ func scheduleJSONEvent(ctx context.Context, id, org uuid.UUID, envelope int64, u
 	if err != nil {
 		return audit.Event{}, err
 	}
-	return audit.Event{Version: 1, EventID: p.EventID, RequestID: p.RequestID, AttemptID: p.AttemptID, ActorKind: p.ActorKind, ActorID: p.ActorID, HomeOrganizationID: p.HomeOrganizationID, AuthoritySource: p.AuthoritySource, AuthorityRole: p.AuthorityRole, OrganizationRole: p.OrganizationRole, ScheduleID: id, OrganizationID: org, EnvelopeID: envelope, Operation: u.Operation, Mode: u.Mode, OccurredAt: time.Now(), Before: b, After: a, Effects: effects}, nil
+	return audit.Event{Version: 1, EventID: p.EventID, RequestID: p.RequestID, AttemptID: p.AttemptID, ActorKind: p.ActorKind, ActorID: p.ActorID, RepresentedHumanID: p.RepresentedHumanID, HomeOrganizationID: p.HomeOrganizationID, AuthoritySource: p.AuthoritySource, AuthorityRole: p.AuthorityRole, OrganizationRole: p.OrganizationRole, ScheduleID: id, OrganizationID: org, EnvelopeID: envelope, Operation: u.Operation, Mode: u.Mode, OccurredAt: time.Now(), Before: b, After: a, Effects: effects}, nil
 }
 
 func scheduleJSONPlan(e audit.Event, scope string) (ds.DeletionPlan, error) {

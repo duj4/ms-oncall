@@ -94,7 +94,10 @@ func (s *Store) DeleteManyForAuditTx(ctx context.Context, tx *sql.Tx, ids []stri
 		b.Version, b.UserID = 1, uid
 		b.OrganizationRole = "unknown"
 		var assignmentVersion uint32
-		err = tx.QueryRowContext(ctx, `SELECT xmin::text::bigint,organization_role::text FROM user_organization_assignments WHERE user_id=$1 FOR SHARE`, uid).Scan(&assignmentVersion, &b.OrganizationRole)
+		// Authority writers can hold the Assignment row while waiting on the
+		// User row to advance the Personal Key version. Return a retryable
+		// lock error rather than waiting in the opposite order.
+		err = tx.QueryRowContext(ctx, `SELECT xmin::text::bigint,organization_role::text FROM user_organization_assignments WHERE user_id=$1 FOR SHARE NOWAIT`, uid).Scan(&assignmentVersion, &b.OrganizationRole)
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {
 			return result, err
 		}

@@ -13,6 +13,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/lib/pq"
 	"github.com/target/goalert/organization"
+	"github.com/target/goalert/permission"
 	"github.com/target/goalert/util/sqlutil"
 )
 
@@ -52,6 +53,7 @@ const (
 // resource. Home is attribution, not a fallback target. Committed means a staged
 // witness until the caller observes Commit nil. No raw text or error is accepted.
 type Event struct {
+	RepresentedHumanID                               uuid.UUID `json:"represented_human_id,omitzero"`
 	EventID, AttemptID, RequestID                    uuid.UUID
 	Operation                                        Operation
 	ActorKind                                        string
@@ -90,11 +92,14 @@ func (e Event) valid() bool {
 	if !matched {
 		return false
 	}
+	if e.ActorKind != "machine" && e.RepresentedHumanID != uuid.Nil {
+		return false
+	}
 	switch e.ActorKind {
-	case "human":
+	case "human", "machine":
 		defaultPA := e.OrganizationRole == "NONE" && e.HomeOrganizationID.String() == organization.DefaultOrganizationID &&
 			e.AuthorityRole == "platform_admin" && e.TargetOrganizationID.String() != organization.DefaultOrganizationID
-		if e.ActorID == uuid.Nil || e.HomeOrganizationID == uuid.Nil || e.AuthoritySource != "current_local_user_organization_at_admission" || (!defaultPA && e.OrganizationRole != "ORG_ADMIN" && e.OrganizationRole != "ORG_MEMBER") {
+		if e.ActorID == uuid.Nil || e.HomeOrganizationID == uuid.Nil || !permission.ValidLocalAuditActor(e.ActorKind, e.AuthoritySource, e.ActorID, e.RepresentedHumanID) || (!defaultPA && e.OrganizationRole != "ORG_ADMIN" && e.OrganizationRole != "ORG_MEMBER") {
 			return false
 		}
 		roleMatches := e.AuthorityRole == "platform_admin" || e.AuthorityRole == "org_admin" && e.OrganizationRole == "ORG_ADMIN" || e.AuthorityRole == "org_member" && e.OrganizationRole == "ORG_MEMBER"
@@ -115,7 +120,7 @@ func (e Event) valid() bool {
 	if e.Outcome != "committed" {
 		return !e.ScheduleRowWritten && !e.RotationRowWritten && e.Before == nil && e.After == nil
 	}
-	if e.TargetID == uuid.Nil || e.ActorKind == "unknown" || e.ActorKind == "human" && (e.AuthorityRole == "org_member" || e.AuthorityRole != "platform_admin" && e.HomeOrganizationID != e.TargetOrganizationID) {
+	if e.TargetID == uuid.Nil || e.ActorKind == "unknown" || (e.ActorKind == "human" || e.ActorKind == "machine") && (e.AuthorityRole == "org_member" || e.AuthorityRole != "platform_admin" && e.HomeOrganizationID != e.TargetOrganizationID) {
 		return false
 	}
 	if e.Operation == ScheduleUpdate {
@@ -187,6 +192,11 @@ func Append(ctx context.Context, tx *sql.Tx, e Event) error {
 		values[i] = fmt.Sprintf("$%d::%s", i+1, parts[1])
 	}
 	cols, vals := strings.Join(names, ","), strings.Join(values, ",")
+	if e.ActorKind == "machine" {
+		args = append(args, e.RepresentedHumanID)
+		cols += ",represented_human_id"
+		vals += fmt.Sprintf(",$%d::uuid", len(args))
+	}
 	r, err := tx.ExecContext(ctx, "INSERT INTO schedule_rotation_update_audit_events ("+cols+") VALUES ("+vals+") ON CONFLICT(event_id) DO NOTHING", args...)
 	if err != nil {
 		return ErrUnavailable

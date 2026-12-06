@@ -30,9 +30,9 @@ func humanOperationAdmission(ctx context.Context) (humanAdmission, error) {
 		return invalidHumanAuthority, deny
 	}
 	source := permission.Source(ctx)
-	if auth.RequesterFromContext(ctx) != nil || executioncontext.ExecutionContextFromContext(ctx) != nil ||
+	if permission.IsPersonalKey(ctx) || auth.RequesterFromContext(ctx) != nil || executioncontext.ExecutionContextFromContext(ctx) != nil ||
 		(source != nil && source.Type == permission.SourceTypeAuthProvider) {
-		ec, err := executioncontext.CheckHumanAuthority(ctx)
+		ec, err := executioncontext.CheckBusinessAuthority(ctx)
 		if err != nil {
 			return invalidHumanAuthority, err
 		}
@@ -77,10 +77,15 @@ func defaultHumanOperation(ctx context.Context, object, field string, args map[s
 	if err != nil {
 		return err
 	}
+	if permission.IsPersonalKey(ctx) {
+		if err := allowPersonalOperation(object, field); err != nil {
+			return err
+		}
+	}
 	if state != validDefaultHuman {
 		return nil
 	}
-	current, err := executioncontext.CheckHumanAuthority(ctx)
+	current, err := executioncontext.CheckBusinessAuthority(ctx)
 	if err != nil {
 		return err
 	}
@@ -94,6 +99,8 @@ func defaultHumanOperation(ctx context.Context, object, field string, args map[s
 	switch object {
 	case "Query":
 		switch field {
+		case "personalKeys", "personalKey":
+			return nil // owner-only Personal Key management revalidates the real Human
 		case "integrationKeyExpiryRecipients":
 			return nil // resolver corroborates the Normal target
 		case "messageLogs", "debugMessages":
@@ -119,6 +126,8 @@ func defaultHumanOperation(ctx context.Context, object, field string, args map[s
 		}
 	case "Mutation":
 		switch field {
+		case "createPersonalKey", "revokePersonalKey":
+			return nil // the Store revalidates current Key management authority
 		case "setIntegrationKeyExpiryRecipients":
 			return nil // resolver corroborates the Normal target
 		case "createService", "createEscalationPolicy", "createSchedule", "createRotation", "updateService", "updateEscalationPolicy", "updateSchedule", "updateRotation", "createEscalationPolicyStep", "updateEscalationPolicyStep", "updateScheduleTarget", "deleteAll", "setTemporarySchedule", "clearTemporarySchedules", "setScheduleOnCallNotificationRules", "createIntegrationKey", "createUserContactMethod", "updateUserContactMethod", "createUserNotificationRule", "sendContactMethodVerification", "verifyContactMethod", "updateUser", "createBasicAuth", "updateBasicAuth", "addAuthSubject", "deleteAuthSubject":
@@ -148,7 +157,7 @@ func authorizeDefaultUserTargetSnapshot(ctx context.Context, tx *sql.Tx, id stri
 	if err != nil || !isDefault {
 		return productaudit.Target{}, err
 	}
-	ec, err := executioncontext.CheckHumanAuthority(ctx)
+	ec, err := executioncontext.CheckBusinessAuthority(ctx)
 	if err != nil {
 		return productaudit.Target{}, err
 	}

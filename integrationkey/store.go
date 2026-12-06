@@ -81,6 +81,9 @@ func (s *Store) GetServiceID(ctx context.Context, id string, t Type) (string, er
 }
 
 func (s *Store) Create(ctx context.Context, dbtx gadb.DBTX, i *IntegrationKey, organizationID *uuid.UUID) (*IntegrationKey, error) {
+	if err := permission.CheckCredentialIssuer(ctx); err != nil {
+		return nil, err
+	}
 	err := permission.LimitCheckAny(ctx, permission.Admin, permission.User)
 	if err != nil {
 		return nil, err

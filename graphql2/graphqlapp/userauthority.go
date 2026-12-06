@@ -19,7 +19,7 @@ func userProfileScope(ctx context.Context) (home *uuid.UUID, platformAdmin bool,
 	ec := executioncontext.ExecutionContextFromContext(ctx)
 	if permission.System(ctx) || permission.Service(ctx) || !permission.User(ctx) ||
 		ec == nil || ec.Privileges() == nil ||
-		ec.Privileges().PlatformAdmin() != permission.Admin(ctx) {
+		ec.Privileges().PlatformAdmin() != permission.BusinessAdmin(ctx) {
 		return nil, false, permission.NewAccessDenied("User authority is required")
 	}
 	return home, ec.Privileges().PlatformAdmin(), nil
