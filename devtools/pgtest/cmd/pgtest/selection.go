@@ -16,8 +16,10 @@ import (
 )
 
 type suiteSpec struct {
-	target string
-	tests  map[string][]string
+	target           string
+	tests            map[string][]string
+	variableSubtests bool
+	listTests        bool
 }
 
 // Each entry specifies a reviewed top-level test and its exact subtests.
@@ -308,6 +310,9 @@ func resolveSelection(suite, selection string) (target, pattern string, expected
 	}
 	var selected []string
 	if selection == "all" {
+		if spec.listTests {
+			return "", "", nil, errors.New("this suite requires an explicit test selection")
+		}
 		for name := range spec.tests {
 			selected = append(selected, name)
 		}
@@ -319,7 +324,7 @@ func resolveSelection(suite, selection string) (target, pattern string, expected
 	seen := make(map[string]bool, len(selected))
 	for _, name := range selected {
 		children, supported := spec.tests[name]
-		if !exactTestName.MatchString(name) || !supported || seen[name] {
+		if !exactTestName.MatchString(name) || (!supported && !spec.listTests) || seen[name] {
 			return "", "", nil, errors.New("selection must name distinct, supported top-level tests")
 		}
 		seen[name] = true
@@ -446,6 +451,14 @@ func parseTestResults(raw []byte, packageName string, report *receipt) error {
 			add(fmt.Sprintf("test event before package start at line %d", line))
 		}
 		_, expected := report.TestEvents[event.Test]
+		if !expected && suites[report.Suite].variableSubtests && event.Action == "run" {
+			top, _, descendant := strings.Cut(event.Test, "/")
+			_, selected := report.TestEvents[top]
+			if descendant && selected && (states[top] == testRunning || states[top] == testResumed) {
+				report.TestEvents[event.Test] = "NOT RUN"
+				expected = true
+			}
+		}
 		if !expected {
 			if !extra[event.Test] && len(report.UnexpectedTests) < 32 {
 				report.UnexpectedTests = append(report.UnexpectedTests, event.Test)
@@ -502,7 +515,12 @@ func parseTestResults(raw []byte, packageName string, report *receipt) error {
 	if !started || report.PackageResult != "PASS" {
 		add("package did not report PASS")
 	}
-	for _, name := range report.ExpectedTests {
+	names := make([]string, 0, len(report.TestEvents))
+	for name := range report.TestEvents {
+		names = append(names, name)
+	}
+	slices.Sort(names)
+	for _, name := range names {
 		if report.TestEvents[name] != "PASS" {
 			add(name + ": " + report.TestEvents[name])
 		}

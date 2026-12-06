@@ -46,7 +46,7 @@ func TestPostgresGlobalRootAuditUpgradeAndHistory(t *testing.T) {
 	for i, q := range queries {
 		require.NoError(t, db.QueryRowContext(ctx, q).Scan(&before[i]))
 	}
-	n, err := Up(ctx, uri, "")
+	n, err := Connector(uri.Connect).Up(ctx, "")
 	require.NoError(t, err)
 	require.Equal(t, len(Names())-292, n)
 	queries[1] = `SELECT jsonb_agg(to_jsonb(e) ORDER BY id)::text FROM gorp_migrations e WHERE id IN (SELECT migration_id FROM ms_oncall_migration_provenance WHERE canonical_position<=292)`
@@ -85,11 +85,11 @@ func TestPostgresGlobalRootAuditUpgradeAndHistory(t *testing.T) {
 			require.Equal(t, "55000", pg.Code)
 		}
 	}
-	n, err = Down(ctx, uri, "existing-root-global-update-audit")
+	n, err = Connector(uri.Connect).Down(ctx, "existing-root-global-update-audit")
 	require.Error(t, err)
 	require.Zero(t, n)
-	require.NoError(t, VerifyAll(ctx, uri))
-	require.NoError(t, VerifyIsLatest(ctx, uri))
+	require.NoError(t, Connector(uri.Connect).VerifyAll(ctx))
+	require.NoError(t, Connector(uri.Connect).VerifyIsLatest(ctx))
 	var count int
 	require.NoError(t, db.QueryRowContext(ctx, `SELECT count(*) FROM global_root_create_audit_events`).Scan(&count))
 	require.Equal(t, 1, count)

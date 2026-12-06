@@ -2,26 +2,19 @@ package executioncontext
 
 import (
 	"context"
-	"crypto/rand"
 	"database/sql"
-	"encoding/hex"
 	"errors"
-	"fmt"
-	"net/url"
-	"os"
+	"github.com/target/goalert/devtools/pgtest"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5"
 	_ "github.com/jackc/pgx/v5/stdlib"
 	"github.com/target/goalert/auth"
 	"github.com/target/goalert/migrate"
 	"github.com/target/goalert/organization"
 	"github.com/target/goalert/permission"
 )
-
-const humanExecutionContextPostgresEnableEnv = "MS_ONCALL_CORE_MIGRATION_TEST_POSTGRES_ENABLE"
 
 func TestPostgresHumanExecutionContextSingleStatementLinearization(t *testing.T) {
 	db := newHumanExecutionContextPostgresDatabase(t)
@@ -196,66 +189,23 @@ func updateAdmissionAssignment(t *testing.T, ctx context.Context, db *sql.DB, us
 
 func newHumanExecutionContextPostgresDatabase(t *testing.T) *sql.DB {
 	t.Helper()
-	if os.Getenv(humanExecutionContextPostgresEnableEnv) != "1" {
-		t.Skipf("set %s=1 to run human ExecutionContext PostgreSQL integration tests", humanExecutionContextPostgresEnableEnv)
-	}
-	baseURL := os.Getenv("DB_URL")
-	if baseURL == "" {
-		t.Fatal("DB_URL must be configured for human ExecutionContext PostgreSQL integration tests")
-	}
-	parsed, err := url.Parse(baseURL)
-	if err != nil {
-		t.Fatalf("parse DB_URL: %v", err)
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	database := pgtest.Require(t).NewDatabase(t, "msoc_execution_context_")
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
-	admin, err := pgx.Connect(ctx, baseURL)
+	if _, err := migrate.Connector(database.Connect).Up(ctx, ""); err != nil {
+		t.Fatal(err)
+	}
+	db, err := database.OpenDB()
 	if err != nil {
-		t.Fatalf("connect to PostgreSQL integration server: %v", err)
-	}
-	var random [4]byte
-	if _, err := rand.Read(random[:]); err != nil {
-		admin.Close(ctx)
-		t.Fatal(err)
-	}
-	databaseName := fmt.Sprintf("msoc_execution_context_%d_%s", time.Now().Unix(), hex.EncodeToString(random[:]))
-	quotedName := pgx.Identifier{databaseName}.Sanitize()
-	if _, err := admin.Exec(ctx, "create database "+quotedName); err != nil {
-		admin.Close(ctx)
-		t.Fatalf("create human ExecutionContext PostgreSQL database: %v", err)
-	}
-	if err := admin.Close(ctx); err != nil {
-		t.Fatal(err)
-	}
-	parsed.Path = "/" + databaseName
-	testURL := parsed.String()
-
-	if _, err := migrate.ApplyAll(ctx, testURL); err != nil {
-		t.Fatal(err)
-	}
-	db, err := sql.Open("pgx", testURL)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := db.PingContext(ctx); err != nil {
-		db.Close()
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
 		if err := db.Close(); err != nil {
-			t.Errorf("close human ExecutionContext PostgreSQL database: %v", err)
-		}
-		cleanupCtx, cleanupCancel := context.WithTimeout(context.Background(), 30*time.Second)
-		defer cleanupCancel()
-		cleanup, err := pgx.Connect(cleanupCtx, baseURL)
-		if err != nil {
-			t.Errorf("connect for human ExecutionContext PostgreSQL cleanup: %v", err)
-			return
-		}
-		defer cleanup.Close(context.Background())
-		if _, err := cleanup.Exec(cleanupCtx, "drop database if exists "+quotedName+" with (force)"); err != nil && !errors.Is(err, context.Canceled) {
-			t.Errorf("drop human ExecutionContext PostgreSQL database: %v", err)
+			t.Error(err)
 		}
 	})
+	if err := db.PingContext(ctx); err != nil {
+		t.Fatal(err)
+	}
 	return db
 }

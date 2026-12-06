@@ -32,7 +32,7 @@ func TestPostgresUserDeleteV1AndCauseConstraints(t *testing.T) {
 	require.NoError(t, err)
 	var before, xmin string
 	require.NoError(t, db.QueryRow(`SELECT to_jsonb(e)::text,xmin::text FROM user_cmnr_delete_audit_events e WHERE event_id=$1`, legacy.EventID).Scan(&before, &xmin))
-	n, err := Up(ctx, uri, "")
+	n, err := Connector(uri.Connect).Up(ctx, "")
 	require.NoError(t, err)
 	require.Equal(t, len(Names())-301, n)
 	var after, afterXmin string
@@ -101,10 +101,10 @@ func TestPostgresUserDeleteV1AndCauseConstraints(t *testing.T) {
 			}
 		})
 	}
-	n, err = Down(ctx, uri, "user-override-delete-audit")
+	n, err = Connector(uri.Connect).Down(ctx, "user-override-delete-audit")
 	require.Error(t, err)
 	require.Zero(t, n)
-	require.NoError(t, VerifyIsLatest(ctx, uri))
+	require.NoError(t, Connector(uri.Connect).VerifyIsLatest(ctx))
 	require.NoError(t, db.QueryRow(`SELECT (to_jsonb(e)-'cause_root_type'-'cause_root_id'-'user_cause_witness')::text FROM user_cmnr_delete_audit_events e WHERE event_id=$1`, legacy.EventID).Scan(&after))
 	require.JSONEq(t, before, after)
 }

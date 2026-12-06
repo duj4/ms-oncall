@@ -1,7 +1,6 @@
 package graphqlapp_test
 
 import (
-	"os"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -11,9 +10,6 @@ import (
 )
 
 func TestPostgresSRFailureBatch350(t *testing.T) {
-	if os.Getenv("MS_ONCALL_CORE_MIGRATION_TEST_POSTGRES_ENABLE") != "1" {
-		t.Skip("explicit PostgreSQL opt-in required")
-	}
 	for _, fail := range []bool{false, true} {
 		t.Run(map[bool]string{false: "all_350", true: "last_adapter_failure"}[fail], func(t *testing.T) {
 			h := harness.NewHarness(t, "", "")
@@ -52,9 +48,6 @@ func TestPostgresSRFailureBatch350(t *testing.T) {
 }
 
 func TestPostgresSRSharedJSONBBudgetRollback(t *testing.T) {
-	if os.Getenv("MS_ONCALL_CORE_MIGRATION_TEST_POSTGRES_ENABLE") != "1" {
-		t.Skip("explicit PostgreSQL opt-in required")
-	}
 	h := harness.NewHarness(t, "", "")
 	t.Cleanup(h.Close)
 	err := graphqlapp.SD6AggregateBudgetForTest(t.Context(), h.App().DB())

@@ -6,17 +6,14 @@ import (
 	"crypto/rand"
 	"encoding/json"
 	"fmt"
+	"github.com/target/goalert/devtools/pgtest"
 	"io"
 	"log/slog"
 	"net/http"
-	"net/url"
-	"os"
-	"strings"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/stretchr/testify/require"
@@ -33,13 +30,13 @@ import (
 const calendarHardDisabled = true
 
 // This API-only fixture exercises production middleware, resolvers, config
-// persistence, and stores without starting notification providers. DB_URL must
-// point to a disposable PostgreSQL instance with database-creation permission.
+// persistence, and stores without starting notification providers.
 type calendarPolicyRuntime struct {
 	t         *testing.T
 	app       *App
 	cfg       Config
 	pool      *pgxpool.Pool
+	database  *pgtest.Database
 	done      chan error
 	users     [2]string
 	schedules [2]string
@@ -48,41 +45,20 @@ type calendarPolicyRuntime struct {
 
 func newCalendarPolicyRuntime(t *testing.T) *calendarPolicyRuntime {
 	t.Helper()
-	base := os.Getenv("DB_URL")
-	if base == "" {
-		t.Skip("DB_URL is required for PostgreSQL Calendar product-policy controls")
-	}
-	ctx := context.Background()
-	control, err := pgx.Connect(ctx, base)
-	require.NoError(t, err)
-	name := "calendar_policy_" + strings.ReplaceAll(uuid.NewString(), "-", "")
-	_, err = control.Exec(ctx, "CREATE DATABASE "+pgx.Identifier{name}.Sanitize())
-	require.NoError(t, err)
-	h := &calendarPolicyRuntime{t: t, admin: uuid.NewString()}
+	database := pgtest.Require(t).NewDatabase(t, "calendar_policy_")
+	ctx := t.Context()
+	h := &calendarPolicyRuntime{t: t, admin: uuid.NewString(), database: database}
 	t.Cleanup(func() {
-		h.stop()
 		if h.pool != nil {
-			h.pool.Close()
+			defer h.pool.Close()
 		}
-		var sessions int
-		// Pool.Close closes client sockets; PostgreSQL may finish removing the
-		// corresponding backends just after it returns (notably after lock tests).
-		require.Eventually(t, func() bool {
-			err := control.QueryRow(ctx, `SELECT count(*) FROM pg_stat_activity WHERE datname=$1`, name).Scan(&sessions)
-			return err == nil && sessions == 0
-		}, 5*time.Second, 10*time.Millisecond, "task-owned database connections must close before DROP")
-		_, err := control.Exec(ctx, "DROP DATABASE "+pgx.Identifier{name}.Sanitize())
-		require.NoError(t, err)
-		require.NoError(t, control.Close(ctx))
+		h.stop()
 	})
-	u, err := url.Parse(base)
-	require.NoError(t, err)
-	u.Path = "/" + name
 	logger := log.NewLogger()
 	logger.SetOutput(io.Discard)
-	_, err = migrate.ApplyAll(log.WithLogger(ctx, logger), u.String())
+	_, err := migrate.Connector(database.Connect).Up(log.WithLogger(ctx, logger), "")
 	require.NoError(t, err)
-	h.pool, err = pgxpool.New(ctx, u.String())
+	h.pool, err = database.OpenPool(ctx)
 	require.NoError(t, err)
 	for i := range h.users {
 		org := uuid.NewString()
@@ -111,7 +87,6 @@ func newCalendarPolicyRuntime(t *testing.T) *calendarPolicyRuntime {
 	h.cfg.Logger = slog.New(slog.NewTextHandler(io.Discard, nil))
 	h.cfg.ListenAddr = "127.0.0.1:0"
 	h.cfg.APIOnly = true
-	h.cfg.DBURL = u.String()
 	h.cfg.DBMaxOpen = 16
 	h.cfg.DBMaxIdle = 2
 	key := make([]byte, 32)
@@ -246,9 +221,15 @@ func TestCalendarProductPolicyConfigPersistence(t *testing.T) {
 	res := h.query(h.admin, `mutation{setConfig(input:[{id:"General.DisableCalendarSubscriptions",value:"false"}])}`)
 	require.Empty(t, res.Errors)
 	check("admin-setconfig-false")
-	res = h.query(h.users[0], `mutation{setConfig(input:[{id:"General.DisableCalendarSubscriptions",value:"false"}])}`)
+	beforeRevision, _, beforeData, err := h.app.ConfigStore.ConfigData(ctx, nil)
+	require.NoError(t, err)
+	res = h.query(h.users[0], `mutation{setConfig(input:[{id:"General.DisableCalendarSubscriptions",value:"true"}])}`)
 	require.Len(t, res.Errors, 1)
-	calendarObservation(t, "ordinary-config-write", res.Errors[0].Message, "access denied")
+	calendarObservation(t, "ordinary-config-write", res.Errors[0].Message, "platform configuration is invalid")
+	afterRevision, _, afterData, err := h.app.ConfigStore.ConfigData(ctx, nil)
+	require.NoError(t, err)
+	require.Equal(t, beforeRevision, afterRevision)
+	require.Equal(t, beforeData, afterData)
 	code, _ := h.request(h.admin, "PUT", "/api/v2/config", "application/json", []byte(`{"General":{"DisableCalendarSubscriptions":false}}`))
 	require.Equal(t, http.StatusNoContent, code)
 	check("http-import-false")
@@ -334,7 +315,18 @@ func TestCalendarProductPolicyHistoricalSurfaces(t *testing.T) {
 					calendarObservation(t, label+"/"+accept+"-last-access-changed", !h.lastAccess(tok.ID).Equal(before), !calendarHardDisabled)
 				}
 				res = h.query(h.users[0], fmt.Sprintf(`mutation{deleteAll(input:[{type:calendarSubscription,id:%q}])}`, tok.ID))
-				require.Empty(t, res.Errors)
+				require.Len(t, res.Errors, 1)
+				require.Equal(t, "deletion safety is unavailable", res.Errors[0].Message)
+				var unchanged int
+				require.NoError(t, h.app.DB().QueryRow(`SELECT count(*) FROM user_calendar_subscriptions WHERE id=$1`, tok.ID).Scan(&unchanged))
+				require.Equal(t, 1, unchanged)
+				// Calendar Subscription is no longer a GraphQL deletion root.
+				// Exercise the existing owner-scoped Store cleanup directly.
+				tx, err := h.app.DB().BeginTx(ctx, nil)
+				require.NoError(t, err)
+				defer func() { _ = tx.Rollback() }()
+				require.NoError(t, h.app.CalSubStore.DeleteTx(ctx, tx, h.users[0], tok.ID.String()))
+				require.NoError(t, tx.Commit())
 				var remaining int
 				require.NoError(t, h.app.DB().QueryRow(`SELECT count(*) FROM user_calendar_subscriptions WHERE id=$1`, tok.ID).Scan(&remaining))
 				calendarObservation(t, label+"/cleanup-removed", remaining == 0, item.owner == h.users[0])

@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"database/sql"
 	"fmt"
+	"github.com/target/goalert/devtools/pgtest"
 	"testing"
 	"time"
 
@@ -30,16 +31,16 @@ func TestPostgresUserSessionRevokeMigration(t *testing.T) {
 	for _, start := range []int{0, 303} {
 		t.Run(fmt.Sprint(start), func(t *testing.T) {
 			ctx := context.Background()
-			var uri string
+			var database *pgtest.Database
 			var db *sql.DB
 			if start == 0 {
-				uri = newPostgresTestDatabase(t, postgresIntegrationURL(t))
+				database = newPostgresTestDatabase(t, postgresIntegration(t))
 				var err error
-				db, err = sql.Open("pgx", uri)
+				db, err = database.OpenDB()
 				require.NoError(t, err)
 				t.Cleanup(func() { require.NoError(t, db.Close()) })
 			} else {
-				ctx, uri, db = boundedAuditDB(t, start)
+				ctx, database, db = boundedAuditDB(t, start)
 			}
 			oldID := uuid.New()
 			if start == 303 {
@@ -54,11 +55,11 @@ func TestPostgresUserSessionRevokeMigration(t *testing.T) {
 				require.NoError(t, db.QueryRow(`SELECT count(*) FROM auth_user_sessions WHERE id=$1`, oldID).Scan(&n))
 				require.Equal(t, 1, n)
 			}
-			n, err := Up(ctx, uri, "")
+			n, err := Connector(database.Connect).Up(ctx, "")
 			require.NoError(t, err)
 			require.Equal(t, len(Names())-start, n)
-			require.NoError(t, VerifyAll(ctx, uri))
-			require.NoError(t, VerifyIsLatest(ctx, uri))
+			require.NoError(t, Connector(database.Connect).VerifyAll(ctx))
+			require.NoError(t, Connector(database.Connect).VerifyIsLatest(ctx))
 			if start == 303 {
 				var safe uuid.UUID
 				require.NoError(t, db.QueryRow(`SELECT audit_resource_id FROM auth_user_sessions WHERE id=$1`, oldID).Scan(&safe))

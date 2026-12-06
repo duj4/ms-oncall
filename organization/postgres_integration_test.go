@@ -7,20 +7,17 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"net/url"
-	"os"
+	"github.com/jackc/pgx/v5"
+	"github.com/target/goalert/devtools/pgtest"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	_ "github.com/jackc/pgx/v5/stdlib"
 	"github.com/target/goalert/migrate"
 )
-
-const organizationPostgresIntegrationEnableEnv = "MS_ONCALL_CORE_MIGRATION_TEST_POSTGRES_ENABLE"
 
 func TestPostgresStorePersistence(t *testing.T) {
 	db := newOrganizationPostgresDatabase(t)
@@ -862,123 +859,39 @@ func assertPGError(t *testing.T, err error, expected pgErrorExpectation) {
 	}
 }
 
-func organizationPostgresURL(t *testing.T) string {
-	t.Helper()
-	if os.Getenv(organizationPostgresIntegrationEnableEnv) != "1" {
-		t.Skipf("set %s=1 to run Organization PostgreSQL integration tests", organizationPostgresIntegrationEnableEnv)
-	}
-	value := os.Getenv("DB_URL")
-	if value == "" {
-		t.Fatal("DB_URL must be configured for Organization PostgreSQL integration tests")
-	}
-	if _, err := url.Parse(value); err != nil {
-		t.Fatalf("parse DB_URL: %v", err)
-	}
-	return value
-}
-
 func newOrganizationPostgresDatabase(t *testing.T) *sql.DB {
 	return newOrganizationPostgresDatabaseWithMode(t, false)
 }
 
 func newOrganizationPostgresDatabaseWithMode(t *testing.T, foundationUpgrade bool) *sql.DB {
 	t.Helper()
-	baseURL := organizationPostgresURL(t)
-	parsed, err := url.Parse(baseURL)
-	if err != nil {
-		t.Fatal(err)
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	database := pgtest.Require(t).NewDatabase(t, "msoc_organization_")
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
-	admin, err := pgx.Connect(ctx, baseURL)
-	if err != nil {
-		t.Fatalf("connect to PostgreSQL integration server: %v", err)
-	}
-	var random [4]byte
-	if _, err := rand.Read(random[:]); err != nil {
-		admin.Close(ctx)
-		t.Fatal(err)
-	}
-	dbName := fmt.Sprintf("msoc_organization_%d_%s", time.Now().Unix(), hex.EncodeToString(random[:]))
-	if _, err := admin.Exec(ctx, "create database "+pgx.Identifier{dbName}.Sanitize()); err != nil {
-		admin.Close(ctx)
-		t.Fatalf("create Organization PostgreSQL integration database: %v", err)
-	}
-	if err := admin.Close(ctx); err != nil {
-		t.Fatal(err)
-	}
-	parsed.Path = "/" + dbName
-	testURL := parsed.String()
-
-	var db *sql.DB
-	t.Cleanup(func() {
-		if db != nil {
-			if err := db.Close(); err != nil {
-				t.Errorf("close Organization PostgreSQL database: %v", err)
-			}
-		}
-		cleanupCtx, cleanupCancel := context.WithTimeout(context.Background(), 30*time.Second)
-		defer cleanupCancel()
-		if err := dropOrganizationPostgresDatabase(cleanupCtx, baseURL, dbName); err != nil {
-			t.Errorf("drop Organization PostgreSQL integration database: %v", err)
-		}
-	})
-
+	migrations := migrate.Connector(database.Connect)
 	if foundationUpgrade {
-		if _, err := migrate.Up(ctx, testURL, "ms-oncall-migration-provenance"); err != nil {
+		if _, err := migrations.Up(ctx, "ms-oncall-migration-provenance"); err != nil {
 			t.Fatalf("apply through migration-provenance Foundation: %v", err)
 		}
-		if _, err := migrate.Up(ctx, testURL, ""); err != nil {
+		if _, err := migrations.Up(ctx, ""); err != nil {
 			t.Fatalf("upgrade from migration-provenance Foundation: %v", err)
 		}
-	} else if _, err := migrate.ApplyAll(ctx, testURL); err != nil {
+	} else if _, err := migrations.Up(ctx, ""); err != nil {
 		t.Fatalf("apply canonical migrations: %v", err)
 	}
-	db, err = sql.Open("pgx", testURL)
+	db, err := database.OpenDB()
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() {
+		if err := db.Close(); err != nil {
+			t.Error(err)
+		}
+	})
 	if err := db.PingContext(ctx); err != nil {
 		t.Fatal(err)
 	}
 	return db
-}
-
-func dropOrganizationPostgresDatabase(ctx context.Context, baseURL, dbName string) error {
-	cleanup, err := pgx.Connect(ctx, baseURL)
-	if err != nil {
-		return fmt.Errorf("connect for cleanup: %w", err)
-	}
-	defer cleanup.Close(context.Background())
-
-	quotedName := pgx.Identifier{dbName}.Sanitize()
-	ticker := time.NewTicker(25 * time.Millisecond)
-	defer ticker.Stop()
-	for {
-		var activeSessions int
-		if err := cleanup.QueryRow(ctx, `
-			SELECT count(*)
-			FROM pg_catalog.pg_stat_activity
-			WHERE datname = $1 AND pid <> pg_catalog.pg_backend_pid()
-		`, dbName).Scan(&activeSessions); err != nil {
-			return fmt.Errorf("inspect active sessions: %w", err)
-		}
-		if activeSessions == 0 {
-			if _, err := cleanup.Exec(ctx, "drop database if exists "+quotedName); err == nil {
-				return nil
-			} else {
-				var dbErr *pgconn.PgError
-				if !errors.As(err, &dbErr) || dbErr.Code != "55006" {
-					return fmt.Errorf("drop database: %w", err)
-				}
-			}
-		}
-		select {
-		case <-ctx.Done():
-			return fmt.Errorf("wait for %d active session(s) to drain: %w", activeSessions, ctx.Err())
-		case <-ticker.C:
-		}
-	}
 }
 
 func newPostgresTestIdentifier(t *testing.T, prefix string) string {

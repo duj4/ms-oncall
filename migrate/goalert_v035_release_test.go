@@ -57,27 +57,27 @@ func TestGoAlertV035ReleaseCanonicalBundle(t *testing.T) {
 }
 
 func TestPostgresGoAlertV035ReleaseUpgrade(t *testing.T) {
-	baseURL := postgresIntegrationURL(t)
-	testURL := newPostgresTestDatabase(t, baseURL)
+	admission := postgresIntegration(t)
+	testDB := newPostgresTestDatabase(t, admission)
 	history, err := loadEmbeddedHistory()
 	if err != nil {
 		t.Fatal(err)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancel()
-	if count, err := Up(ctx, testURL, history.entries[281-1].Name); err != nil || count != 281 {
+	if count, err := Connector(testDB.Connect).Up(ctx, history.entries[281-1].Name); err != nil || count != 281 {
 		t.Fatalf("canonical starting state = (%d, %v), want 281", count, err)
 	}
-	if count, err := Up(ctx, testURL, history.entries[288-1].Name); err != nil || count != 7 {
+	if count, err := Connector(testDB.Connect).Up(ctx, history.entries[288-1].Name); err != nil || count != 7 {
 		t.Fatalf("release upgrade = (%d, %v), want seven applied migrations", count, err)
 	}
 	releaseHistory := *history
 	releaseHistory.entries = history.entries[:288]
-	assertDeterministicProvenanceState(t, ctx, testURL, &releaseHistory)
-	for name, verify := range map[string]func(context.Context, string) error{
-		"VerifyAll": VerifyAll, "VerifyIsLatest": VerifyIsLatest,
+	assertDeterministicProvenanceState(t, ctx, testDB, &releaseHistory)
+	for name, verify := range map[string]func(context.Context) error{
+		"VerifyAll": Connector(testDB.Connect).VerifyAll, "VerifyIsLatest": Connector(testDB.Connect).VerifyIsLatest,
 	} {
-		err := verify(ctx, testURL)
+		err := verify(ctx)
 		if len(history.entries) == 288 {
 			if err != nil {
 				t.Fatalf("%s: %v", name, err)
@@ -86,7 +86,7 @@ func TestPostgresGoAlertV035ReleaseUpgrade(t *testing.T) {
 			t.Fatalf("%s = %v, want pending forward migration", name, err)
 		}
 	}
-	if count, err := Up(ctx, testURL, history.entries[288-1].Name); err != nil || count != 0 {
+	if count, err := Connector(testDB.Connect).Up(ctx, history.entries[288-1].Name); err != nil || count != 0 {
 		t.Fatalf("repeated release upgrade = (%d, %v), want no-op", count, err)
 	}
 }

@@ -4,7 +4,6 @@ import (
 	"context"
 	"database/sql"
 	"errors"
-	"os"
 	"testing"
 	"time"
 
@@ -23,9 +22,6 @@ import (
 )
 
 func TestD09C6LegacyPostgresCompatibility(t *testing.T) {
-	if os.Getenv("MS_ONCALL_CORE_MIGRATION_TEST_POSTGRES_ENABLE") != "1" {
-		t.Skip("explicit PostgreSQL test enable required")
-	}
 	h := harness.NewHarness(t, `INSERT INTO users(id,name,email,role) VALUES({{uuid "actor"}},'Synthetic actor','','user'),({{uuid "other"}},'Synthetic participant','','user');
  INSERT INTO rotations(id,organization_id,name,type,time_zone) VALUES({{uuid "rotation"}},{{smokeOrganizationID}},'Legacy Rotation','daily','Etc/UTC');
  INSERT INTO rotation_participants(id,rotation_id,user_id) VALUES({{uuid "part"}},{{uuid "rotation"}},{{uuid "actor"}});`, "")

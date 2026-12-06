@@ -9,7 +9,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/stretchr/testify/require"
 	pgdump "github.com/target/goalert/devtools/pgdump-lite"
@@ -37,59 +36,59 @@ func TestServiceUpdateAuditCanonicalBundle(t *testing.T) {
 }
 
 func TestPostgresServiceUpdateAuditMigration(t *testing.T) {
-	baseURL := postgresIntegrationURL(t)
-	testURL := newPostgresTestDatabase(t, baseURL)
+	admission := postgresIntegration(t)
+	testDB := newPostgresTestDatabase(t, admission)
 	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
 	defer cancel()
 	h, err := loadEmbeddedHistory()
 	require.NoError(t, err)
-	n, err := Up(ctx, testURL, h.entries[288].Name)
+	n, err := Connector(testDB.Connect).Up(ctx, h.entries[288].Name)
 	require.NoError(t, err)
 	require.Equal(t, 289, n)
-	conn, err := pgx.Connect(ctx, testURL)
+	conn, err := testDB.Connect(ctx)
 	require.NoError(t, err)
 	defer conn.Close(ctx)
 	var prior int
 	require.NoError(t, conn.QueryRow(ctx, `SELECT count(*) FROM ms_oncall_migration_provenance`).Scan(&prior))
 	require.Equal(t, 289, prior)
 	// Keep the original 289 -> explicit 290 leg independently exercised.
-	n, err = Up(ctx, testURL, h.entries[289].Name)
+	n, err = Connector(testDB.Connect).Up(ctx, h.entries[289].Name)
 	require.NoError(t, err)
 	require.Equal(t, 1, n)
 	var at290 int
 	require.NoError(t, conn.QueryRow(ctx, `SELECT count(*) FROM ms_oncall_migration_provenance`).Scan(&at290))
 	require.Equal(t, 290, at290)
-	n, err = Down(ctx, testURL, h.entries[288].Name)
+	n, err = Connector(testDB.Connect).Down(ctx, h.entries[288].Name)
 	require.Error(t, err)
 	require.Zero(t, n)
 	var originalDown *pgconn.PgError
 	require.ErrorAs(t, err, &originalDown)
 	require.Equal(t, "55000", originalDown.Code)
-	n, err = Up(ctx, testURL, h.entries[289].Name)
+	n, err = Connector(testDB.Connect).Up(ctx, h.entries[289].Name)
 	require.NoError(t, err)
 	require.Zero(t, n)
-	n, err = Up(ctx, testURL, "")
+	n, err = Connector(testDB.Connect).Up(ctx, "")
 	require.NoError(t, err)
 	require.Equal(t, len(h.entries)-290, n)
-	n, err = Up(ctx, testURL, "")
+	n, err = Connector(testDB.Connect).Up(ctx, "")
 	require.NoError(t, err)
 	require.Zero(t, n)
-	require.NoError(t, VerifyAll(ctx, testURL))
-	require.NoError(t, VerifyIsLatest(ctx, testURL))
+	require.NoError(t, Connector(testDB.Connect).VerifyAll(ctx))
+	require.NoError(t, Connector(testDB.Connect).VerifyIsLatest(ctx))
 	var persistence string
 	require.NoError(t, conn.QueryRow(ctx, `SELECT relpersistence FROM pg_class WHERE oid='service_update_audit_events'::regclass`).Scan(&persistence))
 	require.Equal(t, "p", persistence)
 	var version string
 	require.NoError(t, conn.QueryRow(ctx, `SHOW server_version`).Scan(&version))
 	t.Log("real PostgreSQL", version)
-	n, err = Down(ctx, testURL, h.entries[288].Name)
+	n, err = Connector(testDB.Connect).Down(ctx, h.entries[288].Name)
 	require.Error(t, err)
 	require.Zero(t, n)
 	var pg *pgconn.PgError
 	require.ErrorAs(t, err, &pg)
 	require.Equal(t, "55000", pg.Code)
-	require.NoError(t, VerifyAll(ctx, testURL))
-	require.NoError(t, VerifyIsLatest(ctx, testURL))
+	require.NoError(t, Connector(testDB.Connect).VerifyAll(ctx))
+	require.NoError(t, Connector(testDB.Connect).VerifyIsLatest(ctx))
 	var after int
 	require.NoError(t, conn.QueryRow(ctx, `SELECT count(*) FROM ms_oncall_migration_provenance`).Scan(&after))
 	require.Equal(t, len(h.entries), after)

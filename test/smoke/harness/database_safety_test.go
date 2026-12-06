@@ -25,12 +25,35 @@ import (
 
 func TestHarnessPGAdmission(t *testing.T) {
 	const marker = "GOALERT_PGTEST_ADMISSION_PROBE"
-	switch os.Getenv(marker) {
-	case "protected-consumers":
-		probeProtectedConsumers(t)
+	if probe := os.Getenv(marker); probe == "offline" {
+		raw := os.Getenv("DB_URL")
+		mode := os.Getenv(pgtest.ModeEnv)
+		identity := os.Getenv(pgtest.IdentityEnv)
+		var err error
+		switch {
+		case mode == "" && identity == "":
+			_, err = pgtest.ParseURI(raw)
+		case mode != pgtest.Isolated:
+			err = pgtest.ErrIdentity
+		default:
+			_, err = pgtest.Admit(raw, identity)
+		}
+		if err != nil {
+			panic("admit smoke database: " + safeDBError(err))
+		}
 		return
-	case "offline":
-		return // Entry reaches here only if init erroneously admitted the input.
+	}
+	probe := os.Getenv(marker)
+	if probe != "" {
+		id, wire := newPrivateWire(t)
+		useSyntheticAdmission(t, id)
+		dials := 0
+		if probe == "allocate" || probe == "migrate" || probe == "cleanup" {
+			dials = 1
+		}
+		t.Cleanup(func() { requirePrivateWireCounts(t, wire, dials, dials) })
+	}
+	switch probe {
 	case "derive":
 		raw := DBURL("smoketest_derived")
 		u, err := url.Parse(raw)
@@ -127,14 +150,10 @@ func TestHarnessPGAdmission(t *testing.T) {
 		{"cleanup", "cleanup refused mismatched cluster identity", 0, 1},
 	} {
 		t.Run(tc.mode, func(t *testing.T) {
-			id, listener := newPrivateWire(t)
-			identity, err := json.Marshal(id)
-			require.NoError(t, err)
-			out, exit := privateAdmissionChild(t, marker, tc.mode, id.URL(id.Database), pgtest.Isolated, string(identity), "")
-			require.Equal(t, tc.exit, exit)
-			require.True(t, strings.Contains(out, tc.diagnostic), "fixed admission diagnostic missing")
-			requirePrivateWireCounts(t, listener, tc.dials, tc.dials)
-			t.Logf("dial count=%d, identity SELECT count=%d, other statements=0", tc.dials, tc.dials)
+			out, exit := privateAdmissionChild(t, marker, tc.mode, "", "", "", "")
+			require.Equal(t, tc.exit, exit, out)
+			require.Contains(t, out, tc.diagnostic)
+			t.Logf("verified dial count=%d, identity SELECT count=%d, other statements=0", tc.dials, tc.dials)
 		})
 	}
 }
@@ -215,18 +234,25 @@ func TestHarnessPGProtectedConsumers(t *testing.T) {
 			return protocolFault(wire, "XX000")
 		}
 	})
-	encoded, err := json.Marshal(id)
-	require.NoError(t, err)
-	out, exit := privateAdmissionChild(t, "GOALERT_PGTEST_ADMISSION_PROBE", "protected-consumers", id.URL(id.Database), pgtest.Isolated, string(encoded), "")
-	if exit != 0 {
-		t.Log(out)
-	}
-	require.Zero(t, exit)
+	useSyntheticAdmission(t, id)
+	probeProtectedConsumers(t)
 	require.Equal(t, 1, listener.count("create table goalert_user"))
 	require.Equal(t, 1, listener.count("set lock_timeout"))
 	require.Equal(t, 1, listener.count("pg_try_advisory_lock"))
 	require.Equal(t, 1, listener.count("pg_catalog.pg_extension"))
 	require.Equal(t, 10, listener.count("pg_catalog.pg_control_system()"))
+}
+
+func useSyntheticAdmission(t *testing.T, id pgtest.Identity) {
+	t.Helper()
+	original, raw, originalFixture := privateDB, dbURLStr, syntheticFixture
+	t.Cleanup(func() { privateDB, dbURLStr, syntheticFixture = original, raw, originalFixture })
+	encoded, err := json.Marshal(id)
+	require.NoError(t, err)
+	dbURLStr = id.URL(id.Database)
+	privateDB, err = pgtest.Admit(dbURLStr, string(encoded))
+	require.NoError(t, err)
+	syntheticFixture = true
 }
 
 func probeProtectedConsumers(t *testing.T) {

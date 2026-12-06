@@ -29,7 +29,7 @@ func TestAlertMetadata(t *testing.T) {
 		({{uuid "int_key"}}, 'generic', 'my key', {{uuid "sid"}});
 	`
 
-	h := harness.NewHarness(t, sql, "ms-oncall-resource-root-organization-ownership-persistence-v1")
+	h := harness.NewHarness(t, sql, "")
 	defer h.Close()
 
 	h.GraphQLQuery2(`mutation{createAlert(input:{serviceID:"` + h.UUID("sid") + `",summary:"gql",meta:[{key:"gql", value: "gqlvalue"}]}){id}}`)

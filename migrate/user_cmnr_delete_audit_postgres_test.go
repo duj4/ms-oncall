@@ -12,7 +12,6 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/stretchr/testify/require"
 	pgdump "github.com/target/goalert/devtools/pgdump-lite"
@@ -44,7 +43,7 @@ func TestCMNRDeleteAuditCanonicalPrefix(t *testing.T) {
 
 func TestPostgresCMNRDeleteAuditUpgradeReplayAndStrictSQL(t *testing.T) {
 	ctx, uri, db := boundedAuditDB(t, 294)
-	n, err := Up(ctx, uri, "service-delete-audit")
+	n, err := Connector(uri.Connect).Up(ctx, "service-delete-audit")
 	require.NoError(t, err)
 	require.Equal(t, 1, n)
 	old := serviceDeleteDBEvent()
@@ -55,16 +54,16 @@ func TestPostgresCMNRDeleteAuditUpgradeReplayAndStrictSQL(t *testing.T) {
 	require.NoError(t, tx.Commit())
 	var before string
 	require.NoError(t, db.QueryRowContext(ctx, `SELECT to_jsonb(e)::text FROM service_delete_audit_events e`).Scan(&before))
-	n, err = Up(ctx, uri, "user-cmnr-delete-audit")
+	n, err = Connector(uri.Connect).Up(ctx, "user-cmnr-delete-audit")
 	require.NoError(t, err)
 	require.Equal(t, 1, n)
 	var after string
 	require.NoError(t, db.QueryRowContext(ctx, `SELECT to_jsonb(e)::text FROM service_delete_audit_events e`).Scan(&after))
 	require.Equal(t, before, after)
-	_, err = Up(ctx, uri, "")
+	_, err = Connector(uri.Connect).Up(ctx, "")
 	require.NoError(t, err)
-	require.NoError(t, VerifyAll(ctx, uri))
-	require.NoError(t, VerifyIsLatest(ctx, uri))
+	require.NoError(t, Connector(uri.Connect).VerifyAll(ctx))
+	require.NoError(t, Connector(uri.Connect).VerifyIsLatest(ctx))
 	e := cmnrDBEvent()
 	numeric := int64(9223372036854775807)
 	e.Effects = []audit.Effect{{EffectID: uuid.New(), ResourceType: "auth_subject", ResourceNumericID: &numeric, OwnerUserID: uuid.New(), OrgResolution: "unknown", Relation: "contact_method.auth_subject", Change: "deleted", Provenance: "IMPLICIT_FK_CASCADE"}}
@@ -127,7 +126,7 @@ func TestPostgresCMNRDeleteAuditUpgradeReplayAndStrictSQL(t *testing.T) {
 	require.Zero(t, fks)
 	require.NoError(t, db.QueryRowContext(ctx, `SELECT count(*) FROM pg_class c,LATERAL aclexplode(c.relacl) a WHERE c.oid='user_cmnr_delete_audit_events'::regclass AND a.grantee=0`).Scan(&grants))
 	require.Zero(t, grants)
-	n, err = Down(ctx, uri, "service-delete-audit")
+	n, err = Connector(uri.Connect).Down(ctx, "service-delete-audit")
 	require.Error(t, err)
 	require.Zero(t, n)
 	require.NoError(t, db.QueryRowContext(ctx, `SELECT to_jsonb(e)::text FROM user_cmnr_delete_audit_events e`).Scan(&after))
@@ -145,9 +144,9 @@ func TestPostgresCMNRDeleteAuditUpgradeReplayAndStrictSQL(t *testing.T) {
 
 func TestPostgresCMNRDeleteAuditFreshSchema(t *testing.T) {
 	ctx, uri, db := boundedAuditDB(t, len(Names()))
-	require.NoError(t, VerifyAll(ctx, uri))
-	require.NoError(t, VerifyIsLatest(ctx, uri))
-	conn, err := pgx.Connect(ctx, uri)
+	require.NoError(t, Connector(uri.Connect).VerifyAll(ctx))
+	require.NoError(t, Connector(uri.Connect).VerifyIsLatest(ctx))
+	conn, err := uri.Connect(ctx)
 	require.NoError(t, err)
 	defer conn.Close(ctx)
 	entries, err := migrationFS.ReadDir("migrations")

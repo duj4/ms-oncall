@@ -20,7 +20,6 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/pkg/errors"
@@ -45,33 +44,36 @@ import (
 )
 
 var (
-	dbURLStr  string
-	dbURL     *url.URL
-	privateDB *pgtest.Admission
+	dbURLStr         string
+	dbURL            *url.URL // Set only by the in-package synthetic protocol tests.
+	privateDB        *pgtest.Admission
+	privateErr       error
+	syntheticFixture bool
 )
 
 func init() {
-	dbURLStr = os.Getenv("DB_URL")
-	mode, modeSet := os.LookupEnv(pgtest.ModeEnv)
-	identity, identitySet := os.LookupEnv(pgtest.IdentityEnv)
-	if modeSet || identitySet {
-		if mode != pgtest.Isolated {
-			panic("admit smoke database: " + pgtest.ErrIdentity.Error() + " or mode")
-		}
-		var err error
-		privateDB, err = pgtest.Admit(dbURLStr, identity)
-		if err != nil {
-			panic("admit smoke database: " + safeDBError(err))
-		}
+	privateDB, privateErr = pgtest.AdmitTestProcess()
+	if privateDB != nil {
+		dbURLStr = os.Getenv("DB_URL")
+	}
+}
+
+// RequireDatabase checks standalone smoke fixtures before they allocate
+// resources. The same gate is used by the Harness constructors.
+func RequireDatabase(t testing.TB) {
+	t.Helper()
+	if syntheticFixture {
 		return
 	}
-	if dbURLStr == "" {
-		dbURLStr = "postgres://goalert@127.0.0.1:5432?sslmode=disable"
+	if privateErr != nil {
+		t.Fatal(privateErr)
 	}
-	var err error
-	dbURL, err = pgtest.ParseURI(dbURLStr)
+	ok, err := privateDB.CheckSelection(t.Name())
 	if err != nil {
-		panic("parse smoke database URL: " + safeDBError(err))
+		t.Fatal(err)
+	}
+	if !ok {
+		t.Skip("PostgreSQL smoke requires a private pgtest Runner selection")
 	}
 }
 
@@ -83,7 +85,7 @@ func safeDBError(err error) string {
 	var parseErr *pgconn.ParseConfigError
 	var connectErr *pgconn.ConnectError
 	var netErr net.Error
-	for _, kind := range []error{pgtest.ErrURI, pgtest.ErrIdentity, pgtest.ErrTarget, pgtest.ErrEnv, pgtest.ErrSocket, pgtest.ErrInstance} {
+	for _, kind := range []error{pgtest.ErrURI, pgtest.ErrIdentity, pgtest.ErrTarget, pgtest.ErrEnv, pgtest.ErrSocket, pgtest.ErrInstance, pgtest.ErrRun} {
 		if errors.Is(err, kind) {
 			return kind.Error()
 		}
@@ -143,6 +145,9 @@ func DBURL(name string) string {
 			panic("derive smoke database URL: " + safeDBError(err))
 		}
 		return raw
+	}
+	if !syntheticFixture {
+		return ""
 	}
 	if name == "" {
 		return dbURLStr
@@ -210,6 +215,7 @@ type Harness struct {
 	dbURL             string
 	dbName            string
 	allocatedDatabase string
+	ownedDatabase     *pgtest.Database
 	mx                sync.Mutex
 
 	userGeneratedIndex int
@@ -230,8 +236,9 @@ func NewHarness(t *testing.T, initSQL, migrationName string) *Harness {
 
 // NewHarnessWithFlags is the same as NewHarness, but allows passing in a set of experimental flags to be used for the test.
 func NewHarnessWithFlags(t *testing.T, initSQL, migrationName string, fs expflag.FlagSet) *Harness {
-	stdlog.SetOutput(io.Discard)
 	t.Helper()
+	RequireDatabase(t)
+	stdlog.SetOutput(io.Discard)
 	h := NewStoppedHarnessWithFlags(t, initSQL, nil, migrationName, fs)
 	h.Start()
 	return h
@@ -277,6 +284,31 @@ func NewStoppedHarness(t *testing.T, initSQL string, sqlData interface{}, migrat
 	return NewStoppedHarnessWithFlags(t, initSQL, sqlData, migrationName, nil)
 }
 
+func (h *Harness) allocateDatabase(ctx context.Context) (*pgtest.Database, error) {
+	if !syntheticFixture {
+		database, err := privateDB.CreateDatabase(ctx, h.dbName)
+		if err != nil {
+			return nil, err
+		}
+		h.ownedDatabase = database
+		h.dropDatabase = database.Drop
+		return database, nil
+	}
+
+	// Only in-package synthetic protocol tests use this path.
+	conn, err := connectMaintenanceDB(ctx)
+	requireDBNoError(h.t, err, "connect to db")
+	defer func() { assertDBNoError(h.t, conn.Close(ctx), "close create database connection") }()
+	h.allocatedDatabase = h.dbName
+	h.dropDatabase = h.dropSmokeDatabase
+	_, err = conn.Exec(ctx, "create database "+sqlutil.QuoteID(h.dbName))
+	var rejected *pgconn.PgError
+	if errors.As(err, &rejected) || pgconn.SafeToRetry(err) {
+		h.dropDatabase = nil
+	}
+	return nil, err
+}
+
 // NewStoppedHarnessWithFlags is the same as NewStoppedHarness, but allows
 // passing in a set of experimental flags to be used for the test.
 func NewStoppedHarnessWithFlags(t *testing.T, initSQL string, sqlData interface{}, migrationName string, expFlags expflag.FlagSet) *Harness {
@@ -286,6 +318,7 @@ func NewStoppedHarnessWithFlags(t *testing.T, initSQL string, sqlData interface{
 
 func newStoppedHarness(t *testing.T, parent context.Context, initSQL string, sqlData interface{}, migrationName string, expFlags expflag.FlagSet) *Harness {
 	t.Helper()
+	RequireDatabase(t)
 	if testing.Short() {
 		t.Skip("skipping Harness tests for short mode")
 	}
@@ -306,21 +339,9 @@ func newStoppedHarness(t *testing.T, parent context.Context, initSQL string, sql
 		}
 	}()
 
-	conn, err := connectMaintenanceDB(ctx)
-	requireDBNoError(t, err, "connect to db")
-	defer func() { assertDBNoError(t, conn.Close(ctx), "close create database connection") }()
-	// Allocation can succeed server-side before a connection error is
-	// reported. Register the exact generated name before issuing CREATE.
-	h.allocatedDatabase = name
-	h.dropDatabase = h.dropSmokeDatabase
-	_, err = conn.Exec(ctx, "create database "+sqlutil.QuoteID(name))
-	var rejected *pgconn.PgError
-	if errors.As(err, &rejected) || pgconn.SafeToRetry(err) {
-		h.dropDatabase = nil
-	}
+	db, err := h.allocateDatabase(ctx)
 	requireDBNoError(t, err, "create db")
 	t.Logf("created test database %q", name)
-	requireDBNoError(t, conn.Close(ctx), "close create database connection")
 
 	twCfg := mocktwilio.Config{
 		AuthToken:    twilioAuthToken,
@@ -328,10 +349,10 @@ func newStoppedHarness(t *testing.T, parent context.Context, initSQL string, sql
 		MinQueueTime: 100 * time.Millisecond, // until we have a stateless backend for answering calls
 	}
 
-	if privateDB == nil {
+	if db == nil {
 		h.pgTime, err = pgmocktime.New(ctx, h.dbURL)
 	} else {
-		clockConfig, configErr := privateDB.PoolConfig(h.dbURL, h.dbName)
+		clockConfig, configErr := h.poolConfig()
 		requireDBNoError(t, configErr, "configure pgmocktime")
 		h.pgTime, err = pgmocktime.NewWithConfig(ctx, clockConfig)
 	}
@@ -548,9 +569,7 @@ func (h *Harness) migrate(parent context.Context, name string) {
 	l := log.NewLogger()
 	l.ErrorsOnly()
 	l.SetOutput(io.Discard)
-	connect := migrate.Connector(func(ctx context.Context) (*pgx.Conn, error) {
-		return connectDatabase(ctx, h.dbURL, h.dbName)
-	})
+	connect := migrate.Connector(h.connect)
 	_, err := connect.Up(log.WithLogger(ctx, l), name)
 	requireDBNoError(h.t, err, "run migration")
 }
@@ -630,7 +649,7 @@ func (h *Harness) execQuery(ctx context.Context, sql string, data interface{}) {
 		h.t.Fatal("failed to render query template")
 	}
 
-	err = execSQLBatch(ctx, h.dbURL, h.dbName, b.String())
+	err = ExecSQLBatch(ctx, h.connect, b.String())
 	requireDBNoError(h.t, err, "exec query")
 }
 

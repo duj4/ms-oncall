@@ -3,7 +3,6 @@ package migrate
 import (
 	"bytes"
 	"crypto/sha256"
-	"database/sql"
 	"encoding/json"
 	"fmt"
 	"testing"
@@ -40,18 +39,18 @@ func TestPostgresSRDeleteSchemaReplayAndAtomicity(t *testing.T) {
 	for _, start := range []int{299, 300} {
 		t.Run(fmt.Sprint(start), func(t *testing.T) {
 			ctx, uri, db := boundedAuditDB(t, start)
-			n, err := Up(ctx, uri, "schedule-rotation-delete-audit")
+			n, err := Connector(uri.Connect).Up(ctx, "schedule-rotation-delete-audit")
 			require.NoError(t, err)
 			require.Equal(t, 300-start, n)
-			_, err = Up(ctx, uri, "")
+			_, err = Connector(uri.Connect).Up(ctx, "")
 			require.NoError(t, err)
-			require.NoError(t, VerifyAll(ctx, uri))
-			require.NoError(t, VerifyIsLatest(ctx, uri))
-			n, err = Up(ctx, uri, "")
+			require.NoError(t, Connector(uri.Connect).VerifyAll(ctx))
+			require.NoError(t, Connector(uri.Connect).VerifyIsLatest(ctx))
+			n, err = Connector(uri.Connect).Up(ctx, "")
 			require.NoError(t, err)
 			require.Zero(t, n)
 			f := newBoundedFixture(t, ctx, db)
-			app, err := sql.Open("pgx", uri)
+			app, err := uri.OpenDB()
 			require.NoError(t, err)
 			defer app.Close()
 			var migrationSystem, appSystem string

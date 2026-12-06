@@ -5,16 +5,13 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-	"net/url"
-	"os"
-	"strings"
+	"github.com/target/goalert/devtools/pgtest"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
-	"github.com/jackc/pgx/v5/stdlib"
 	"github.com/riverqueue/river"
 	"github.com/target/goalert/config"
 	"github.com/target/goalert/engine/processinglock"
@@ -26,8 +23,8 @@ func TestPostgresStatusMgrLockedRow(t *testing.T) {
 		t.Run(lockedRow, func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
 			defer cancel()
-			dbURL, workerDB := newStatusMgrPostgresDatabase(t, ctx)
-			blocker := connectStatusMgrPostgres(t, ctx, dbURL)
+			testDB, workerDB := newStatusMgrPostgresDatabase(t, ctx)
+			blocker := connectStatusMgrPostgres(t, ctx, testDB)
 			defer blocker.Close(ctx)
 			subID, alertID := insertStatusMgrPostgresFixture(t, ctx, blocker)
 			manager, err := NewDB(ctx, workerDB, nil, config.Static{})
@@ -75,8 +72,8 @@ func TestPostgresStatusMgrLockedRow(t *testing.T) {
 func TestPostgresStatusMgrLockTimeoutRetry(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
 	defer cancel()
-	dbURL, workerDB := newStatusMgrPostgresDatabase(t, ctx)
-	blocker := connectStatusMgrPostgres(t, ctx, dbURL)
+	testDB, workerDB := newStatusMgrPostgresDatabase(t, ctx)
+	blocker := connectStatusMgrPostgres(t, ctx, testDB)
 	defer blocker.Close(ctx)
 	subID, alertID := insertStatusMgrPostgresFixture(t, ctx, blocker)
 	manager, err := NewDB(ctx, workerDB, nil, config.Static{})
@@ -133,8 +130,8 @@ func TestPostgresStatusMgrLockTimeoutRetry(t *testing.T) {
 func TestPostgresWithTxSharedLockTimeoutRetry(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
 	defer cancel()
-	dbURL, workerDB := newStatusMgrPostgresDatabase(t, ctx)
-	blocker := connectStatusMgrPostgres(t, ctx, dbURL)
+	testDB, workerDB := newStatusMgrPostgresDatabase(t, ctx)
+	blocker := connectStatusMgrPostgres(t, ctx, testDB)
 	defer blocker.Close(ctx)
 	if _, err := blocker.Exec(ctx, `CREATE TABLE c2_shared_lock_probe (id int PRIMARY KEY, value int NOT NULL); INSERT INTO c2_shared_lock_probe VALUES (1, 0), (2, 0)`); err != nil {
 		t.Fatal(err)
@@ -218,59 +215,18 @@ func TestPostgresWithTxSharedLockTimeoutRetry(t *testing.T) {
 	t.Logf("WithTxShared PID=%d: local 8s overrides %q, real timeout rolls back both rows, retry commits once, baseline restored after rollback/commit, exclusive behavior preserved", workerPID, baseline)
 }
 
-func newStatusMgrPostgresDatabase(t *testing.T, ctx context.Context) (string, *sql.DB) {
+func newStatusMgrPostgresDatabase(t *testing.T, ctx context.Context) (*pgtest.Database, *sql.DB) {
 	t.Helper()
-	if os.Getenv("MS_ONCALL_CORE_MIGRATION_TEST_POSTGRES_ENABLE") != "1" {
-		t.Skip("set MS_ONCALL_CORE_MIGRATION_TEST_POSTGRES_ENABLE=1 for disposable PostgreSQL tests")
-	}
-	baseURL := os.Getenv("DB_URL")
-	if baseURL == "" {
-		t.Fatal("DB_URL must be configured")
-	}
-	parsed, err := url.Parse(baseURL)
-	if err != nil {
-		t.Fatal(err)
-	}
-	admin := connectStatusMgrPostgres(t, ctx, baseURL)
-	defer admin.Close(ctx)
-	dbName := "msoc_c2_status_" + strings.ReplaceAll(uuid.NewString(), "-", "")
-	if _, err := admin.Exec(ctx, "CREATE DATABASE "+pgx.Identifier{dbName}.Sanitize()); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() {
-		cleanupCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-		defer cancel()
-		conn, err := pgx.Connect(cleanupCtx, baseURL)
-		if err != nil {
-			t.Error(err)
-			return
-		}
-		defer conn.Close(cleanupCtx)
-		if _, err := conn.Exec(cleanupCtx, "DROP DATABASE "+pgx.Identifier{dbName}.Sanitize()); err != nil {
-			t.Error(err)
-			return
-		}
-		var exists bool
-		if err := conn.QueryRow(cleanupCtx, `SELECT EXISTS (SELECT FROM pg_database WHERE datname = $1)`, dbName).Scan(&exists); err != nil {
-			t.Error(err)
-		} else if exists {
-			t.Errorf("task-owned database %s remains after cleanup", dbName)
-		} else {
-			t.Logf("cleanup verified: %s absent", dbName)
-		}
-	})
-	parsed.Path = "/" + dbName
-	testURL := parsed.String()
-	if count, err := migrate.Up(ctx, testURL, ""); err != nil {
+	database := pgtest.Require(t).NewDatabase(t, "msoc_c2_status_")
+	if count, err := migrate.Connector(database.Connect).Up(ctx, ""); err != nil {
 		t.Fatal(err)
 	} else {
-		t.Logf("task-owned database %s: canonical migrations=%d", dbName, count)
+		t.Logf("private database %s: canonical migrations=%d", database.Name(), count)
 	}
-	dbConfig, err := pgx.ParseConfig(testURL)
+	db, err := database.OpenDB()
 	if err != nil {
 		t.Fatal(err)
 	}
-	db := stdlib.OpenDB(*dbConfig)
 	db.SetMaxOpenConns(1)
 	db.SetMaxIdleConns(1)
 	t.Cleanup(func() {
@@ -283,12 +239,12 @@ func newStatusMgrPostgresDatabase(t *testing.T, ctx context.Context) (string, *s
 		t.Fatal(err)
 	}
 	t.Logf("PostgreSQL %s; worker pool pinned to one physical session", version)
-	return testURL, db
+	return database, db
 }
 
-func connectStatusMgrPostgres(t *testing.T, ctx context.Context, dbURL string) *pgx.Conn {
+func connectStatusMgrPostgres(t *testing.T, ctx context.Context, database *pgtest.Database) *pgx.Conn {
 	t.Helper()
-	conn, err := pgx.Connect(ctx, dbURL)
+	conn, err := database.Connect(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}

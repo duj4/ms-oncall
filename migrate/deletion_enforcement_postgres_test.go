@@ -592,7 +592,7 @@ func TestPostgresDeletionEnforcementNRMembershipWindow(t *testing.T) {
 		t.Run(kind, func(t *testing.T) {
 			f := newDeletionFixture(t, ctx, db)
 			version := nrVersion(t, ctx, db, f.nr)
-			conf, err := pgx.ParseConfig(uri)
+			conf, err := uri.ConnConfig()
 			require.NoError(t, err)
 			barrier := &nrQueryBarrier{needle: "SELECT id::text FROM public.users WHERE", arrived: make(chan struct{}), resume: make(chan struct{})}
 			conf.Tracer = barrier
@@ -806,7 +806,7 @@ func TestPostgresDeletionEnforcementNRTimeoutCancellation(t *testing.T) {
 	require.NoError(t, err)
 	_, err = holder.ExecContext(ctx, `SELECT pg_advisory_xact_lock(1297305411,1396979713)`)
 	require.NoError(t, err)
-	conf, err := pgx.ParseConfig(uri)
+	conf, err := uri.ConnConfig()
 	require.NoError(t, err)
 	conf.RuntimeParams["lock_timeout"] = "100ms"
 	limited := sql.OpenDB(stdlib.GetConnector(*conf))
@@ -873,7 +873,7 @@ func TestPostgresDeletionEnforcementNRParentDiscoveryWindow(t *testing.T) {
 			other := newDeletionFixture(t, ctx, db)
 			cm, sibling := nrSibling(t, ctx, db, f, 3)
 			version := nrVersion(t, ctx, db, f.nr)
-			conf, err := pgx.ParseConfig(uri)
+			conf, err := uri.ConnConfig()
 			require.NoError(t, err)
 			barrier := &nrQueryBarrier{needle: "SELECT id::text,user_id::text FROM public.user_contact_methods WHERE id=ANY", arrived: make(chan struct{}), resume: make(chan struct{})}
 			conf.Tracer = barrier

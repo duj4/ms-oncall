@@ -96,7 +96,7 @@ func TestPostgresUpdateInducedSafetyConcurrency(t *testing.T) {
 					prefix = "delete from schedule_rules"
 				}
 				barrier := &updateNativeBarrier{prefix: prefix, ready: make(chan uint32, 1), release: make(chan struct{})}
-				cfg, err := pgx.ParseConfig(uri)
+				cfg, err := uri.ConnConfig()
 				require.NoError(t, err)
 				cfg.Tracer = barrier
 				ownerDB := stdlib.OpenDB(*cfg)

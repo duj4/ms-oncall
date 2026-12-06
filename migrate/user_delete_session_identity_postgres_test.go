@@ -13,7 +13,6 @@ import (
 	"testing"
 
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5"
 	"github.com/stretchr/testify/require"
 	"github.com/target/goalert/assignment"
 	"github.com/target/goalert/auth"
@@ -281,11 +280,11 @@ func TestPostgresUserDeleteSession307HistoricalCompatibility(t *testing.T) {
 	var before, after []byte
 	var xminBefore, xminAfter string
 	require.NoError(t, db.QueryRowContext(ctx, `SELECT to_jsonb(f),xmin::text FROM user_delete_audit_effects f WHERE event_id=$1`, e.EventID).Scan(&before, &xminBefore))
-	n, err := Up(ctx, uri, "")
+	n, err := Connector(uri.Connect).Up(ctx, "")
 	require.NoError(t, err)
 	require.Equal(t, len(Names())-306, n)
-	require.NoError(t, VerifyAll(ctx, uri))
-	require.NoError(t, VerifyIsLatest(ctx, uri))
+	require.NoError(t, Connector(uri.Connect).VerifyAll(ctx))
+	require.NoError(t, Connector(uri.Connect).VerifyIsLatest(ctx))
 	require.NoError(t, db.QueryRowContext(ctx, `SELECT to_jsonb(f),xmin::text FROM user_delete_audit_effects f WHERE event_id=$1`, e.EventID).Scan(&after, &xminAfter))
 	require.True(t, bytes.Equal(before, after) && xminBefore == xminAfter, "historical row changed")
 	var historical []byte
@@ -321,18 +320,18 @@ func TestPostgresUserDeleteSession307HistoricalCompatibility(t *testing.T) {
 	require.NoError(t, audit.Append(ctx, tx, e))
 	require.Error(t, insert(tx, e.EventID))
 	require.NoError(t, tx.Rollback())
-	n, err = Up(ctx, uri, "")
+	n, err = Connector(uri.Connect).Up(ctx, "")
 	require.NoError(t, err)
 	require.Zero(t, n)
-	n, err = Down(ctx, uri, Names()[305])
+	n, err = Connector(uri.Connect).Down(ctx, Names()[305])
 	require.Error(t, err)
 	require.Zero(t, n)
-	require.NoError(t, VerifyIsLatest(ctx, uri))
+	require.NoError(t, Connector(uri.Connect).VerifyIsLatest(ctx))
 }
 
 func TestPostgresUserDeleteSession307CanonicalSchema(t *testing.T) {
 	ctx, uri, _ := boundedAuditDB(t, len(Names()))
-	conn, err := pgx.Connect(ctx, uri)
+	conn, err := uri.Connect(ctx)
 	require.NoError(t, err)
 	defer conn.Close(ctx)
 	entries, err := migrationFS.ReadDir("migrations")

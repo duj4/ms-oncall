@@ -27,7 +27,7 @@ func (h *Harness) ensureSmokeOrganization(parent context.Context) {
 	ctx, cancel := context.WithTimeout(parent, 15*time.Second)
 	defer cancel()
 
-	conn, err := connectDatabase(ctx, h.dbURL, h.dbName)
+	conn, err := h.connect(ctx)
 	requireDBNoError(h.t, err, "connect to install smoke Organization")
 	defer conn.Close(ctx)
 
@@ -100,7 +100,7 @@ func (h *Harness) ensureSmokeUserOrganizationAssignments(parent context.Context)
 	ctx, cancel := context.WithTimeout(parent, 15*time.Second)
 	defer cancel()
 
-	conn, err := connectDatabase(ctx, h.dbURL, h.dbName)
+	conn, err := h.connect(ctx)
 	requireDBNoError(h.t, err, "connect to install smoke user Organization assignments")
 	defer conn.Close(ctx)
 

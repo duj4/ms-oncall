@@ -416,6 +416,7 @@ func TestStaffingPersistedParentOrganizations(t *testing.T) {
 
 func TestStaffingScheduleNotificationChannel(t *testing.T) {
 	deliveries := make(chan POSTDataOnCallNotification, 1)
+	harness.RequireDatabase(t)
 	sink := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var payload POSTDataOnCallNotification
 		if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {

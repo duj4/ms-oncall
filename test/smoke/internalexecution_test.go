@@ -123,6 +123,7 @@ func TestS3QueuedScheduleCurrentRoster(t *testing.T) {
 func testQueuedScheduleCurrentRoster(t *testing.T, relation string) {
 	t.Helper()
 	deliveries := make(chan POSTDataOnCallNotification, 2)
+	harness.RequireDatabase(t)
 	sink := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var payload POSTDataOnCallNotification
 		if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
@@ -276,6 +277,7 @@ func TestS3EscalationQueuedChannel(t *testing.T) {
 	for _, mode := range []string{"alert", "bundle"} {
 		t.Run(mode, func(t *testing.T) {
 			deliveries := make(chan string, 4)
+			harness.RequireDatabase(t)
 			sink := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				var payload struct{ ServiceID string }
 				if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
@@ -343,6 +345,7 @@ func TestS3EscalationQueuedChannel(t *testing.T) {
 func TestS3EscalationMixedQueue(t *testing.T) {
 	type notification struct{ ServiceID, Type string }
 	deliveries := make(chan notification, 2)
+	harness.RequireDatabase(t)
 	sink := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var payload notification
 		if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {

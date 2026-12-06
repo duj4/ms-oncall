@@ -15,7 +15,7 @@ func TestEmbeddedCanonicalHistory(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got, want := len(history.entries), 310; got != want {
+	if got, want := len(history.entries), 313; got != want {
 		t.Fatalf("canonical entry count = %d, want %d", got, want)
 	}
 	// The exact original manifest, all 1–290 SQL digests and provenance are
@@ -800,7 +800,10 @@ func TestProductAudit310CanonicalAppend(t *testing.T) {
 	if got := fmt.Sprintf("%x", sha256.Sum256([]byte(before+"\n  ]\n}\n"))); got != "2347dd6e8744c229deffa50ba132ceb884548d2516ec085d628b1c00834103ea" {
 		t.Fatalf("positions 1 through 309 changed: %s", got)
 	}
-	if tail := history.latest(); tail.Position != 310 || tail.ID != "20261129115415-product-audit-v1.sql" || tail.PredecessorID != history.entries[308].ID {
+	if len(history.entries) < 310 {
+		t.Fatal("Product Audit migration is missing")
+	}
+	if entry := history.entries[309]; entry.Position != 310 || entry.ID != "20261129115415-product-audit-v1.sql" || entry.PredecessorID != history.entries[308].ID {
 		t.Fatal("invalid Product Audit migration identity")
 	}
 }

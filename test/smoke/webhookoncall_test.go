@@ -33,6 +33,8 @@ func TestWebhookOnCallNotification(t *testing.T) {
 
 	ch := make(chan POSTDataOnCallNotification, 1)
 
+	harness.RequireDatabase(t)
+
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var alert POSTDataOnCallNotification
 

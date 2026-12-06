@@ -4,45 +4,29 @@ import (
 	"context"
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
-	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/stretchr/testify/require"
-	"github.com/target/goalert/test/smoke/harness"
-	"github.com/target/goalert/util/sqlutil"
+	"github.com/target/goalert/devtools/pgtest"
+	"github.com/target/goalert/migrate"
 )
 
 func TestServiceIntegrationKeyExpiryMigration(t *testing.T) {
-	if !harness.Isolated() {
-		t.Skip("requires the private pgtest runner")
-	}
+	admission := pgtest.Require(t)
 	ctx := t.Context()
-	maintenance, err := harness.OpenDB("")
-	require.NoError(t, err)
-	t.Cleanup(func() { require.NoError(t, maintenance.Close()) })
-	database := func() (string, *pgx.Conn) {
-		name := "key_expiry_" + strings.ReplaceAll(uuid.NewString(), "-", "")
-		quoted := sqlutil.QuoteID(name)
-		_, err := maintenance.ExecContext(ctx, "CREATE DATABASE "+quoted)
-		require.NoError(t, err)
-		t.Cleanup(func() {
-			cleanup, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-			defer cancel()
-			_, err := maintenance.ExecContext(cleanup, "DROP DATABASE "+quoted)
-			require.NoError(t, err)
-		})
-		conn, err := harness.Connect(ctx, name)
+	allocate := func() (migrate.Connector, *pgx.Conn) {
+		t.Helper()
+		database := admission.NewDatabase(t, "key_expiry_")
+		conn, err := database.Connect(ctx)
 		require.NoError(t, err)
 		t.Cleanup(func() { require.NoError(t, conn.Close(context.Background())) })
-		return name, conn
+		return migrate.Connector(database.Connect), conn
 	}
 
 	const baseline = "service-integration-key-lifecycle"
-	name, conn := database()
-	migrations := harness.Migrations(name)
+	migrations, conn := allocate()
 	count, err := migrations.Up(ctx, baseline)
 	require.NoError(t, err)
 	require.Equal(t, 312, count)
@@ -71,7 +55,7 @@ func TestServiceIntegrationKeyExpiryMigration(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, 1, count)
 	require.NoError(t, migrations.VerifyAll(ctx))
-	canonical := humanSessionCanonicalSchema(t, conn)
+	canonical := canonicalSchemaThrough(t, conn, "")
 
 	exec("INSERT INTO organization_expiry_recipients VALUES ($1, ARRAY['team@example.test'], ARRAY['team@example.test'], 1)", org)
 	_, err = migrations.Down(ctx, baseline)
@@ -98,7 +82,7 @@ func TestServiceIntegrationKeyExpiryMigration(t *testing.T) {
 	count, err = migrations.Up(ctx, "")
 	require.NoError(t, err)
 	require.Equal(t, 1, count)
-	require.Equal(t, canonical, humanSessionCanonicalSchema(t, conn))
+	require.Equal(t, canonical, canonicalSchemaThrough(t, conn, ""))
 
 	exec(`INSERT INTO product_audit_events (event_id, request_id, attempt_id, operation,
 		actor_kind, authority_source, authority_role, organization_role, target_id, target_organization_id,
@@ -109,12 +93,12 @@ func TestServiceIntegrationKeyExpiryMigration(t *testing.T) {
 	require.ErrorContains(t, err, "downgrade would lose")
 	require.NoError(t, migrations.VerifyAll(ctx))
 
-	freshName, fresh := database()
-	count, err = harness.Migrations(freshName).Up(ctx, "")
+	freshMigrations, fresh := allocate()
+	count, err = freshMigrations.Up(ctx, "")
 	require.NoError(t, err)
 	require.Equal(t, 313, count)
-	require.NoError(t, harness.Migrations(freshName).VerifyAll(ctx))
-	require.Equal(t, canonical, humanSessionCanonicalSchema(t, fresh))
+	require.NoError(t, freshMigrations.VerifyAll(ctx))
+	require.Equal(t, canonical, canonicalSchemaThrough(t, fresh, ""))
 
 	if output := os.Getenv("INTEGRATION_KEY_EXPIRY_SCHEMA_OUT"); output != "" {
 		require.True(t, filepath.IsAbs(output))

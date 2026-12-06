@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
-	"os"
 	"testing"
 
 	"github.com/google/uuid"
@@ -58,36 +57,32 @@ func TestPostgresEPUpdateDeleteAudit305InstallUpgradeAndCompatibility(t *testing
 	for _, start := range []int{0, 304} {
 		t.Run(fmt.Sprint(start), func(t *testing.T) {
 			ctx := t.Context()
-			name, uri := newPostgresTestDatabaseDetails(t, postgresIntegrationURL(t))
-			db, err := sql.Open("pgx", uri)
+			name, database := newPostgresTestDatabaseDetails(t, postgresIntegration(t))
+			db, err := database.OpenDB()
 			require.NoError(t, err)
 			t.Cleanup(func() { require.NoError(t, db.Close()) })
-			var directory, address, database string
-			var port int
-			var tls bool
-			require.NoError(t, db.QueryRowContext(ctx, `SELECT current_setting('data_directory'),host(inet_server_addr()),inet_server_port(),current_database(),(SELECT ssl FROM pg_stat_ssl WHERE pid=pg_backend_pid())`).Scan(&directory, &address, &port, &database, &tls))
-			require.Equal(t, os.Getenv("MS_ONCALL_EP_UPDATE_TEST_DATA_DIRECTORY"), directory)
-			require.Equal(t, "127.0.0.1", address)
-			require.Equal(t, name, database)
-			require.True(t, tls)
-			t.Logf("isolated native database=%s server=%s port=%d verified TLS=%t", database, address, port, tls)
+			var current string
+			var socketOnly bool
+			require.NoError(t, db.QueryRowContext(ctx, `SELECT current_database(),inet_server_addr() IS NULL AND current_setting('listen_addresses') = ''`).Scan(&current, &socketOnly))
+			require.Equal(t, name, current)
+			require.True(t, socketOnly)
 			old := sd5SchemaEvent()
 			var before string
 			if start == 304 {
-				n, err := Up(ctx, uri, Names()[303])
+				n, err := Connector(database.Connect).Up(ctx, Names()[303])
 				require.NoError(t, err)
 				require.Equal(t, 304, n)
 				ep305Append(t, ctx, db, old) // the unchanged v1 writer on the actual old schema
 				before = ep305HistoricalRow(t, ctx, db, old.EventID)
 			}
-			n, err := Up(ctx, uri, "")
+			n, err := Connector(database.Connect).Up(ctx, "")
 			require.NoError(t, err)
 			require.Equal(t, 305-start, n)
-			require.NoError(t, VerifyAll(ctx, uri))
-			require.NoError(t, VerifyIsLatest(ctx, uri))
+			require.NoError(t, Connector(database.Connect).VerifyAll(ctx))
+			require.NoError(t, Connector(database.Connect).VerifyIsLatest(ctx))
 			h, err := loadEmbeddedHistory()
 			require.NoError(t, err)
-			require.Len(t, assertDeterministicProvenanceState(t, ctx, uri, h), 305)
+			require.Len(t, assertDeterministicProvenanceState(t, ctx, database, h), 305)
 			if start == 304 {
 				require.Equal(t, before, ep305HistoricalRow(t, ctx, db, old.EventID), "305 must preserve every old v1 field")
 			} else {
@@ -121,7 +116,7 @@ func TestPostgresEPUpdateDeleteAudit305InstallUpgradeAndCompatibility(t *testing
 				require.ErrorAs(t, err, &pg)
 				require.Equal(t, "55000", pg.Code)
 			}
-			n, err = Up(ctx, uri, "")
+			n, err = Connector(database.Connect).Up(ctx, "")
 			require.NoError(t, err)
 			require.Zero(t, n)
 		})

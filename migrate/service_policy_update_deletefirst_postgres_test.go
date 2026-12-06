@@ -6,7 +6,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/stdlib"
 	"github.com/stretchr/testify/require"
 	"github.com/target/goalert/graphql2"
@@ -22,7 +21,7 @@ func TestPostgresServicePolicyUpdateServiceDeleteFirst(t *testing.T) {
 	input := f.input()
 	confirmation := enforcementPreview(t, ctx, app, graphql2.DeletionResourceInput{Type: graphql2.DeletionTargetTypeService, ID: f.service.String()})
 	barrier := &updateNativeBarrier{prefix: "delete from services", ready: make(chan uint32, 1), release: make(chan struct{})}
-	cfg, err := pgx.ParseConfig(uri)
+	cfg, err := uri.ConnConfig()
 	require.NoError(t, err)
 	cfg.Tracer = barrier
 	ownerDB := stdlib.OpenDB(*cfg)

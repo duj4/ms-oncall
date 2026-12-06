@@ -8,7 +8,6 @@ import (
 	"testing"
 
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/stdlib"
 	"github.com/stretchr/testify/require"
 	"github.com/target/goalert/assignment"
@@ -522,7 +521,7 @@ func TestPostgresDeletionEnforcementCMDiscoveryWindow(t *testing.T) {
 			other := newDeletionFixture(t, ctx, db)
 			sibling, nr := nrSibling(t, ctx, db, f, 3)
 			version := cmVersion(t, ctx, db, f.cm)
-			config, err := pgx.ParseConfig(uri)
+			config, err := uri.ConnConfig()
 			require.NoError(t, err)
 			needle := "SELECT id::text,user_id::text FROM public.user_contact_methods WHERE id=ANY"
 			if change == "new_sibling" {

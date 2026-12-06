@@ -7,7 +7,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/stdlib"
 	"github.com/stretchr/testify/require"
 	ds "github.com/target/goalert/deletionsafety"
@@ -56,7 +55,7 @@ func TestPostgresRotationUpdateSafetyConcurrency(t *testing.T) {
 				rootConfirmation = enforcementPreview(t, ctx, app, rotationProfilePreviewInput(f.root)...)
 			}
 			barrier := &updateNativeBarrier{prefix: "delete from rotation_participants", ready: make(chan uint32, 1), release: make(chan struct{})}
-			cfg, err := pgx.ParseConfig(uri)
+			cfg, err := uri.ConnConfig()
 			require.NoError(t, err)
 			cfg.Tracer = barrier
 			ownerDB := stdlib.OpenDB(*cfg)

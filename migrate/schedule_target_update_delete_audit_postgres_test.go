@@ -16,23 +16,16 @@ import (
 	sraudit "github.com/target/goalert/schedule/deleteaudit"
 )
 
-// These tests require explicit opt-in AND the identity of an isolated cluster.
-// They never accept an unmarked shared database as an integration substitute.
+// The Runner verifies instance identity on each physical connection. This test
+// also checks the actual target database and transport used by the fixture.
 func u03NativeIdentity(t *testing.T, db *sql.DB, name string) {
 	t.Helper()
-	var dir, version, address, database, marker, system string
-	var tls bool
-	require.NotEmpty(t, os.Getenv("MS_ONCALL_U03_TEST_CLUSTER_MARKER"))
-	require.NoError(t, db.QueryRowContext(t.Context(), `SELECT current_setting('data_directory'),current_setting('server_version'),host(inet_server_addr()),current_database(),current_setting('cluster_name'),(SELECT system_identifier::text FROM pg_control_system()),(SELECT ssl FROM pg_stat_ssl WHERE pid=pg_backend_pid())`).Scan(&dir, &version, &address, &database, &marker, &system, &tls))
-	require.Equal(t, os.Getenv("MS_ONCALL_U03_TEST_DATA_DIRECTORY"), dir)
+	var version, database string
+	var socketOnly bool
+	require.NoError(t, db.QueryRowContext(t.Context(), `SELECT current_setting('server_version'),current_database(),inet_server_addr() IS NULL AND current_setting('listen_addresses') = ''`).Scan(&version, &database, &socketOnly))
 	require.Equal(t, "17.11", version)
-	require.Equal(t, "127.0.0.1", address)
 	require.Equal(t, name, database)
-	require.Equal(t, os.Getenv("MS_ONCALL_U03_TEST_CLUSTER_MARKER"), marker)
-	require.Equal(t, os.Getenv("MS_ONCALL_U03_TEST_SYSTEM_ID"), system)
-	require.Equal(t, "verify-full", os.Getenv("PGSSLMODE"))
-	require.True(t, tls)
-	t.Logf("isolated database=%s version=%s marker=%s system=%s TLS=verify-full", database, version, marker, system)
+	require.True(t, socketOnly)
 }
 
 func u03SchemaEvent() sraudit.Event {
@@ -77,8 +70,8 @@ func u03HistoryEvidence(t *testing.T, phase, rows string) {
 func TestPostgresScheduleTargetUpdate306FreshForwardCompatibility(t *testing.T) {
 	for _, start := range []int{0, 305} {
 		t.Run(fmt.Sprint(start), func(t *testing.T) {
-			name, uri := newPostgresTestDatabaseDetails(t, postgresIntegrationURL(t))
-			db, err := sql.Open("pgx", uri)
+			name, database := newPostgresTestDatabaseDetails(t, postgresIntegration(t))
+			db, err := database.OpenDB()
 			require.NoError(t, err)
 			t.Cleanup(func() { require.NoError(t, db.Close()) })
 			u03NativeIdentity(t, db, name)
@@ -95,21 +88,21 @@ func TestPostgresScheduleTargetUpdate306FreshForwardCompatibility(t *testing.T) 
 			}
 			var before string
 			if start > 0 {
-				n, err := Up(t.Context(), uri, Names()[304])
+				n, err := Connector(database.Connect).Up(t.Context(), Names()[304])
 				require.NoError(t, err)
 				require.Equal(t, 305, n)
 				seed()
 				before = u03HistoryRows(t, db)
 				u03HistoryEvidence(t, "before306", before)
 			}
-			n, err := Up(t.Context(), uri, "")
+			n, err := Connector(database.Connect).Up(t.Context(), "")
 			require.NoError(t, err)
 			require.Equal(t, len(Names())-start, n)
-			require.NoError(t, VerifyAll(t.Context(), uri))
-			require.NoError(t, VerifyIsLatest(t.Context(), uri))
+			require.NoError(t, Connector(database.Connect).VerifyAll(t.Context()))
+			require.NoError(t, Connector(database.Connect).VerifyIsLatest(t.Context()))
 			h, err := loadEmbeddedHistory()
 			require.NoError(t, err)
-			require.Len(t, assertDeterministicProvenanceState(t, t.Context(), uri, h), len(Names()))
+			require.Len(t, assertDeterministicProvenanceState(t, t.Context(), database, h), len(Names()))
 			if start > 0 {
 				after := u03HistoryRows(t, db)
 				u03HistoryEvidence(t, "after306", after)
@@ -149,7 +142,7 @@ func TestPostgresScheduleTargetUpdate306FreshForwardCompatibility(t *testing.T) 
 					require.Equal(t, "55000", pg.Code)
 				}
 			}
-			n, err = Up(t.Context(), uri, "")
+			n, err = Connector(database.Connect).Up(t.Context(), "")
 			require.NoError(t, err)
 			require.Zero(t, n)
 			t.Log("fresh/forward, 306 provenance, full historical rows, five old writers, U03 writer, idempotency, conflict, append-only and repeat Up PASS")
@@ -174,12 +167,12 @@ func u03ClosedSQL(t *testing.T, ctx context.Context, db *sql.DB, e sraudit.Event
 }
 
 func TestPostgresScheduleTargetUpdate306ClosedValidator(t *testing.T) {
-	name, uri := newPostgresTestDatabaseDetails(t, postgresIntegrationURL(t))
-	db, err := sql.Open("pgx", uri)
+	name, database := newPostgresTestDatabaseDetails(t, postgresIntegration(t))
+	db, err := database.OpenDB()
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, db.Close()) })
 	u03NativeIdentity(t, db, name)
-	_, err = Up(t.Context(), uri, "")
+	_, err = Connector(database.Connect).Up(t.Context(), "")
 	require.NoError(t, err)
 	e := u03SchemaEvent()
 	u03SchemaAppend(t, db, e)
@@ -243,12 +236,12 @@ func TestPostgresScheduleTargetUpdate306ClosedValidator(t *testing.T) {
 }
 
 func TestPostgresScheduleTargetUpdate306CapacityRollback(t *testing.T) {
-	name, uri := newPostgresTestDatabaseDetails(t, postgresIntegrationURL(t))
-	db, err := sql.Open("pgx", uri)
+	name, database := newPostgresTestDatabaseDetails(t, postgresIntegration(t))
+	db, err := database.OpenDB()
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, db.Close()) })
 	u03NativeIdentity(t, db, name)
-	_, err = Up(t.Context(), uri, "")
+	_, err = Connector(database.Connect).Up(t.Context(), "")
 	require.NoError(t, err)
 	e := u03CapacityEvent(210)
 	require.NoError(t, e.Validate())

@@ -5,11 +5,11 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"github.com/target/goalert/devtools/pgtest"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/stdlib"
 	"github.com/stretchr/testify/require"
 	ds "github.com/target/goalert/deletionsafety"
@@ -155,9 +155,9 @@ func TestPostgresDeletionEnforcementRotationPopulatedAuditRollback(t *testing.T)
 	rotationPopulatedCommitted(t, ctx, db, f, state, parts)
 }
 
-func rotationPopulatedBarrier(t *testing.T, ctx context.Context, uri string) (*graphqlapp.App, *serviceProfileCertificationBarrier) {
+func rotationPopulatedBarrier(t *testing.T, ctx context.Context, database *pgtest.Database) (*graphqlapp.App, *serviceProfileCertificationBarrier) {
 	t.Helper()
-	conf, err := pgx.ParseConfig(uri)
+	conf, err := database.ConnConfig()
 	require.NoError(t, err)
 	b := &serviceProfileCertificationBarrier{nrQueryBarrier: &nrQueryBarrier{needle: "VALUES($1,'certified'", arrived: make(chan struct{}), resume: make(chan struct{})}}
 	conf.Tracer = b

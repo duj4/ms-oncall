@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
-	"os"
 	"slices"
 	"testing"
 	"time"
@@ -34,20 +33,10 @@ func u03App(h *harness.Harness) *graphqlapp.App {
 
 func u03Harness(t *testing.T) *harness.Harness {
 	t.Helper()
-	if os.Getenv("MS_ONCALL_CORE_MIGRATION_TEST_POSTGRES_ENABLE") != "1" {
-		t.Skip("explicit isolated PostgreSQL opt-in required")
-	}
-	require.NotEmpty(t, os.Getenv("MS_ONCALL_U03_TEST_CLUSTER_MARKER"))
 	h := scheduleAuditHarness(t)
-	var dir, marker, system, address string
-	var tls bool
-	require.NoError(t, h.App().DB().QueryRow(`SELECT current_setting('data_directory'),current_setting('cluster_name'),(SELECT system_identifier::text FROM pg_control_system()),host(inet_server_addr()),(SELECT ssl FROM pg_stat_ssl WHERE pid=pg_backend_pid())`).Scan(&dir, &marker, &system, &address, &tls))
-	require.Equal(t, os.Getenv("MS_ONCALL_U03_TEST_DATA_DIRECTORY"), dir)
-	require.Equal(t, os.Getenv("MS_ONCALL_U03_TEST_CLUSTER_MARKER"), marker)
-	require.Equal(t, os.Getenv("MS_ONCALL_U03_TEST_SYSTEM_ID"), system)
-	require.Equal(t, "127.0.0.1", address)
-	require.Equal(t, "verify-full", os.Getenv("PGSSLMODE"))
-	require.True(t, tls)
+	var socketOnly bool
+	require.NoError(t, h.App().DB().QueryRow(`SELECT inet_server_addr() IS NULL AND current_setting('listen_addresses') = ''`).Scan(&socketOnly))
+	require.True(t, socketOnly)
 	u03CaptureDeletes(t, h)
 	return h
 }

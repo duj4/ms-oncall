@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"github.com/target/goalert/devtools/pgtest"
 	"testing"
 	"time"
 
@@ -22,24 +23,24 @@ func TestPostgresUserDeleteMigration302(t *testing.T) {
 	for _, start := range []int{0, 301} {
 		t.Run(fmt.Sprint(start), func(t *testing.T) {
 			var ctx context.Context
-			var uri string
+			var database *pgtest.Database
 			var db *sql.DB
 			if start > 0 {
-				ctx, uri, db = boundedAuditDB(t, start)
+				ctx, database, db = boundedAuditDB(t, start)
 			} else {
 				ctx = context.Background()
-				uri = newPostgresTestDatabase(t, postgresIntegrationURL(t))
+				database = newPostgresTestDatabase(t, postgresIntegration(t))
 				var err error
-				db, err = sql.Open("pgx", uri)
+				db, err = database.OpenDB()
 				require.NoError(t, err)
 				t.Cleanup(func() { require.NoError(t, db.Close()) })
 			}
-			n, err := Up(ctx, uri, "")
+			n, err := Connector(database.Connect).Up(ctx, "")
 			require.NoError(t, err)
 			require.Equal(t, len(Names())-start, n)
-			require.NoError(t, VerifyAll(ctx, uri))
-			require.NoError(t, VerifyIsLatest(ctx, uri))
-			n, err = Up(ctx, uri, "")
+			require.NoError(t, Connector(database.Connect).VerifyAll(ctx))
+			require.NoError(t, Connector(database.Connect).VerifyIsLatest(ctx))
+			n, err = Connector(database.Connect).Up(ctx, "")
 			require.NoError(t, err)
 			require.Zero(t, n)
 			var system string

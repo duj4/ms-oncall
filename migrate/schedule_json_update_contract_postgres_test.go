@@ -21,13 +21,13 @@ func TestPostgresScheduleJSONMigration308AndRawConstraints(t *testing.T) {
 	require.Equal(t, "17.11", version)
 	const old = `SELECT coalesce(jsonb_agg(jsonb_build_array(c.conrelid::regclass::text,c.conname,pg_get_constraintdef(c.oid)) ORDER BY c.conrelid::regclass::text,c.conname),'[]')::text FROM pg_constraint c JOIN pg_class t ON t.oid=c.conrelid WHERE t.relname LIKE 'schedule_rotation_delete_audit%'`
 	require.NoError(t, db.QueryRowContext(ctx, old).Scan(&oldBefore))
-	n, err := Up(ctx, uri, "")
+	n, err := Connector(uri.Connect).Up(ctx, "")
 	require.NoError(t, err)
 	require.Equal(t, len(Names())-307, n)
 	require.NoError(t, db.QueryRowContext(ctx, old).Scan(&oldAfter))
 	require.Equal(t, oldBefore, oldAfter)
-	require.NoError(t, VerifyAll(ctx, uri))
-	require.NoError(t, VerifyIsLatest(ctx, uri))
+	require.NoError(t, Connector(uri.Connect).VerifyAll(ctx))
+	require.NoError(t, Connector(uri.Connect).VerifyIsLatest(ctx))
 	b := []audit.Coverage{{Kind: "temporary", Start: "0", End: "100"}}
 	a := []audit.Coverage{{Kind: "temporary", Start: "0", End: "30"}, {Kind: "temporary", Start: "70", End: "100"}}
 	effects, err := audit.Diff(b, a)
@@ -111,7 +111,7 @@ func TestPostgresScheduleJSON308AuditCoexistence(t *testing.T) {
 		u03SchemaAppend(t, db, e)
 	}
 	before := u03HistoryRows(t, db)
-	n, err := Up(ctx, uri, "")
+	n, err := Connector(uri.Connect).Up(ctx, "")
 	require.NoError(t, err)
 	require.Equal(t, len(Names())-307, n)
 	require.Equal(t, before, u03HistoryRows(t, db), "old audit rows must be byte-equivalent after 308")
@@ -129,8 +129,8 @@ func TestPostgresScheduleJSON308AuditCoexistence(t *testing.T) {
 			jsonWriterCode(t, err, "55000")
 		}
 	}
-	n, err = Down(ctx, uri, Names()[306])
+	n, err = Connector(uri.Connect).Down(ctx, Names()[306])
 	require.Error(t, err)
 	require.Zero(t, n)
-	require.NoError(t, VerifyIsLatest(ctx, uri))
+	require.NoError(t, Connector(uri.Connect).VerifyIsLatest(ctx))
 }

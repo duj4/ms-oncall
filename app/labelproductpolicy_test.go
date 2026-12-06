@@ -42,6 +42,23 @@ func seedDormantLabelTargets(t *testing.T, h *calendarPolicyRuntime) []dormantLa
 	return targets
 }
 
+func labelMutationActor(t *testing.T, h *calendarPolicyRuntime) string {
+	t.Helper()
+	id := uuid.NewString()
+	_, err := h.pool.Exec(t.Context(), `INSERT INTO users(id,name,role) VALUES($1,'Synthetic label manager','user')`, id)
+	require.NoError(t, err)
+	_, err = h.pool.Exec(t.Context(), `INSERT INTO user_organization_assignments
+		(user_id,effective_organization_id,effective_organization_classification,
+		 effective_normal_organization_id,organization_role,mapping_outcome,
+		 authoritative_evaluated_at,source_config_version,matched_count)
+		SELECT $1,effective_organization_id,effective_organization_classification,
+		 effective_normal_organization_id,'ORG_ADMIN',mapping_outcome,
+		 authoritative_evaluated_at,source_config_version,matched_count
+		FROM user_organization_assignments WHERE user_id=$2`, id, h.users[0])
+	require.NoError(t, err)
+	return id
+}
+
 func labelDisabledResult(t *testing.T, r calendarGraphQLResult) {
 	t.Helper()
 	require.Len(t, r.Errors, 1)
@@ -50,6 +67,7 @@ func labelDisabledResult(t *testing.T, r calendarGraphQLResult) {
 
 func TestLabelProductPolicyConfigPersistence(t *testing.T) {
 	h := newCalendarPolicyRuntime(t)
+	actor := labelMutationActor(t, h)
 	check := func(name string) {
 		t.Helper()
 		cfg := h.app.ConfigStore.Config()
@@ -77,10 +95,10 @@ func TestLabelProductPolicyConfigPersistence(t *testing.T) {
 			labelDisabledResult(t, h.query(who, `{labelKeys{nodes}}`))
 		}
 		for i, suffix := range []string{"", ",labels:[]"} {
-			r := h.query(h.users[0], fmt.Sprintf(`mutation{createService(input:{name:%q,newEscalationPolicy:{name:%q}%s}){id labels{key value}}}`, name+fmt.Sprint(i), name+fmt.Sprint(i)+" Policy", suffix))
+			r := h.query(actor, fmt.Sprintf(`mutation{createService(input:{name:%q,newEscalationPolicy:{name:%q}%s}){id labels{key value}}}`, name+fmt.Sprint(i), name+fmt.Sprint(i)+" Policy", suffix))
 			require.Empty(t, r.Errors, "normal create must ignore dormant RequiredLabels")
 		}
-		t.Logf("LABEL_CONFIG_CONTROL %s: runtime/public disabled=true required=[]; ordinary create succeeds", name)
+		t.Logf("LABEL_CONFIG_CONTROL %s: runtime/public disabled=true required=[]; authorized create succeeds", name)
 	}
 	check("default")
 	ctx := permission.UserContext(context.Background(), h.admin, permission.RoleAdmin)
@@ -113,6 +131,7 @@ func TestLabelProductPolicyConfigPersistence(t *testing.T) {
 
 func TestLabelProductPolicyDormantRowsAndCreateMatrix(t *testing.T) {
 	h := newCalendarPolicyRuntime(t)
+	actor := labelMutationActor(t, h)
 	targets := seedDormantLabelTargets(t, h)
 	count := func(table string) int {
 		t.Helper()
@@ -157,7 +176,7 @@ func TestLabelProductPolicyDormantRowsAndCreateMatrix(t *testing.T) {
 			if resource.mutation == "createService" {
 				extra = fmt.Sprintf(",newEscalationPolicy:{name:%q}", name+" Policy")
 			}
-			r := h.query(h.users[0], fmt.Sprintf(`mutation{%s(input:{name:%q%s%s}){id name labels{key value}}}`, resource.mutation, name, extra, labels))
+			r := h.query(actor, fmt.Sprintf(`mutation{%s(input:{name:%q%s%s}){id name labels{key value}}}`, resource.mutation, name, extra, labels))
 			if labels == `,labels:[{key:"policy/key",value:"value"}]` {
 				labelDisabledResult(t, r)
 				require.Equal(t, before, count(resource.table))
@@ -169,18 +188,29 @@ func TestLabelProductPolicyDormantRowsAndCreateMatrix(t *testing.T) {
 			t.Logf("LABEL_CREATE_CONTROL %s labels=%q durable-parent-delta=%d", resource.mutation, labels, count(resource.table)-before)
 		}
 	}
+	parentTable := map[string]string{"service": "services", "schedule": "schedules", "rotation": "rotations", "escalationPolicy": "escalation_policies"}
 	for _, tgt := range targets[:4] {
-		r := h.query(h.users[0], fmt.Sprintf(`mutation{deleteAll(input:[{type:%s,id:%q}])}`, tgt.kind, tgt.id))
-		require.Empty(t, r.Errors)
+		r := h.query(actor, fmt.Sprintf(`mutation{deleteAll(input:[{type:%s,id:%q}])}`, tgt.kind, tgt.id))
+		require.Len(t, r.Errors, 1)
+		require.Equal(t, "deletion safety is unavailable", r.Errors[0].Message)
 		var n int
-		require.NoError(t, h.pool.QueryRow(context.Background(), `SELECT count(*) FROM labels WHERE `+tgt.column+`=$1`, tgt.id).Scan(&n))
-		require.Zero(t, n, "authorized parent deletion preserves FK cascade cleanup")
+		require.NoError(t, h.pool.QueryRow(t.Context(), `SELECT count(*) FROM labels WHERE `+tgt.column+`=$1`, tgt.id).Scan(&n))
+		require.Equal(t, 1, n, "the deletion safety refusal leaves the dormant label in place")
+
+		// Deletion Safety cannot project dormant labels. The fixture can
+		// still verify the database's separate FK cascade contract.
+		result, err := h.pool.Exec(t.Context(), `DELETE FROM `+parentTable[tgt.kind]+` WHERE id=$1`, tgt.id)
+		require.NoError(t, err)
+		require.EqualValues(t, 1, result.RowsAffected())
+		require.NoError(t, h.pool.QueryRow(t.Context(), `SELECT count(*) FROM labels WHERE `+tgt.column+`=$1`, tgt.id).Scan(&n))
+		require.Zero(t, n, "parent deletion preserves FK cascade cleanup")
 	}
 	require.Equal(t, 4, count("labels"), "foreign dormant rows remain unchanged")
 }
 
 func TestLabelProductPolicySearchAndPostgresLocks(t *testing.T) {
 	h := newCalendarPolicyRuntime(t)
+	actor := labelMutationActor(t, h)
 	targets := seedDormantLabelTargets(t, h)
 	token := uuid.NewString()
 	_, err := h.pool.Exec(context.Background(), `INSERT INTO integration_keys(id,service_id,name,type) VALUES($1,$2,'C5 Key','generic')`, token, targets[0].id)
@@ -211,7 +241,7 @@ func TestLabelProductPolicySearchAndPostgresLocks(t *testing.T) {
 	require.Empty(t, r.Errors)
 	require.Contains(t, string(r.Data["services"]), targets[0].id)
 	// Put a second authorized Service after the first to require pagination.
-	r = h.query(h.users[0], `mutation{createService(input:{name:"ZZ C5 Normal",newEscalationPolicy:{name:"ZZ C5 Normal Policy"}}){id}}`)
+	r = h.query(actor, `mutation{createService(input:{name:"ZZ C5 Normal",newEscalationPolicy:{name:"ZZ C5 Normal Policy"}}){id}}`)
 	require.Empty(t, r.Errors)
 	r = h.query(h.users[0], `{services(input:{first:1}){nodes{id} pageInfo{hasNextPage endCursor}}}`)
 	require.Empty(t, r.Errors)
@@ -234,7 +264,7 @@ func TestLabelProductPolicySearchAndPostgresLocks(t *testing.T) {
 		case "createRotation":
 			extra = `,timeZone:"Etc/UTC",type:daily,start:"2026-10-05T00:00:00Z"`
 		}
-		labelDisabledResult(t, h.query(h.users[0], fmt.Sprintf(`mutation{%s(input:{name:"Locked rejected"%s,labels:[{key:"policy/key",value:"x"}]}){id}}`, resource, extra)))
+		labelDisabledResult(t, h.query(actor, fmt.Sprintf(`mutation{%s(input:{name:"Locked rejected"%s,labels:[{key:"policy/key",value:"x"}]}){id}}`, resource, extra)))
 	}
 	require.NoError(t, tx.Rollback(context.Background()))
 	t.Log("LABEL_LOCK_CONTROL dedicated/nested/write/create/search/restored/forged/mixed paths completed while labels ACCESS EXCLUSIVE remained held; normal and Integration-Key-only cursors passed")
