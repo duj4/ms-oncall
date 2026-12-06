@@ -15,11 +15,14 @@ func TestEmbeddedCanonicalHistory(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got, want := len(history.entries), 314; got != want {
+	if got, want := len(history.entries), 315; got != want {
 		t.Fatalf("canonical entry count = %d, want %d", got, want)
 	}
 	if tail := history.entries[313]; tail.ID != "20261206154550-personal-graphql-api-key.sql" || tail.PredecessorID != "20261206115044-service-integration-key-expiry-notification.sql" {
-		t.Fatalf("unexpected Personal Key migration tail: %q after %q", tail.ID, tail.PredecessorID)
+		t.Fatalf("unexpected historical Personal Key migration: %q after %q", tail.ID, tail.PredecessorID)
+	}
+	if tail := history.entries[314]; tail.ID != "20261206205033-personal-key-expiry-notification.sql" || tail.PredecessorID != "20261206154550-personal-graphql-api-key.sql" {
+		t.Fatalf("unexpected Personal Key expiry migration tail: %q after %q", tail.ID, tail.PredecessorID)
 	}
 	// The exact original manifest, all 1–290 SQL digests and provenance are
 	// pinned by the append-aware A1 prefix check; no old entry is relaxed.

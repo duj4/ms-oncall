@@ -102,7 +102,12 @@ func expirySMTPFixture(t *testing.T, scenario string) (string, <-chan expirySMTP
 	return listener.Addr().String(), messages, done
 }
 
-func TestIntegrationKeyExpirySMTP(t *testing.T) {
+func TestIntegrationKeyExpirySMTP(t *testing.T) { testKeyExpirySMTP(t, false) }
+
+func TestPersonalKeyExpirySMTP(t *testing.T) { testKeyExpirySMTP(t, true) }
+
+func testKeyExpirySMTP(t *testing.T, personal bool) {
+	t.Helper()
 	for _, test := range []struct {
 		scenario string
 		err      error
@@ -121,13 +126,20 @@ func TestIntegrationKeyExpirySMTP(t *testing.T) {
 			require.True(t, ExpirySMTPReady(cfg))
 			ctx, cancel := context.WithTimeout(cfg.Context(t.Context()), 5*time.Second)
 			defer cancel()
-			msg := nfymsg.IntegrationKeyExpiry{
-				Base:             nfymsg.Base{ID: "reminder", Dest: NewEmailDest("team@example.test")},
+			base := nfymsg.Base{ID: "reminder", Dest: NewEmailDest("team@example.test")}
+			expiration := time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC)
+			var msg nfymsg.Message = nfymsg.IntegrationKeyExpiry{
+				Base:             base,
 				OrganizationName: "Synthetic Org", ServiceName: "Synthetic Service", IntegrationName: "Synthetic Integration",
-				ExpiresAt: time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC), Remaining: 14 * time.Hour,
+				ExpiresAt: expiration, Remaining: 14 * time.Hour,
 				ManagementPath: "/services/sample/integration-keys",
 			}
-			_, err := NewSender(ctx).SendMessage(ctx, msg)
+			if personal {
+				msg = nfymsg.PersonalKeyExpiry{Base: base, ExpiresAt: expiration, Stage: 7}
+			}
+			reg := nfydest.NewRegistry()
+			reg.RegisterProvider(ctx, NewSender(ctx))
+			_, err := reg.SendMessage(ctx, msg)
 			if test.err == nil {
 				require.NoError(t, err)
 			} else {
@@ -149,10 +161,20 @@ func TestIntegrationKeyExpirySMTP(t *testing.T) {
 			require.Empty(t, message.Header.Get("Cc"))
 			body, err := io.ReadAll(message.Body)
 			require.NoError(t, err)
-			for _, part := range []string{"text/plain", "text/html", "Synthetic Org", "Synthetic Integration", "replacement", "goalert.example.test/base"} {
+			common := []string{"text/plain", "text/html", "replacement", "goalert.example.test/base"}
+			forbidden := []string{"synthetic-user", "synthetic-value", "remove=this", "#fragment"}
+			if personal {
+				require.Equal(t, "Personal GraphQL API key expiry reminder", message.Header.Get("Subject"))
+				common = append(common, "goalert.example.test/base/profile", "2027-01-01T00:00:00Z", "7-day reminder")
+				forbidden = append(forbidden, "Synthetic Org", "Synthetic Integration", "/services/", "msopk1_", "token_digest")
+			} else {
+				require.Equal(t, "Integration key expiry reminder", message.Header.Get("Subject"))
+				common = append(common, "Synthetic Org", "Synthetic Integration")
+			}
+			for _, part := range common {
 				require.Contains(t, string(body), part)
 			}
-			for _, part := range []string{"synthetic-user", "synthetic-value", "remove=this", "#fragment"} {
+			for _, part := range forbidden {
 				require.NotContains(t, string(body), part)
 			}
 		})

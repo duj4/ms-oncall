@@ -12,6 +12,22 @@ type IntegrationKeyExpiry struct {
 	ManagementPath   string
 }
 
+type PersonalKeyExpiry struct {
+	Base
+	ExpiresAt time.Time
+	Stage     int
+}
+
+// IsKeyExpiry identifies the messages that use the SMTP expiry delivery contract.
+func IsKeyExpiry(msg Message) bool {
+	switch msg.(type) {
+	case IntegrationKeyExpiry, PersonalKeyExpiry:
+		return true
+	default:
+		return false
+	}
+}
+
 type ExpirySendError string
 
 const (

@@ -11,6 +11,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/riverqueue/river"
 	"github.com/target/goalert/config"
+	"github.com/target/goalert/engine/internal/keyexpiry"
 	"github.com/target/goalert/integrationkey"
 	"github.com/target/goalert/integrationkey/expiryrecipient"
 	"github.com/target/goalert/notification"
@@ -23,12 +24,12 @@ import (
 
 const (
 	queue        = "integration-key-expiry"
-	scanInterval = 5 * time.Minute
+	scanInterval = keyexpiry.ScanInterval
 	scanBatch    = 64
 	enqueueBatch = 256
 	queueLimit   = 2048
-	maxAttempts  = 4
-	sendTimeout  = 30 * time.Second
+	maxAttempts  = keyexpiry.MaxAttempts
+	sendTimeout  = keyexpiry.SendTimeout
 )
 
 type scanArgs struct{}
@@ -86,18 +87,8 @@ func currentPolicy(ctx context.Context, cfg *config.Store, tx *sql.Tx) (config.C
 	return current, policy, err
 }
 
-func effectiveStage(expires, observed time.Time) (stage int, end time.Time) {
-	remaining := expires.Sub(observed)
-	switch {
-	case remaining <= 0 || remaining > 336*time.Hour:
-		return 0, time.Time{}
-	case remaining > 168*time.Hour:
-		return 14, expires.Add(-168 * time.Hour)
-	case remaining > 24*time.Hour:
-		return 7, expires.Add(-24 * time.Hour)
-	default:
-		return 1, expires
-	}
+func effectiveStage(expires, observed time.Time) (int, time.Time) {
+	return keyexpiry.Stage(expires, observed)
 }
 
 func (w *Worker) deliver(ctx context.Context, id uuid.UUID) error {
@@ -135,7 +126,7 @@ func (w *Worker) deliver(ctx context.Context, id uuid.UUID) error {
 }
 
 func retryDelay(attempt int) time.Duration {
-	return time.Minute << (attempt - 1)
+	return keyexpiry.RetryDelay(attempt)
 }
 
 type admission struct {

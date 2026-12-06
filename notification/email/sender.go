@@ -43,7 +43,7 @@ func (s *Sender) SendMessage(ctx context.Context, msg notification.Message) (*no
 		fromAddr.Name = cfg.ApplicationName()
 	}
 
-	expiryMessage, expiry := msg.(nfymsg.IntegrationKeyExpiry)
+	expiry := nfymsg.IsKeyExpiry(msg)
 	var h hermes.Hermes
 	h.Product.Name = cfg.ApplicationName()
 	if !expiry {
@@ -65,7 +65,10 @@ func (s *Sender) SendMessage(ctx context.Context, msg notification.Message) (*no
 	switch m := msg.(type) {
 	case nfymsg.IntegrationKeyExpiry:
 		subject = "Integration key expiry reminder"
-		e = expiryEmail(cfg, expiryMessage)
+		e = expiryEmail(cfg, m)
+	case nfymsg.PersonalKeyExpiry:
+		subject = "Personal GraphQL API key expiry reminder"
+		e = personalKeyExpiryEmail(cfg, m)
 	case notification.Test:
 		subject = "Test Message"
 		e.Body.Title = "Test Message"
