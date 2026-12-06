@@ -30,7 +30,7 @@ func TestPostgresExistingRootGlobalAuditUpgrade(t *testing.T) {
 	for i, query := range queries {
 		require.NoError(t, db.QueryRowContext(ctx, query).Scan(&before[i]))
 	}
-	n, err := Up(ctx, uri, "existing-root-global-update-audit")
+	n, err := Connector(uri.Connect).Up(ctx, "existing-root-global-update-audit")
 	require.NoError(t, err)
 	require.Equal(t, 1, n)
 	for i, query := range queries {
@@ -40,11 +40,11 @@ func TestPostgresExistingRootGlobalAuditUpgrade(t *testing.T) {
 	}
 	// Keep the historical 291 -> 292 leg and its unchanged constraints above
 	// independently checked before applying the two A12 forward migrations.
-	n, err = Up(ctx, uri, "")
+	n, err = Connector(uri.Connect).Up(ctx, "")
 	require.NoError(t, err)
 	require.Equal(t, len(Names())-292, n)
-	require.NoError(t, VerifyAll(ctx, uri))
-	require.NoError(t, VerifyIsLatest(ctx, uri))
+	require.NoError(t, Connector(uri.Connect).VerifyAll(ctx))
+	require.NoError(t, Connector(uri.Connect).VerifyIsLatest(ctx))
 	for _, role := range []string{"ORG_MEMBER", "ORG_ADMIN"} {
 		e := f.event(audit.ScheduleUpdate)
 		e.HomeOrganizationID, e.AuthorityRole, e.OrganizationRole = uuid.New(), "platform_admin", role
@@ -96,7 +96,7 @@ func TestPostgresExistingRootGlobalAuditUpgrade(t *testing.T) {
 	}
 	h, err := loadEmbeddedHistory()
 	require.NoError(t, err)
-	n, err = Down(ctx, uri, h.entries[290].Name)
+	n, err = Connector(uri.Connect).Down(ctx, h.entries[290].Name)
 	require.Error(t, err, "downgrade must preserve immutable foreign-target audit history")
 	require.Zero(t, n)
 	require.Equal(t, 3, boundedCount(t, db))

@@ -9,7 +9,6 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/stdlib"
 	"github.com/stretchr/testify/require"
 	ds "github.com/target/goalert/deletionsafety"
@@ -117,7 +116,7 @@ func TestPostgresDeletionCollectorsReadOnlyAndFaults(t *testing.T) {
 	root := ds.Resource{Kind: ds.ResourceService, ID: f.service.String()}
 	for _, name := range []string{"success", "query-failure", "stream-failure", "authorization-denied"} {
 		t.Run(name, func(t *testing.T) {
-			config, err := pgx.ParseConfig(uri)
+			config, err := uri.ConnConfig()
 			require.NoError(t, err)
 			trace := &deletionReadTrace{}
 			if name == "query-failure" {

@@ -6,7 +6,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/stdlib"
 	"github.com/stretchr/testify/require"
 	"github.com/target/goalert/assignment"
@@ -42,7 +41,7 @@ func TestPostgresServicePolicyUpdateConcurrency(t *testing.T) {
 				deletion = enforcementPreview(t, human, app, graphql2.DeletionResourceInput{Type: graphql2.DeletionTargetTypeEscalationPolicy, ID: f.next.String()})
 			}
 			barrier := &updateNativeBarrier{prefix: "update services set name", ready: make(chan uint32, 1), release: make(chan struct{})}
-			cfg, err := pgx.ParseConfig(uri)
+			cfg, err := uri.ConnConfig()
 			require.NoError(t, err)
 			cfg.Tracer = barrier
 			ownerDB := stdlib.OpenDB(*cfg)
@@ -215,7 +214,7 @@ func TestPostgresServicePolicyUpdateEPDeleteFirst(t *testing.T) {
 	input := f.input()
 	confirmation := enforcementPreview(t, ctx, app, graphql2.DeletionResourceInput{Type: graphql2.DeletionTargetTypeEscalationPolicy, ID: f.next.String()})
 	barrier := &updateNativeBarrier{prefix: "delete from escalation_policies", ready: make(chan uint32, 1), release: make(chan struct{})}
-	cfg, err := pgx.ParseConfig(uri)
+	cfg, err := uri.ConnConfig()
 	require.NoError(t, err)
 	cfg.Tracer = barrier
 	ownerDB := stdlib.OpenDB(*cfg)

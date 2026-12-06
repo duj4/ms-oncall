@@ -9,7 +9,6 @@ import (
 	"testing"
 
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/stdlib"
 	"github.com/stretchr/testify/require"
@@ -85,7 +84,7 @@ func TestPostgresDeletionEnforcementRotationFKCascadeStateBoundary(t *testing.T)
 				before := rotationStateContractInventory(t, ctx, db)
 				retainedBefore := rotationCascadeRetainedInventory(t, ctx, db, f.root)
 				var notices []pgconn.Notice
-				cfg, err := pgx.ParseConfig(uri)
+				cfg, err := uri.ConnConfig()
 				require.NoError(t, err)
 				cfg.OnNotice = func(_ *pgconn.PgConn, notice *pgconn.Notice) {
 					notices = append(notices, *notice)

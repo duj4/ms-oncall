@@ -285,13 +285,13 @@ playwright-ui: $(NODE_DEPS) web/src/build/static/app.js bin/goalert web/src/sche
 	$(BIN_DIR)/tools/bun run playwright install chromium
 	$(BIN_DIR)/tools/bun run playwright test --ui
 
-smoketest: $(BIN_DIR)/tools/mailpit
-	rm -rf test/coverage/smoke
-	mkdir -p test/coverage/smoke
-	(cd test/smoke && go test -coverpkg=../../... -parallel 10 -timeout 20m -args -test.gocoverdir=$(PWD)/test/coverage/smoke)
+PGTEST_SUITE ?= smoke
 
-test-migrations: bin/goalert
-	(cd test/smoke && go test -run TestMigrations)
+smoketest:
+	GOENV=off GOFLAGS= GOWORK=off go run -buildvcs=false ./devtools/pgtest/cmd/pgtest -pg-bin "$(PGTEST_PG_BIN)" -mailpit "$(PGTEST_MAILPIT)" -suite "$(PGTEST_SUITE)" -run "$(PGTEST_RUN)" -receipt "$(PGTEST_RECEIPT)"
+
+test-migrations:
+	GOENV=off GOFLAGS= GOWORK=off go run -buildvcs=false ./devtools/pgtest/cmd/pgtest -pg-bin "$(PGTEST_PG_BIN)" -mailpit "$(PGTEST_MAILPIT)" -suite legacy-smoke -run TestFullMigrationCampaign -receipt "$(PGTEST_RECEIPT)"
 
 db-schema:
 	$(SQLC) generate -f devtools/pgdump-lite/sqlc.yaml # always run

@@ -6,7 +6,6 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/stdlib"
 	"github.com/stretchr/testify/require"
 	ds "github.com/target/goalert/deletionsafety"
@@ -215,7 +214,7 @@ func TestPostgresDeletionEnforcementRotationPopulatedCancelTimeout(t *testing.T)
 	_, err := app.Mutation().DeleteAll(cancelled, rotationProfileInput(f.root), confirm)
 	require.Error(t, err)
 	holder := nrBegin(t, ctx, db)
-	conf, err := pgx.ParseConfig(uri)
+	conf, err := uri.ConnConfig()
 	require.NoError(t, err)
 	conf.RuntimeParams["lock_timeout"] = "100ms"
 	limited := stdlib.OpenDB(*conf)

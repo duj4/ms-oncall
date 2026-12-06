@@ -164,11 +164,11 @@ func escalationPolicyDeleteAuditSchemaAndReplay(t *testing.T, start int) {
 	policy := uuid.New()
 	_, err := db.ExecContext(ctx, `INSERT INTO escalation_policies(id,organization_id,name) VALUES($1,$2,'SD5 synthetic')`, policy, f.org)
 	require.NoError(t, err)
-	n, err := Up(ctx, uri, "")
+	n, err := Connector(uri.Connect).Up(ctx, "")
 	require.NoError(t, err)
 	require.Equal(t, len(Names())-start, n)
-	require.NoError(t, VerifyAll(ctx, uri))
-	require.NoError(t, VerifyIsLatest(ctx, uri))
+	require.NoError(t, Connector(uri.Connect).VerifyAll(ctx))
+	require.NoError(t, Connector(uri.Connect).VerifyIsLatest(ctx))
 	var owner, insertOK, execOK, publicTable, publicFunction bool
 	require.NoError(t, db.QueryRowContext(ctx, `SELECT pg_get_userbyid(c.relowner)=current_user,has_table_privilege(current_user,c.oid,'INSERT'),has_function_privilege(current_user,'escalation_policy_delete_append_only()','EXECUTE'),EXISTS(SELECT FROM aclexplode(coalesce(c.relacl,acldefault('r',c.relowner))) WHERE grantee=0),EXISTS(SELECT FROM pg_proc p,LATERAL aclexplode(coalesce(p.proacl,acldefault('f',p.proowner))) a WHERE p.oid='escalation_policy_delete_append_only()'::regprocedure AND a.grantee=0) FROM pg_class c WHERE c.oid='escalation_policy_delete_audit_events'::regclass`).Scan(&owner, &insertOK, &execOK, &publicTable, &publicFunction))
 	require.True(t, owner)
@@ -229,6 +229,6 @@ func escalationPolicyDeleteAuditSchemaAndReplay(t *testing.T, start int) {
 	var after string
 	require.NoError(t, db.QueryRowContext(ctx, `SELECT to_jsonb(e)::text FROM escalation_policy_delete_audit_events e WHERE event_id=$1`, e.EventID).Scan(&after))
 	require.Equal(t, raw, after)
-	_, err = Down(ctx, uri, "integration-key-delete-audit")
+	_, err = Connector(uri.Connect).Down(ctx, "integration-key-delete-audit")
 	require.Error(t, err)
 }

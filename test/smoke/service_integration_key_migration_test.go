@@ -4,47 +4,30 @@ import (
 	"context"
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
-	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/stretchr/testify/require"
-	"github.com/target/goalert/test/smoke/harness"
-	"github.com/target/goalert/util/sqlutil"
+	"github.com/target/goalert/devtools/pgtest"
+	"github.com/target/goalert/migrate"
 )
 
 func TestServiceIntegrationKeyMigration(t *testing.T) {
-	if !harness.Isolated() {
-		t.Skip("requires the private pgtest runner")
-	}
+	admission := pgtest.Require(t)
 	const migration312 = "service-integration-key-lifecycle"
 	const migration312ID = "20261206010542-service-integration-key-lifecycle.sql"
 	ctx := t.Context()
-	maintenance, err := harness.OpenDB("")
-	require.NoError(t, err)
-	t.Cleanup(func() { require.NoError(t, maintenance.Close()) })
-
-	database := func() (string, *pgx.Conn) {
-		name := "key_lifecycle_" + strings.ReplaceAll(uuid.NewString(), "-", "")
-		quoted := sqlutil.QuoteID(name)
-		_, err := maintenance.ExecContext(ctx, "CREATE DATABASE "+quoted)
-		require.NoError(t, err)
-		t.Cleanup(func() {
-			cleanup, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-			defer cancel()
-			_, err := maintenance.ExecContext(cleanup, "DROP DATABASE "+quoted)
-			require.NoError(t, err)
-		})
-		conn, err := harness.Connect(ctx, name)
+	allocate := func() (migrate.Connector, *pgx.Conn) {
+		t.Helper()
+		database := admission.NewDatabase(t, "key_lifecycle_")
+		conn, err := database.Connect(ctx)
 		require.NoError(t, err)
 		t.Cleanup(func() { require.NoError(t, conn.Close(context.Background())) })
-		return name, conn
+		return migrate.Connector(database.Connect), conn
 	}
 
-	name, conn := database()
-	migrations := harness.Migrations(name)
+	migrations, conn := allocate()
 	count, err := migrations.Up(ctx, "human-session-lifecycle")
 	require.NoError(t, err)
 	require.Equal(t, 311, count)
@@ -102,8 +85,7 @@ func TestServiceIntegrationKeyMigration(t *testing.T) {
 	require.Equal(t, 1, count)
 	require.Equal(t, canonical, canonicalSchemaThrough(t, conn, migration312ID))
 
-	freshName, fresh := database()
-	freshMigrations := harness.Migrations(freshName)
+	freshMigrations, fresh := allocate()
 	count, err = freshMigrations.Up(ctx, migration312)
 	require.NoError(t, err)
 	require.Equal(t, 312, count)

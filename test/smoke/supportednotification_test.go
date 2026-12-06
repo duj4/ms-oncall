@@ -30,6 +30,7 @@ type supportedWebhookReceiver struct {
 func newSupportedWebhookReceiver(t *testing.T) *supportedWebhookReceiver {
 	t.Helper()
 	r := new(supportedWebhookReceiver)
+	harness.RequireDatabase(t)
 	r.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 		if req.Method != http.MethodPost {
 			t.Error("expected Webhook POST")

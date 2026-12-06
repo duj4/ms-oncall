@@ -101,16 +101,16 @@ func TestScheduleTargetUpdate306CapacityPreflightNoSQL(t *testing.T) {
 }
 
 func TestPostgresScheduleTargetUpdate306SQLCapacityConstraint(t *testing.T) {
-	name, uri := newPostgresTestDatabaseDetails(t, postgresIntegrationURL(t))
-	db, err := sql.Open("pgx", uri)
+	name, database := newPostgresTestDatabaseDetails(t, postgresIntegration(t))
+	db, err := database.OpenDB()
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, db.Close()) })
 	u03NativeIdentity(t, db, name)
-	n, err := Up(t.Context(), uri, "")
+	n, err := Connector(database.Connect).Up(t.Context(), "")
 	require.NoError(t, err)
 	require.Equal(t, 306, n)
-	require.NoError(t, VerifyAll(t.Context(), uri))
-	require.NoError(t, VerifyIsLatest(t.Context(), uri))
+	require.NoError(t, Connector(database.Connect).VerifyAll(t.Context()))
+	require.NoError(t, Connector(database.Connect).VerifyIsLatest(t.Context()))
 
 	e := u03OversizedCapacityEvent(t)
 	bounded := e

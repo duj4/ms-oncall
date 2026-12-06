@@ -9,7 +9,6 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/stdlib"
 	"github.com/lib/pq"
@@ -388,7 +387,7 @@ func TestPostgresDeletionEnforcementEPControllerMissingWindow(t *testing.T) {
 			f, other := newEPProfileFixture(t, ctx, db, true), newEPProfileFixture(t, ctx, db, true)
 			enforcementExec(t, ctx, db, `UPDATE users SET role='admin' WHERE id=$1`, f.actor)
 			human := previewAdmit(t, ctx, db, f.actor)
-			conf, err := pgx.ParseConfig(uri)
+			conf, err := uri.ConnConfig()
 			require.NoError(t, err)
 			barrier := &serviceProfileCertificationBarrier{nrQueryBarrier: &nrQueryBarrier{needle: "VALUES($1,'certified'", arrived: make(chan struct{}), resume: make(chan struct{})}}
 			conf.Tracer = barrier
@@ -548,7 +547,7 @@ func TestPostgresDeletionEnforcementEPDeleteFirst(t *testing.T) {
 		enforcementExec(t, ctx, db, `INSERT INTO escalation_policy_actions(escalation_policy_step_id,rotation_id) VALUES($1,$2)`, f.step, f.rotation)
 		w := epProfileRelatedWrites(t, ctx, db, f)[index]
 		t.Run(w.name, func(t *testing.T) {
-			conf, err := pgx.ParseConfig(uri)
+			conf, err := uri.ConnConfig()
 			require.NoError(t, err)
 			barrier := &serviceProfileCertificationBarrier{nrQueryBarrier: &nrQueryBarrier{needle: "VALUES($1,'certified'", arrived: make(chan struct{}), resume: make(chan struct{})}}
 			conf.Tracer = barrier
@@ -694,7 +693,7 @@ func TestPostgresDeletionEnforcementEPIndependent(t *testing.T) {
 					require.NoError(t, err)
 					require.EqualValues(t, 1, n)
 				}
-				conf, err := pgx.ParseConfig(uri)
+				conf, err := uri.ConnConfig()
 				require.NoError(t, err)
 				barrier := &serviceProfileCertificationBarrier{nrQueryBarrier: &nrQueryBarrier{needle: "VALUES($1,'certified'", arrived: make(chan struct{}), resume: make(chan struct{})}}
 				if first == "delete" {
@@ -917,7 +916,7 @@ func TestPostgresDeletionEnforcementEPReverseOrderWriter(t *testing.T) {
 	writer := epProfileWriter(t, ctx, db)
 	_, err = writer.ExecContext(ctx, `SELECT id FROM escalation_policies WHERE id=$1 FOR UPDATE`, f.policy)
 	require.NoError(t, err)
-	conf, err := pgx.ParseConfig(uri)
+	conf, err := uri.ConnConfig()
 	require.NoError(t, err)
 	barrier := &serviceProfileCertificationBarrier{nrQueryBarrier: &nrQueryBarrier{needle: "LOCK TABLE public.escalation_policy_steps IN EXCLUSIVE", arrived: make(chan struct{}), resume: make(chan struct{})}}
 	conf.Tracer = barrier

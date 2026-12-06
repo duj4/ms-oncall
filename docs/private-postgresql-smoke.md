@@ -1,6 +1,6 @@
 # Private PostgreSQL smoke tests
 
-Run from the Core root after completing the workspace preservation and
+Run on Linux from the Core root after completing the workspace preservation and
 temporary-directory/cache preflight. Use PostgreSQL 17.11 and the Mailpit
 version in `mailpit.version`. Use the existing locked-tool preparation in the
 [isolated workspace guide](isolated-workspace-initialization.md). The runner
@@ -18,16 +18,21 @@ go build -buildvcs=false -o "$task_root/pgtest" ./devtools/pgtest/cmd/pgtest
 
 For a batch, pass an anchored list of literal names, for example
 `'^(TestAlertMetadata|TestMigrations)$'`. An exact top-level name and the
-literal `all` are also supported. The versioned manifest in
-`devtools/pgtest/cmd/pgtest/selection.go` defines the allowed top-level
-tests and their required subtests for each suite. An unknown name, general
-regular expression, subtest filter or unsupported suite is rejected before
-setup. The smoke suite includes the bounded `TestMigrations` lifecycle,
-both GraphQL Alert tests, Alert Metadata, Schedule Favorites, and Webhook
-Durable Retry After Restart. Use `-suite harness` for the synthetic
-Harness suite. Use `-suite rotation-temporary-schedule` for the Rotation and
-Temporary Schedule business tests and their adjacent regressions. Other smoke
-cases and independent database packages have their own entry points.
+literal `all` are also supported. The versioned manifest in `devtools/pgtest/cmd/pgtest/selection.go` defines
+the existing suites and their required subtests. Use `-suite harness` for
+synthetic Harness coverage and `-suite rotation-temporary-schedule` for those
+business cases. The additional suites `legacy-app`, `executioncontext`,
+`organization`, `rotation-manager`, `status-manager`, `graphql-audit`, and
+`schedule-target-native` name the admitted historical fixture tests. Their
+variable-name subtests must report a successful terminal result.
+
+Use `legacy-migration` for older tests in `./migrate` and `legacy-smoke` for
+additional tests in `./test/smoke`. Both require exact top-level names or an
+anchored list of literal top-level names. The Runner verifies these names
+against the selected package's test listing with PostgreSQL configuration
+removed, before initializing a cluster. Subtest filters and general regular
+expressions are rejected. Select `TestFullMigrationCampaign` in `legacy-smoke`
+for the historical snapshot comparison.
 
 A run requires `-receipt` with an absolute path to a new file. The receipt
 contains the effective command, expected selection, per-case results including
@@ -56,15 +61,22 @@ output closure or shutdown cannot be verified. The default run performs no
 database dump. The bounded Migration Smoke reads catalog metadata and copies
 only one synthetic fixture table inside its disposable database.
 
-The harness independently requires the mode, URL, and runner identity. It
-validates the URL shape and exact parameters before calling pgx v5.10.0.
-The effective configuration must contain one explicit Unix socket, port,
-role and database, with no fallbacks. The runner removes inherited PostgreSQL
-variables from the private run. The harness rejects them before parsing.
-The URL uses an empty passfile path and demands peer-compatible startup
-without password authentication. pgx can check the existence of default TLS
-paths while constructing defaults. The admitted Unix-socket parse opens
-neither their contents nor a user's passfile or service file.
+The Runner holds a record lock for the exact Go test process group, package, and selection
+in the private socket directory. Fixtures require the live grant, matching
+target and socket identity. They check that the Runner process owns the lock
+and supervises the Go test command. They validate the effective selection and
+recheck the grant and socket at dial time. This is an execution boundary
+against inherited configuration, stale runs and mismatched test processes.
+The invoking operating-system account and its tools are trusted.
+
+The harness validates the URL shape and exact parameters before calling pgx
+v5.10.0. The effective configuration must contain one explicit Unix socket,
+port, role and database, with no fallbacks. The Runner removes inherited
+PostgreSQL settings and legacy opt-ins. The harness rejects `PG*` settings
+before parsing. The URL uses an empty passfile path and requires
+peer-compatible startup without password authentication. pgx may check
+default TLS path metadata while constructing defaults. It opens neither their
+contents nor the user's passfile or service file in the admitted path.
 
 Harness connections check the socket inode before dialing and verify cluster
 identity before handing out each physical SQL session. This applies to the
@@ -78,16 +90,23 @@ The test process uses fixed PostgreSQL settings and explicit Go test flags.
 
 ## Developer and CI entry points
 
-Existing developer and CI smoke entry points continue to use their configured
-PostgreSQL URL and driver settings. The historical localhost default remains
-available when `DB_URL` and the isolation settings are absent. These entry
-points support legal TCP, credentials, TLS, query parameters and existing
-database-name derivation. All entry points reject malformed PostgreSQL URLs,
-including the single-slash form. An explicit isolation setting requires the
-complete private configuration. The legacy Migration campaign retains its
-existing full comparison. For the offline Harness suite, the existing
-`GOALERT_PGTEST_MAILPIT` setting can explicitly select a verified tool by
-absolute path, including for legacy Startup Safety fixtures.
+Ordinary Go test batches skip PostgreSQL fixtures. An explicitly selected
+database test or an obsolete PostgreSQL opt-in without a valid Runner grant
+fails before opening a connection. Inherited `DB_URL` alone cannot select an
+integration test. No database endpoint is selected by default.
 
-Use the runner for Codex private PostgreSQL work. Extend and review the
-versioned runner when an additional test suite or fixture needs admission.
+For ordinary validation, isolate the command environment from PostgreSQL
+settings, test opt-ins, and inherited Go test flags. Keep the approved cache,
+temporary directories, proxy and TLS settings. For database validation,
+provide the Runner with its verified binaries and a new absolute receipt path.
+
+`make smoketest` uses the Runner and requires `PGTEST_PG_BIN`,
+`PGTEST_MAILPIT`, `PGTEST_RUN`, and `PGTEST_RECEIPT`. Set `PGTEST_SUITE` for
+a suite other than `smoke`. `make test-migrations` uses the full historical
+migration comparison with the same tool and receipt settings. The bounded
+Migration Smoke remains `-suite smoke -run TestMigrations`.
+
+Fixture-created databases are derived from the admitted socket, port, and
+role. Their database names and catalog identities are verified, and cleanup
+uses only the fixture's confirmed allocation. Runner inventory comparison
+checks for leftovers even when the selected test reports failure.

@@ -25,6 +25,7 @@ func TestHarnessStartupSafety(t *testing.T) {
 	if mode := os.Getenv(key); mode != "" {
 		// These subprocesses exercise the legacy path with synthetic TCP fixtures.
 		privateDB = nil
+		syntheticFixture = true
 		switch mode {
 		case "migration-lock":
 			probeAllocationMigration(t)

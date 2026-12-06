@@ -43,6 +43,7 @@ type durableWebhookReceiver struct {
 func newDurableWebhookReceiver(t *testing.T) *durableWebhookReceiver {
 	t.Helper()
 	r := &durableWebhookReceiver{status: http.StatusServiceUnavailable}
+	harness.RequireDatabase(t)
 	r.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 		body, err := io.ReadAll(req.Body)
 		r.mu.Lock()

@@ -10,7 +10,6 @@ import (
 	"testing"
 
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/stretchr/testify/require"
 	pgdump "github.com/target/goalert/devtools/pgdump-lite"
@@ -79,8 +78,8 @@ func boundary1DB(t *testing.T) (context.Context, *sql.DB) {
 	t.Helper()
 	ctx, uri, db := boundedAuditDB(t, len(Names()))
 	require.Len(t, Names(), 309)
-	require.NoError(t, VerifyAll(ctx, uri))
-	require.NoError(t, VerifyIsLatest(ctx, uri))
+	require.NoError(t, Connector(uri.Connect).VerifyAll(ctx))
+	require.NoError(t, Connector(uri.Connect).VerifyIsLatest(ctx))
 	var applied, tail int
 	require.NoError(t, db.QueryRowContext(ctx, `SELECT count(*),max(canonical_position) FROM ms_oncall_migration_provenance`).Scan(&applied, &tail))
 	require.Equal(t, 309, applied)
@@ -88,7 +87,7 @@ func boundary1DB(t *testing.T) (context.Context, *sql.DB) {
 	var up int
 	require.NoError(t, db.QueryRowContext(ctx, `SELECT count(*) FROM gorp_migrations`).Scan(&up))
 	require.Equal(t, 309, up)
-	conn, err := pgx.Connect(ctx, uri)
+	conn, err := uri.Connect(ctx)
 	require.NoError(t, err)
 	defer func() { require.NoError(t, conn.Close(ctx)) }()
 	schema, err := pgdump.DumpSchema(ctx, conn)

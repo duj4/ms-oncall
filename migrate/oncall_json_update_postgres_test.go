@@ -287,7 +287,7 @@ func TestPostgresOnCall309MigrationAndConstraints(t *testing.T) {
 	old := sd6SchemaEvent("schedule")
 	u03SchemaAppend(t, db, old)
 	historical := u03HistoryRows(t, db)
-	n, err := Up(ctx, uri, "")
+	n, err := Connector(uri.Connect).Up(ctx, "")
 	require.NoError(t, err)
 	require.Equal(t, 1, n)
 	require.Equal(t, historical, u03HistoryRows(t, db))
@@ -330,10 +330,10 @@ func TestPostgresOnCall309MigrationAndConstraints(t *testing.T) {
 		require.Error(t, err)
 		require.NoError(t, tx.Rollback())
 	}
-	n, err = Down(ctx, uri, Names()[307])
+	n, err = Connector(uri.Connect).Down(ctx, Names()[307])
 	require.Error(t, err)
 	require.Zero(t, n)
-	require.NoError(t, VerifyIsLatest(ctx, uri))
+	require.NoError(t, Connector(uri.Connect).VerifyIsLatest(ctx))
 	require.Equal(t, historical, u03HistoryRows(t, db))
 	require.Equal(t, 1, enforcementCount(t, ctx, db, `SELECT count(*) FROM schedule_oncall_update_audit_events`))
 	// Exercise old appender after the new migration, not just old row reads.

@@ -3,7 +3,6 @@ package migrate
 import (
 	"bytes"
 	"crypto/sha256"
-	"database/sql"
 	"encoding/json"
 	"fmt"
 	"testing"
@@ -39,15 +38,15 @@ func TestPostgresUODeleteSchemaReplayAndAtomicity(t *testing.T) {
 	for _, start := range []int{300, 301} {
 		t.Run(fmt.Sprint(start), func(t *testing.T) {
 			ctx, uri, db := boundedAuditDB(t, start)
-			n, err := Up(ctx, uri, "")
+			n, err := Connector(uri.Connect).Up(ctx, "")
 			require.NoError(t, err)
 			require.Equal(t, len(Names())-start, n)
-			require.NoError(t, VerifyAll(ctx, uri))
-			require.NoError(t, VerifyIsLatest(ctx, uri))
-			n, err = Up(ctx, uri, "")
+			require.NoError(t, Connector(uri.Connect).VerifyAll(ctx))
+			require.NoError(t, Connector(uri.Connect).VerifyIsLatest(ctx))
+			n, err = Connector(uri.Connect).Up(ctx, "")
 			require.NoError(t, err)
 			require.Zero(t, n)
-			app, err := sql.Open("pgx", uri)
+			app, err := uri.OpenDB()
 			require.NoError(t, err)
 			defer app.Close()
 			var mid, aid, version string
@@ -98,7 +97,7 @@ func TestPostgresUODeleteSchemaReplayAndAtomicity(t *testing.T) {
 			require.NoError(t, db.QueryRowContext(ctx, `SELECT EXISTS(SELECT FROM pg_constraint WHERE conrelid='user_override_delete_audit_events'::regclass AND contype='f'),EXISTS(SELECT FROM pg_class c,LATERAL aclexplode(coalesce(c.relacl,acldefault('r',c.relowner))) a WHERE c.oid='user_override_delete_audit_events'::regclass AND a.grantee=0)`).Scan(&liveFK, &publicGrant))
 			require.False(t, liveFK)
 			require.False(t, publicGrant)
-			_, err = Down(ctx, uri, "schedule-rotation-delete-audit")
+			_, err = Connector(uri.Connect).Down(ctx, "schedule-rotation-delete-audit")
 			require.Error(t, err)
 		})
 	}

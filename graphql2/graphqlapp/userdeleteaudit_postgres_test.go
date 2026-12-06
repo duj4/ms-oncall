@@ -3,7 +3,6 @@ package graphqlapp_test
 import (
 	"context"
 	"github.com/google/uuid"
-	"os"
 	"testing"
 	"time"
 
@@ -13,9 +12,6 @@ import (
 )
 
 func TestPostgresUserDeleteFailure500(t *testing.T) {
-	if os.Getenv("MS_ONCALL_CORE_MIGRATION_TEST_POSTGRES_ENABLE") != "1" {
-		t.Skip("explicit PostgreSQL opt-in required")
-	}
 	for _, mode := range []string{"400", "500", "501", "user101", "last_append_failure", "commit_failure"} {
 		t.Run(mode, func(t *testing.T) {
 			h := harness.NewHarness(t, "", "")
@@ -60,9 +56,6 @@ func TestPostgresUserDeleteFailure500(t *testing.T) {
 }
 
 func TestPostgresUserDeleteFailureDeadline(t *testing.T) {
-	if os.Getenv("MS_ONCALL_CORE_MIGRATION_TEST_POSTGRES_ENABLE") != "1" {
-		t.Skip("explicit PostgreSQL opt-in required")
-	}
 	h := harness.NewHarness(t, "", "")
 	t.Cleanup(h.Close)
 	db := h.App().DB()

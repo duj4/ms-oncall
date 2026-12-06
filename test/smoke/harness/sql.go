@@ -31,14 +31,10 @@ func ExecSQL(ctx context.Context, url string, query string) error {
 }
 
 // ExecSQLBatch will execute all queries in a transaction by sending them all at once.
-func ExecSQLBatch(ctx context.Context, url string, query string) error {
-	return execSQLBatch(ctx, url, "", query)
-}
-
-func execSQLBatch(ctx context.Context, url, database, query string) error {
+func ExecSQLBatch(ctx context.Context, connect func(context.Context) (*pgx.Conn, error), query string) error {
 	queries := sqlutil.SplitQuery(query)
 
-	conn, err := connectDatabase(ctx, url, database)
+	conn, err := connect(ctx)
 	if err != nil {
 		return err
 	}

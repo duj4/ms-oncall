@@ -112,7 +112,7 @@ func verifySendSignalOrganizationMigrations(ctx context.Context, h *calendarPoli
 	if expected := len(migrate.Names()); count != expected {
 		return count, fmt.Errorf("applied migration count %d does not match canonical history count %d", count, expected)
 	}
-	return count, migrate.VerifyAll(ctx, h.pool.Config().ConnString())
+	return count, migrate.Connector(h.database.Connect).VerifyAll(ctx)
 }
 
 func TestSendSignalOrganizationCanonicalMigrationPrecondition(t *testing.T) {

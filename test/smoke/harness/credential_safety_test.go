@@ -127,7 +127,11 @@ func TestDBCredentialDiagnostics(t *testing.T) {
 func TestDBURLCredentialCompatibility(t *testing.T) {
 	originalString, originalURL, originalPrivate := dbURLStr, dbURL, privateDB
 	privateDB = nil
-	t.Cleanup(func() { dbURLStr, dbURL, privateDB = originalString, originalURL, originalPrivate })
+	syntheticFixture = true
+	t.Cleanup(func() {
+		dbURLStr, dbURL, privateDB = originalString, originalURL, originalPrivate
+		syntheticFixture = false
+	})
 	for _, raw := range []string{
 		"postgres://r02_url_user:r02_url_password@127.0.0.1/original?sslmode=verify-full",
 		"postgres://r02_escaped_user:r02%40escaped%3Apassword%2F%25@127.0.0.1/original?sslmode=verify-full",
@@ -167,6 +171,17 @@ func TestHarnessCredentialOutput(t *testing.T) {
 	const marker = "GOALERT_R02_DIAGNOSTIC_CHILD"
 	const dsn = "postgres://r02_child_user:r02_child_password@127.0.0.1/r02_child_db?connect_timeout=r02_child_query_secret"
 	if mode := os.Getenv(marker); mode != "" {
+		syntheticFixture = true
+		raw := dsn
+		if mode == "init" {
+			raw = strings.Replace(dsn, "r02_child_password", "r02_child_init_secret%zz", 1)
+		}
+		var err error
+		dbURL, err = pgtest.ParseURI(raw)
+		if err != nil {
+			panic("parse smoke database URL: " + safeDBError(err))
+		}
+		dbURLStr = raw
 		h := &Harness{t: t, dbURL: dsn, dbName: "smoketest_debug", closing: true, logsDone: make(chan struct{})}
 		switch mode {
 		case "connect":
@@ -275,10 +290,7 @@ func TestHarnessCredentialOutput(t *testing.T) {
 					cmd.Env = append(cmd.Env, entry)
 				}
 			}
-			cmd.Env = append(cmd.Env, marker+"="+tc.mode, "DB_URL="+dsn)
-			if tc.mode == "init" {
-				cmd.Env[len(cmd.Env)-1] = "DB_URL=" + strings.Replace(dsn, "r02_child_password", "r02_child_init_secret%zz", 1)
-			}
+			cmd.Env = append(cmd.Env, marker+"="+tc.mode)
 			output, err := cmd.CombinedOutput()
 			if ctx.Err() != nil {
 				t.Fatal("diagnostic subprocess exceeded deadline")

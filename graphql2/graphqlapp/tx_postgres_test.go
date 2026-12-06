@@ -30,9 +30,6 @@ import (
 // Legacy nested UpdateSchedule is explicitly NOT COVERED by durable C5 audit.
 // This test proves compatibility, rather than claiming that missing audit passes D09.
 func TestD09C5LegacyPostgresCompatibility(t *testing.T) {
-	if os.Getenv("MS_ONCALL_CORE_MIGRATION_TEST_POSTGRES_ENABLE") != "1" {
-		t.Skip("explicit PostgreSQL test enable required")
-	}
 	h := harness.NewHarness(t, `INSERT INTO users(id,name,email,role) VALUES({{uuid "actor"}},'Synthetic actor','','user'); INSERT INTO schedules(id,organization_id,name,time_zone) VALUES({{uuid "schedule"}},{{smokeOrganizationID}},'Legacy Schedule','Etc/UTC');`, "")
 	t.Cleanup(h.Close)
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)

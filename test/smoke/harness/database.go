@@ -23,6 +23,9 @@ func connectDatabase(ctx context.Context, raw, database string) (*pgx.Conn, erro
 	if privateDB != nil {
 		return privateDB.Connect(ctx, raw, database)
 	}
+	if !syntheticFixture {
+		return nil, pgtest.ErrRun
+	}
 	if _, err := pgtest.ParseURI(raw); err != nil {
 		return nil, err
 	}
@@ -39,9 +42,6 @@ func Connect(ctx context.Context, database string) (*pgx.Conn, error) {
 
 // ConnConfig carries the smoke connection policy across new physical connections.
 func ConnConfig(database string) (*pgx.ConnConfig, error) {
-	if privateDB == nil {
-		return pgx.ParseConfig(DBURL(database))
-	}
 	cfg, err := poolConfig(DBURL(database), database)
 	if err != nil {
 		return nil, err
@@ -53,10 +53,23 @@ func poolConfig(raw, database string) (*pgxpool.Config, error) {
 	if privateDB != nil {
 		return privateDB.PoolConfig(raw, database)
 	}
+	if !syntheticFixture {
+		return nil, pgtest.ErrRun
+	}
 	return pgxpool.ParseConfig(raw)
 }
 
+func (h *Harness) connect(ctx context.Context) (*pgx.Conn, error) {
+	if h.ownedDatabase != nil {
+		return h.ownedDatabase.Connect(ctx)
+	}
+	return connectDatabase(ctx, h.dbURL, h.dbName)
+}
+
 func (h *Harness) poolConfig() (*pgxpool.Config, error) {
+	if h.ownedDatabase != nil {
+		return h.ownedDatabase.PoolConfig()
+	}
 	return poolConfig(h.dbURL, h.dbName)
 }
 
@@ -90,7 +103,7 @@ func OpenDB(database string) (*sql.DB, error) {
 }
 
 func openDatabase(raw, database string) (*sql.DB, error) {
-	if privateDB == nil {
+	if privateDB == nil && syntheticFixture {
 		return sql.Open("pgx", raw)
 	}
 	cfg, err := poolConfig(raw, database)

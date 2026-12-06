@@ -10,7 +10,6 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/stdlib"
 	"github.com/riverqueue/river"
 	"github.com/stretchr/testify/require"
@@ -80,7 +79,7 @@ func TestPostgresDeletionEnforcementScheduleEnvelopeWindow(t *testing.T) {
 			f := newScheduleProfileFixture(t, ctx, db, false)
 			scheduleProfileData(t, ctx, db, f, scheduleProfileJSON(f))
 			version := scheduleProfileVersion(t, ctx, db, f.schedule)
-			conf, err := pgx.ParseConfig(uri)
+			conf, err := uri.ConnConfig()
 			require.NoError(t, err)
 			barrier := &nrQueryBarrier{needle: "SELECT id::text,schedule_id::text,(octet_length", arrived: make(chan struct{}), resume: make(chan struct{})}
 			conf.Tracer = barrier
@@ -138,7 +137,7 @@ func TestPostgresDeletionEnforcementScheduleManagers(t *testing.T) {
 					enforcementExec(t, ctx, db, `INSERT INTO notification_channel_duplicates(old_id,new_id,old_created_at) VALUES($1,$2,now())`, oldChannel, newChannel)
 					enforcementExec(t, ctx, db, `UPDATE schedule_data SET data=jsonb_set(data,'{V1,OnCallNotificationRules}',jsonb_build_array(jsonb_build_object('ID',$2::text,'ChannelID',$3::uuid))) WHERE schedule_id=$1`, f.schedule, f.schedule.String()+":0", oldChannel)
 				}
-				conf, err := pgx.ParseConfig(uri)
+				conf, err := uri.ConnConfig()
 				require.NoError(t, err)
 				needle := "FROM\n    schedule_data\nWHERE"
 				if kind == "engine_notification_migration" {

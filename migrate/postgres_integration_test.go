@@ -2,14 +2,11 @@ package migrate
 
 import (
 	"context"
-	"crypto/rand"
 	"database/sql"
-	"encoding/hex"
 	"errors"
 	"fmt"
+	"github.com/target/goalert/devtools/pgtest"
 	"math"
-	"net/url"
-	"os"
 	"slices"
 	"strings"
 	"testing"
@@ -21,15 +18,8 @@ import (
 	_ "github.com/jackc/pgx/v5/stdlib"
 )
 
-const postgresIntegrationEnableEnv = "MS_ONCALL_CORE_MIGRATION_TEST_POSTGRES_ENABLE"
-
-const (
-	postgresTestDatabaseCleanupTimeout      = 30 * time.Second
-	postgresTestDatabaseCleanupPollInterval = 25 * time.Millisecond
-)
-
 func TestPostgresInterruptedFreshInstallDeterministicProvenance(t *testing.T) {
-	baseURL := postgresIntegrationURL(t)
+	admission := postgresIntegration(t)
 	history, err := loadEmbeddedHistory()
 	if err != nil {
 		t.Fatal(err)
@@ -48,9 +38,9 @@ func TestPostgresInterruptedFreshInstallDeterministicProvenance(t *testing.T) {
 	var uninterrupted []provenanceSemanticRecord
 	for _, point := range interruptionPoints {
 		t.Run(point.name, func(t *testing.T) {
-			testURL := newPostgresTestDatabase(t, baseURL)
+			testDB := newPostgresTestDatabase(t, admission)
 			if point.prefix > 0 {
-				count, err := Up(ctx, testURL, history.entries[point.prefix-1].Name)
+				count, err := Connector(testDB.Connect).Up(ctx, history.entries[point.prefix-1].Name)
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -58,20 +48,20 @@ func TestPostgresInterruptedFreshInstallDeterministicProvenance(t *testing.T) {
 					t.Fatalf("initial prefix applied %d migrations, want %d", count, point.prefix)
 				}
 			}
-			assertProvenanceTableAbsent(t, ctx, testURL)
+			assertProvenanceTableAbsent(t, ctx, testDB)
 
-			count, err := Up(ctx, testURL, "")
+			count, err := Connector(testDB.Connect).Up(ctx, "")
 			if err != nil {
 				t.Fatal(err)
 			}
 			if count != len(history.entries)-point.prefix {
 				t.Fatalf("resumed Up applied %d migrations, want %d", count, len(history.entries)-point.prefix)
 			}
-			got := assertDeterministicProvenanceState(t, ctx, testURL, history)
-			if err := VerifyAll(ctx, testURL); err != nil {
+			got := assertDeterministicProvenanceState(t, ctx, testDB, history)
+			if err := Connector(testDB.Connect).VerifyAll(ctx); err != nil {
 				t.Fatal(err)
 			}
-			if err := VerifyIsLatest(ctx, testURL); err != nil {
+			if err := Connector(testDB.Connect).VerifyIsLatest(ctx); err != nil {
 				t.Fatal(err)
 			}
 			if uninterrupted == nil {
@@ -80,7 +70,7 @@ func TestPostgresInterruptedFreshInstallDeterministicProvenance(t *testing.T) {
 				t.Fatal("immutable provenance semantics depend on fresh-install interruption point")
 			}
 
-			count, err = Up(ctx, testURL, "")
+			count, err = Connector(testDB.Connect).Up(ctx, "")
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -92,8 +82,8 @@ func TestPostgresInterruptedFreshInstallDeterministicProvenance(t *testing.T) {
 }
 
 func TestPostgresExistingPreFoundationDatabaseBootstrapsDeterministically(t *testing.T) {
-	baseURL := postgresIntegrationURL(t)
-	testURL := newPostgresTestDatabase(t, baseURL)
+	admission := postgresIntegration(t)
+	testDB := newPostgresTestDatabase(t, admission)
 	history, err := loadEmbeddedHistory()
 	if err != nil {
 		t.Fatal(err)
@@ -102,16 +92,16 @@ func TestPostgresExistingPreFoundationDatabaseBootstrapsDeterministically(t *tes
 
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancel()
-	count, err := Up(ctx, testURL, history.entries[preLedgerCount-1].Name)
+	count, err := Connector(testDB.Connect).Up(ctx, history.entries[preLedgerCount-1].Name)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if count != preLedgerCount {
 		t.Fatalf("existing pre-Foundation schema setup applied %d migrations, want %d", count, preLedgerCount)
 	}
-	assertProvenanceTableAbsent(t, ctx, testURL)
+	assertProvenanceTableAbsent(t, ctx, testDB)
 
-	conn, err := pgx.Connect(ctx, testURL)
+	conn, err := testDB.Connect(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -128,7 +118,7 @@ func TestPostgresExistingPreFoundationDatabaseBootstrapsDeterministically(t *tes
 		t.Fatal(err)
 	}
 
-	count, err = Up(ctx, testURL, "")
+	count, err = Connector(testDB.Connect).Up(ctx, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -136,10 +126,10 @@ func TestPostgresExistingPreFoundationDatabaseBootstrapsDeterministically(t *tes
 	if count != wantContinuation {
 		t.Fatalf("existing-database continuation applied %d migrations, want %d", count, wantContinuation)
 	}
-	assertDeterministicProvenanceState(t, ctx, testURL, history)
-	assertAppliedTimes(t, ctx, testURL, preLedgerAppliedAt)
+	assertDeterministicProvenanceState(t, ctx, testDB, history)
+	assertAppliedTimes(t, ctx, testDB, preLedgerAppliedAt)
 
-	count, err = Up(ctx, testURL, "")
+	count, err = Connector(testDB.Connect).Up(ctx, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -149,8 +139,8 @@ func TestPostgresExistingPreFoundationDatabaseBootstrapsDeterministically(t *tes
 }
 
 func TestPostgresFoundationRollbackReapplyPreservesProvenance(t *testing.T) {
-	baseURL := postgresIntegrationURL(t)
-	testURL := newPostgresTestDatabase(t, baseURL)
+	admission := postgresIntegration(t)
+	testDB := newPostgresTestDatabase(t, admission)
 	history, err := loadEmbeddedHistory()
 	if err != nil {
 		t.Fatal(err)
@@ -158,14 +148,14 @@ func TestPostgresFoundationRollbackReapplyPreservesProvenance(t *testing.T) {
 
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
 	defer cancel()
-	if _, err := Up(ctx, testURL, ""); err != nil {
+	if _, err := Connector(testDB.Connect).Up(ctx, ""); err != nil {
 		t.Fatal(err)
 	}
-	before := assertDeterministicProvenanceState(t, ctx, testURL, history)
-	historicalAppliedAt := readAppliedTimes(t, ctx, testURL, history.entries[:history.provenanceFoundationIndex])
+	before := assertDeterministicProvenanceState(t, ctx, testDB, history)
+	historicalAppliedAt := readAppliedTimes(t, ctx, testDB, history.entries[:history.provenanceFoundationIndex])
 
 	target := history.entries[history.provenanceFoundationIndex-1].Name
-	count, err := Down(ctx, testURL, target)
+	count, err := Connector(testDB.Connect).Down(ctx, target)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -173,7 +163,7 @@ func TestPostgresFoundationRollbackReapplyPreservesProvenance(t *testing.T) {
 	if count != wantRollback {
 		t.Fatalf("Foundation-plus-tail rollback count = %d, want %d", count, wantRollback)
 	}
-	conn, err := pgx.Connect(ctx, testURL)
+	conn, err := testDB.Connect(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -199,23 +189,23 @@ func TestPostgresFoundationRollbackReapplyPreservesProvenance(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	count, err = Up(ctx, testURL, "")
+	count, err = Connector(testDB.Connect).Up(ctx, "")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if count != wantRollback {
 		t.Fatalf("Foundation-plus-tail reapplication count = %d, want %d", count, wantRollback)
 	}
-	after := assertDeterministicProvenanceState(t, ctx, testURL, history)
+	after := assertDeterministicProvenanceState(t, ctx, testDB, history)
 	if !slices.Equal(after, before) {
 		t.Fatal("Foundation rollback/reapply changed immutable provenance semantics")
 	}
-	assertAppliedTimes(t, ctx, testURL, historicalAppliedAt)
+	assertAppliedTimes(t, ctx, testDB, historicalAppliedAt)
 }
 
 func TestPostgresFoundationInterruptionRollsBackAtomically(t *testing.T) {
-	baseURL := postgresIntegrationURL(t)
-	testURL := newPostgresTestDatabase(t, baseURL)
+	admission := postgresIntegration(t)
+	testDB := newPostgresTestDatabase(t, admission)
 	history, err := loadEmbeddedHistory()
 	if err != nil {
 		t.Fatal(err)
@@ -227,7 +217,7 @@ func TestPostgresFoundationInterruptionRollsBackAtomically(t *testing.T) {
 
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
 	defer cancel()
-	count, err := Up(ctx, testURL, history.entries[history.provenanceFoundationIndex-1].Name)
+	count, err := Connector(testDB.Connect).Up(ctx, history.entries[history.provenanceFoundationIndex-1].Name)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -235,7 +225,7 @@ func TestPostgresFoundationInterruptionRollsBackAtomically(t *testing.T) {
 		t.Fatalf("pre-Foundation Up applied %d migrations, want %d", count, history.provenanceFoundationIndex)
 	}
 
-	conn, err := pgx.Connect(ctx, testURL)
+	conn, err := testDB.Connect(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -283,8 +273,8 @@ func TestPostgresFoundationInterruptionRollsBackAtomically(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	assertProvenanceTableAbsent(t, ctx, testURL)
-	conn, err = pgx.Connect(ctx, testURL)
+	assertProvenanceTableAbsent(t, ctx, testDB)
+	conn, err = testDB.Connect(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -300,7 +290,7 @@ func TestPostgresFoundationInterruptionRollsBackAtomically(t *testing.T) {
 		t.Fatalf("applied count after interrupted Foundation = %d, want %d", appliedCount, history.provenanceFoundationIndex)
 	}
 
-	count, err = Up(ctx, testURL, "")
+	count, err = Connector(testDB.Connect).Up(ctx, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -308,12 +298,12 @@ func TestPostgresFoundationInterruptionRollsBackAtomically(t *testing.T) {
 	if count != wantRecovery {
 		t.Fatalf("Foundation recovery plus canonical tail applied %d migrations, want %d", count, wantRecovery)
 	}
-	assertDeterministicProvenanceState(t, ctx, testURL, history)
+	assertDeterministicProvenanceState(t, ctx, testDB, history)
 }
 
 func TestPostgresUnsupportedPartialLedgerFailsClosed(t *testing.T) {
-	baseURL := postgresIntegrationURL(t)
-	testURL := newPostgresTestDatabase(t, baseURL)
+	admission := postgresIntegration(t)
+	testDB := newPostgresTestDatabase(t, admission)
 	history, err := loadEmbeddedHistory()
 	if err != nil {
 		t.Fatal(err)
@@ -325,10 +315,10 @@ func TestPostgresUnsupportedPartialLedgerFailsClosed(t *testing.T) {
 
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
 	defer cancel()
-	if _, err := Up(ctx, testURL, history.entries[history.provenanceFoundationIndex-1].Name); err != nil {
+	if _, err := Connector(testDB.Connect).Up(ctx, history.entries[history.provenanceFoundationIndex-1].Name); err != nil {
 		t.Fatal(err)
 	}
-	conn, err := pgx.Connect(ctx, testURL)
+	conn, err := testDB.Connect(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -353,15 +343,15 @@ func TestPostgresUnsupportedPartialLedgerFailsClosed(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	_, err = Up(ctx, testURL, "")
+	_, err = Connector(testDB.Connect).Up(ctx, "")
 	if err == nil || !strings.Contains(err.Error(), "provenance table exists before canonical migration") {
 		t.Fatalf("Up error = %v, want fail-closed partial-ledger error", err)
 	}
 }
 
 func TestPostgresProvenanceOriginAndLedgerCorruptionFailClosed(t *testing.T) {
-	baseURL := postgresIntegrationURL(t)
-	testURL := newPostgresTestDatabase(t, baseURL)
+	admission := postgresIntegration(t)
+	testDB := newPostgresTestDatabase(t, admission)
 	history, err := loadEmbeddedHistory()
 	if err != nil {
 		t.Fatal(err)
@@ -369,10 +359,10 @@ func TestPostgresProvenanceOriginAndLedgerCorruptionFailClosed(t *testing.T) {
 
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
 	defer cancel()
-	if _, err := Up(ctx, testURL, ""); err != nil {
+	if _, err := Connector(testDB.Connect).Up(ctx, ""); err != nil {
 		t.Fatal(err)
 	}
-	conn, err := pgx.Connect(ctx, testURL)
+	conn, err := testDB.Connect(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -479,14 +469,14 @@ func TestPostgresProvenanceOriginAndLedgerCorruptionFailClosed(t *testing.T) {
 	if _, err := conn.Exec(ctx, `drop table ms_oncall_migration_provenance`); err != nil {
 		t.Fatal(err)
 	}
-	if err := VerifyAll(ctx, testURL); err == nil || !strings.Contains(err.Error(), "provenance table is missing") {
+	if err := Connector(testDB.Connect).VerifyAll(ctx); err == nil || !strings.Contains(err.Error(), "provenance table is missing") {
 		t.Fatalf("VerifyAll error = %v, want missing-ledger failure", err)
 	}
 }
 
 func TestPostgresFutureBundleOriginIntegrityFailsClosed(t *testing.T) {
-	baseURL := postgresIntegrationURL(t)
-	testURL := newPostgresTestDatabase(t, baseURL)
+	admission := postgresIntegration(t)
+	testDB := newPostgresTestDatabase(t, admission)
 	history, err := loadEmbeddedHistory()
 	if err != nil {
 		t.Fatal(err)
@@ -494,7 +484,7 @@ func TestPostgresFutureBundleOriginIntegrityFailsClosed(t *testing.T) {
 
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
 	defer cancel()
-	if _, err := Up(ctx, testURL, ""); err != nil {
+	if _, err := Connector(testDB.Connect).Up(ctx, ""); err != nil {
 		t.Fatal(err)
 	}
 
@@ -544,7 +534,7 @@ func TestPostgresFutureBundleOriginIntegrityFailsClosed(t *testing.T) {
 	futureHistory.byName[future.Name] = len(futureHistory.entries)
 	futureHistory.entries = append(futureHistory.entries, future)
 
-	conn, err := pgx.Connect(ctx, testURL)
+	conn, err := testDB.Connect(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -577,8 +567,8 @@ func TestPostgresFutureBundleOriginIntegrityFailsClosed(t *testing.T) {
 }
 
 func TestPostgresDownRejectsDivergentHistory(t *testing.T) {
-	baseURL := postgresIntegrationURL(t)
-	testURL := newPostgresTestDatabase(t, baseURL)
+	admission := postgresIntegration(t)
+	testDB := newPostgresTestDatabase(t, admission)
 	history, err := loadEmbeddedHistory()
 	if err != nil {
 		t.Fatal(err)
@@ -586,7 +576,7 @@ func TestPostgresDownRejectsDivergentHistory(t *testing.T) {
 
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
-	conn, err := pgx.Connect(ctx, testURL)
+	conn, err := testDB.Connect(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -604,14 +594,14 @@ func TestPostgresDownRejectsDivergentHistory(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	_, err = Down(ctx, testURL, history.entries[0].Name)
+	_, err = Connector(testDB.Connect).Down(ctx, history.entries[0].Name)
 	if err == nil || !strings.Contains(err.Error(), "history has a gap") {
 		t.Fatalf("Down error = %v, want canonical history gap", err)
 	}
 }
 
 func TestPostgresOrganizationPersistenceFreshAndFoundationUpgrade(t *testing.T) {
-	baseURL := postgresIntegrationURL(t)
+	admission := postgresIntegration(t)
 	history, err := loadEmbeddedHistory()
 	if err != nil {
 		t.Fatal(err)
@@ -624,29 +614,29 @@ func TestPostgresOrganizationPersistenceFreshAndFoundationUpgrade(t *testing.T) 
 
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Minute)
 	defer cancel()
-	freshURL := newPostgresTestDatabase(t, baseURL)
-	if count, err := Up(ctx, freshURL, ""); err != nil {
+	freshDB := newPostgresTestDatabase(t, admission)
+	if count, err := Connector(freshDB.Connect).Up(ctx, ""); err != nil {
 		t.Fatal(err)
 	} else if count != len(history.entries) {
 		t.Fatalf("fresh install applied %d migrations, want %d", count, len(history.entries))
 	}
-	freshDefault := readDefaultOrganizationIdentity(t, ctx, freshURL)
-	assertOrganizationPersistenceProvenance(t, ctx, freshURL, organizationFoundation)
+	freshDefault := readDefaultOrganizationIdentity(t, ctx, freshDB)
+	assertOrganizationPersistenceProvenance(t, ctx, freshDB, organizationFoundation)
 
-	upgradeURL := newPostgresTestDatabase(t, baseURL)
-	if count, err := Up(ctx, upgradeURL, foundation.Name); err != nil {
+	upgradeDB := newPostgresTestDatabase(t, admission)
+	if count, err := Connector(upgradeDB.Connect).Up(ctx, foundation.Name); err != nil {
 		t.Fatal(err)
 	} else if count != history.provenanceFoundationIndex+1 {
 		t.Fatalf("Foundation-only setup applied %d migrations, want %d", count, history.provenanceFoundationIndex+1)
 	}
-	assertOrganizationTablesAbsent(t, ctx, upgradeURL)
-	if count, err := Up(ctx, upgradeURL, ""); err != nil {
+	assertOrganizationTablesAbsent(t, ctx, upgradeDB)
+	if count, err := Connector(upgradeDB.Connect).Up(ctx, ""); err != nil {
 		t.Fatal(err)
 	} else if count != len(history.entries)-history.provenanceFoundationIndex-1 {
 		t.Fatalf("Foundation-only upgrade applied %d migrations, want %d", count, len(history.entries)-history.provenanceFoundationIndex-1)
 	}
-	upgradeDefault := readDefaultOrganizationIdentity(t, ctx, upgradeURL)
-	assertOrganizationPersistenceProvenance(t, ctx, upgradeURL, organizationFoundation)
+	upgradeDefault := readDefaultOrganizationIdentity(t, ctx, upgradeDB)
+	assertOrganizationPersistenceProvenance(t, ctx, upgradeDB, organizationFoundation)
 
 	if freshDefault != upgradeDefault {
 		t.Fatalf("fresh and Foundation upgrade produced different Default identity: fresh=%#v upgrade=%#v", freshDefault, upgradeDefault)
@@ -659,8 +649,8 @@ func TestPostgresOrganizationPersistenceFreshAndFoundationUpgrade(t *testing.T) 
 }
 
 func TestPostgresOrganizationPersistenceRollbackReapply(t *testing.T) {
-	baseURL := postgresIntegrationURL(t)
-	testURL := newPostgresTestDatabase(t, baseURL)
+	admission := postgresIntegration(t)
+	testDB := newPostgresTestDatabase(t, admission)
 	history, err := loadEmbeddedHistory()
 	if err != nil {
 		t.Fatal(err)
@@ -671,18 +661,18 @@ func TestPostgresOrganizationPersistenceRollbackReapply(t *testing.T) {
 
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
 	defer cancel()
-	if _, err := Up(ctx, testURL, ""); err != nil {
+	if _, err := Connector(testDB.Connect).Up(ctx, ""); err != nil {
 		t.Fatal(err)
 	}
-	before := readDefaultOrganizationIdentity(t, ctx, testURL)
-	if count, err := Down(ctx, testURL, foundation.Name); err != nil {
+	before := readDefaultOrganizationIdentity(t, ctx, testDB)
+	if count, err := Connector(testDB.Connect).Down(ctx, foundation.Name); err != nil {
 		t.Fatal(err)
 	} else if count != len(history.entries)-history.provenanceFoundationIndex-1 {
 		t.Fatalf("Organization persistence rollback count = %d, want %d", count, len(history.entries)-history.provenanceFoundationIndex-1)
 	}
-	assertOrganizationTablesAbsent(t, ctx, testURL)
+	assertOrganizationTablesAbsent(t, ctx, testDB)
 
-	conn, err := pgx.Connect(ctx, testURL)
+	conn, err := testDB.Connect(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -702,21 +692,21 @@ func TestPostgresOrganizationPersistenceRollbackReapply(t *testing.T) {
 		t.Fatalf("rollback left migration/provenance rows: %d/%d", latestMigrationCount, latestProvenanceCount)
 	}
 
-	if count, err := Up(ctx, testURL, ""); err != nil {
+	if count, err := Connector(testDB.Connect).Up(ctx, ""); err != nil {
 		t.Fatal(err)
 	} else if count != len(history.entries)-history.provenanceFoundationIndex-1 {
 		t.Fatalf("Organization persistence reapply count = %d, want %d", count, len(history.entries)-history.provenanceFoundationIndex-1)
 	}
-	after := readDefaultOrganizationIdentity(t, ctx, testURL)
+	after := readDefaultOrganizationIdentity(t, ctx, testDB)
 	if after != before {
 		t.Fatalf("Organization persistence rollback/reapply changed Default identity: before=%#v after=%#v", before, after)
 	}
-	assertOrganizationPersistenceProvenance(t, ctx, testURL, organizationFoundation)
+	assertOrganizationPersistenceProvenance(t, ctx, testDB, organizationFoundation)
 }
 
 func TestPostgresOrganizationPersistenceRejectsPartialSchema(t *testing.T) {
-	baseURL := postgresIntegrationURL(t)
-	testURL := newPostgresTestDatabase(t, baseURL)
+	admission := postgresIntegration(t)
+	testDB := newPostgresTestDatabase(t, admission)
 	history, err := loadEmbeddedHistory()
 	if err != nil {
 		t.Fatal(err)
@@ -726,10 +716,10 @@ func TestPostgresOrganizationPersistenceRejectsPartialSchema(t *testing.T) {
 
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
 	defer cancel()
-	if _, err := Up(ctx, testURL, foundation.Name); err != nil {
+	if _, err := Connector(testDB.Connect).Up(ctx, foundation.Name); err != nil {
 		t.Fatal(err)
 	}
-	conn, err := pgx.Connect(ctx, testURL)
+	conn, err := testDB.Connect(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -745,10 +735,10 @@ func TestPostgresOrganizationPersistenceRejectsPartialSchema(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if _, err := Up(ctx, testURL, ""); err == nil || !strings.Contains(err.Error(), `relation "organizations" already exists`) {
+	if _, err := Connector(testDB.Connect).Up(ctx, ""); err == nil || !strings.Contains(err.Error(), `relation "organizations" already exists`) {
 		t.Fatalf("partial-schema Up error = %v, want fail-closed existing-relation error", err)
 	}
-	conn, err = pgx.Connect(ctx, testURL)
+	conn, err = testDB.Connect(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -780,7 +770,7 @@ func TestPostgresOrganizationPersistenceRejectsPartialSchema(t *testing.T) {
 }
 
 func TestPostgresUserOrganizationAssignmentFreshUpgradeRollbackReapply(t *testing.T) {
-	baseURL := postgresIntegrationURL(t)
+	admission := postgresIntegration(t)
 	history, err := loadEmbeddedHistory()
 	if err != nil {
 		t.Fatal(err)
@@ -797,24 +787,24 @@ func TestPostgresUserOrganizationAssignmentFreshUpgradeRollbackReapply(t *testin
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Minute)
 	defer cancel()
 
-	freshURL := newPostgresTestDatabase(t, baseURL)
-	if count, err := Up(ctx, freshURL, ""); err != nil {
+	freshDB := newPostgresTestDatabase(t, admission)
+	if count, err := Connector(freshDB.Connect).Up(ctx, ""); err != nil {
 		t.Fatal(err)
 	} else if count != len(history.entries) {
 		t.Fatalf("fresh install applied %d migrations, want %d", count, len(history.entries))
 	}
-	assertUserOrganizationAssignmentTable(t, ctx, freshURL, true, 0)
-	assertAssignmentPersistenceProvenance(t, ctx, freshURL, assignmentFoundation)
+	assertUserOrganizationAssignmentTable(t, ctx, freshDB, true, 0)
+	assertAssignmentPersistenceProvenance(t, ctx, freshDB, assignmentFoundation)
 
-	upgradeURL := newPostgresTestDatabase(t, baseURL)
-	if count, err := Up(ctx, upgradeURL, organizationFoundation.Name); err != nil {
+	upgradeDB := newPostgresTestDatabase(t, admission)
+	if count, err := Connector(upgradeDB.Connect).Up(ctx, organizationFoundation.Name); err != nil {
 		t.Fatal(err)
 	} else if count != int(organizationFoundation.Position) {
 		t.Fatalf("position-276 setup applied %d migrations, want %d", count, organizationFoundation.Position)
 	}
-	assertUserOrganizationAssignmentTable(t, ctx, upgradeURL, false, 0)
+	assertUserOrganizationAssignmentTable(t, ctx, upgradeDB, false, 0)
 
-	conn, err := pgx.Connect(ctx, upgradeURL)
+	conn, err := upgradeDB.Connect(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -830,15 +820,15 @@ func TestPostgresUserOrganizationAssignmentFreshUpgradeRollbackReapply(t *testin
 		t.Fatal(err)
 	}
 
-	if count, err := Up(ctx, upgradeURL, assignmentFoundation.Name); err != nil {
+	if count, err := Connector(upgradeDB.Connect).Up(ctx, assignmentFoundation.Name); err != nil {
 		t.Fatal(err)
 	} else if count != 1 {
 		t.Fatalf("position-276 upgrade applied %d migrations, want 1", count)
 	}
-	assertUserOrganizationAssignmentTable(t, ctx, upgradeURL, true, 0)
-	assertAssignmentPersistenceProvenance(t, ctx, upgradeURL, assignmentFoundation)
+	assertUserOrganizationAssignmentTable(t, ctx, upgradeDB, true, 0)
+	assertAssignmentPersistenceProvenance(t, ctx, upgradeDB, assignmentFoundation)
 
-	conn, err = pgx.Connect(ctx, upgradeURL)
+	conn, err = upgradeDB.Connect(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -854,14 +844,14 @@ func TestPostgresUserOrganizationAssignmentFreshUpgradeRollbackReapply(t *testin
 		t.Fatalf("position-276 upgrade changed existing User count to %d", existingUserCount)
 	}
 
-	if count, err := Down(ctx, upgradeURL, organizationFoundation.Name); err != nil {
+	if count, err := Connector(upgradeDB.Connect).Down(ctx, organizationFoundation.Name); err != nil {
 		t.Fatal(err)
 	} else if count != 1 {
 		t.Fatalf("assignment rollback count = %d, want 1", count)
 	}
-	assertUserOrganizationAssignmentTable(t, ctx, upgradeURL, false, 0)
+	assertUserOrganizationAssignmentTable(t, ctx, upgradeDB, false, 0)
 
-	conn, err = pgx.Connect(ctx, upgradeURL)
+	conn, err = upgradeDB.Connect(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -881,17 +871,17 @@ func TestPostgresUserOrganizationAssignmentFreshUpgradeRollbackReapply(t *testin
 		t.Fatalf("assignment rollback left migration/provenance rows: %d/%d", migrationCount, provenanceCount)
 	}
 
-	if count, err := Up(ctx, upgradeURL, assignmentFoundation.Name); err != nil {
+	if count, err := Connector(upgradeDB.Connect).Up(ctx, assignmentFoundation.Name); err != nil {
 		t.Fatal(err)
 	} else if count != 1 {
 		t.Fatalf("assignment reapply count = %d, want 1", count)
 	}
-	assertUserOrganizationAssignmentTable(t, ctx, upgradeURL, true, 0)
-	assertAssignmentPersistenceProvenance(t, ctx, upgradeURL, assignmentFoundation)
+	assertUserOrganizationAssignmentTable(t, ctx, upgradeDB, true, 0)
+	assertAssignmentPersistenceProvenance(t, ctx, upgradeDB, assignmentFoundation)
 }
 
 func TestPostgresGenerationRetirementFreshUpgradeRollbackReapply(t *testing.T) {
-	baseURL := postgresIntegrationURL(t)
+	admission := postgresIntegration(t)
 	history, err := loadEmbeddedHistory()
 	if err != nil {
 		t.Fatal(err)
@@ -908,28 +898,28 @@ func TestPostgresGenerationRetirementFreshUpgradeRollbackReapply(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Minute)
 	defer cancel()
 
-	freshURL := newPostgresTestDatabase(t, baseURL)
-	if count, err := Up(ctx, freshURL, ""); err != nil {
+	freshDB := newPostgresTestDatabase(t, admission)
+	if count, err := Connector(freshDB.Connect).Up(ctx, ""); err != nil {
 		t.Fatal(err)
 	} else if count != len(history.entries) {
 		t.Fatalf("fresh install applied %d migrations, want %d", count, len(history.entries))
 	}
-	assertHumanSecurityGenerationCapability(t, ctx, freshURL, false, 0)
-	assertHumanSecurityGenerationPersistenceProvenance(t, ctx, freshURL, position278)
-	assertGenerationRetirementProvenance(t, ctx, freshURL, position279)
-	assertRetainedOrganizationAssignmentObjects(t, ctx, freshURL)
+	assertHumanSecurityGenerationCapability(t, ctx, freshDB, false, 0)
+	assertHumanSecurityGenerationPersistenceProvenance(t, ctx, freshDB, position278)
+	assertGenerationRetirementProvenance(t, ctx, freshDB, position279)
+	assertRetainedOrganizationAssignmentObjects(t, ctx, freshDB)
 
-	upgradeURL := newPostgresTestDatabase(t, baseURL)
-	if count, err := Up(ctx, upgradeURL, position278.Name); err != nil {
+	upgradeDB := newPostgresTestDatabase(t, admission)
+	if count, err := Connector(upgradeDB.Connect).Up(ctx, position278.Name); err != nil {
 		t.Fatal(err)
 	} else if count != int(position278.Position) {
 		t.Fatalf("position-278 setup applied %d migrations, want %d", count, position278.Position)
 	}
-	assertHumanSecurityGenerationCapability(t, ctx, upgradeURL, true, 0)
-	assertHumanSecurityGenerationPersistenceProvenance(t, ctx, upgradeURL, position278)
-	assertRetainedOrganizationAssignmentObjects(t, ctx, upgradeURL)
+	assertHumanSecurityGenerationCapability(t, ctx, upgradeDB, true, 0)
+	assertHumanSecurityGenerationPersistenceProvenance(t, ctx, upgradeDB, position278)
+	assertRetainedOrganizationAssignmentObjects(t, ctx, upgradeDB)
 
-	conn, err := pgx.Connect(ctx, upgradeURL)
+	conn, err := upgradeDB.Connect(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -951,42 +941,42 @@ func TestPostgresGenerationRetirementFreshUpgradeRollbackReapply(t *testing.T) {
 	if err := conn.Close(ctx); err != nil {
 		t.Fatal(err)
 	}
-	assertHumanSecurityGenerationCapability(t, ctx, upgradeURL, true, 1)
+	assertHumanSecurityGenerationCapability(t, ctx, upgradeDB, true, 1)
 
-	if count, err := Up(ctx, upgradeURL, position279.Name); err != nil {
+	if count, err := Connector(upgradeDB.Connect).Up(ctx, position279.Name); err != nil {
 		t.Fatal(err)
 	} else if count != 1 {
 		t.Fatalf("position-278 to position-279 upgrade applied %d migrations, want 1", count)
 	}
-	assertHumanSecurityGenerationCapability(t, ctx, upgradeURL, false, 0)
-	assertHumanSecurityGenerationPersistenceProvenance(t, ctx, upgradeURL, position278)
-	assertGenerationRetirementProvenance(t, ctx, upgradeURL, position279)
-	assertRetainedOrganizationAssignmentObjects(t, ctx, upgradeURL)
+	assertHumanSecurityGenerationCapability(t, ctx, upgradeDB, false, 0)
+	assertHumanSecurityGenerationPersistenceProvenance(t, ctx, upgradeDB, position278)
+	assertGenerationRetirementProvenance(t, ctx, upgradeDB, position279)
+	assertRetainedOrganizationAssignmentObjects(t, ctx, upgradeDB)
 
-	if count, err := Down(ctx, upgradeURL, position278.Name); err != nil {
+	if count, err := Connector(upgradeDB.Connect).Down(ctx, position278.Name); err != nil {
 		t.Fatal(err)
 	} else if count != 1 {
 		t.Fatalf("position-279 rollback count = %d, want 1", count)
 	}
-	assertHumanSecurityGenerationCapability(t, ctx, upgradeURL, true, 0)
-	assertHumanSecurityGenerationPersistenceProvenance(t, ctx, upgradeURL, position278)
-	assertGenerationRetirementProvenanceAbsent(t, ctx, upgradeURL, position279)
-	assertRetainedOrganizationAssignmentObjects(t, ctx, upgradeURL)
-	assertRestoredHumanSecurityGenerationBehavior(t, ctx, upgradeURL)
+	assertHumanSecurityGenerationCapability(t, ctx, upgradeDB, true, 0)
+	assertHumanSecurityGenerationPersistenceProvenance(t, ctx, upgradeDB, position278)
+	assertGenerationRetirementProvenanceAbsent(t, ctx, upgradeDB, position279)
+	assertRetainedOrganizationAssignmentObjects(t, ctx, upgradeDB)
+	assertRestoredHumanSecurityGenerationBehavior(t, ctx, upgradeDB)
 
-	if count, err := Up(ctx, upgradeURL, position279.Name); err != nil {
+	if count, err := Connector(upgradeDB.Connect).Up(ctx, position279.Name); err != nil {
 		t.Fatal(err)
 	} else if count != 1 {
 		t.Fatalf("position-279 reapply count = %d, want 1", count)
 	}
-	assertHumanSecurityGenerationCapability(t, ctx, upgradeURL, false, 0)
-	assertHumanSecurityGenerationPersistenceProvenance(t, ctx, upgradeURL, position278)
-	assertGenerationRetirementProvenance(t, ctx, upgradeURL, position279)
-	assertRetainedOrganizationAssignmentObjects(t, ctx, upgradeURL)
+	assertHumanSecurityGenerationCapability(t, ctx, upgradeDB, false, 0)
+	assertHumanSecurityGenerationPersistenceProvenance(t, ctx, upgradeDB, position278)
+	assertGenerationRetirementProvenance(t, ctx, upgradeDB, position279)
+	assertRetainedOrganizationAssignmentObjects(t, ctx, upgradeDB)
 }
 
 func TestPostgresActiveFoundationReconciliationSafeRollbackAndPopulatedRefusal(t *testing.T) {
-	baseURL := postgresIntegrationURL(t)
+	admission := postgresIntegration(t)
 	history, err := loadEmbeddedHistory()
 	if err != nil {
 		t.Fatal(err)
@@ -1001,39 +991,39 @@ func TestPostgresActiveFoundationReconciliationSafeRollbackAndPopulatedRefusal(t
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Minute)
 	defer cancel()
 
-	freshURL := newPostgresTestDatabase(t, baseURL)
-	if count, err := Up(ctx, freshURL, position280.Name); err != nil {
+	freshDB := newPostgresTestDatabase(t, admission)
+	if count, err := Connector(freshDB.Connect).Up(ctx, position280.Name); err != nil {
 		t.Fatal(err)
 	} else if count != int(position280.Position) {
 		t.Fatalf("position-280 fresh setup applied %d migrations, want %d", count, position280.Position)
 	}
-	assertActiveFoundationSchema(t, ctx, freshURL, true)
-	assertActiveFoundationProvenance(t, ctx, freshURL, position280, true)
-	if count, err := Down(ctx, freshURL, position279.Name); err != nil {
+	assertActiveFoundationSchema(t, ctx, freshDB, true)
+	assertActiveFoundationProvenance(t, ctx, freshDB, position280, true)
+	if count, err := Connector(freshDB.Connect).Down(ctx, position279.Name); err != nil {
 		t.Fatal(err)
 	} else if count != 1 {
 		t.Fatalf("safe position-280 rollback count = %d, want 1", count)
 	}
-	assertActiveFoundationSchema(t, ctx, freshURL, false)
-	assertActiveFoundationSafeRollbackState(t, ctx, freshURL)
-	assertActiveFoundationProvenance(t, ctx, freshURL, position280, false)
-	if count, err := Up(ctx, freshURL, position280.Name); err != nil {
+	assertActiveFoundationSchema(t, ctx, freshDB, false)
+	assertActiveFoundationSafeRollbackState(t, ctx, freshDB)
+	assertActiveFoundationProvenance(t, ctx, freshDB, position280, false)
+	if count, err := Connector(freshDB.Connect).Up(ctx, position280.Name); err != nil {
 		t.Fatal(err)
 	} else if count != 1 {
 		t.Fatalf("position-280 reapply after safe rollback count = %d, want 1", count)
 	}
-	assertActiveFoundationSchema(t, ctx, freshURL, true)
-	assertActiveFoundationProvenance(t, ctx, freshURL, position280, true)
+	assertActiveFoundationSchema(t, ctx, freshDB, true)
+	assertActiveFoundationProvenance(t, ctx, freshDB, position280, true)
 
-	upgradeURL := newPostgresTestDatabase(t, baseURL)
-	if count, err := Up(ctx, upgradeURL, position279.Name); err != nil {
+	upgradeDB := newPostgresTestDatabase(t, admission)
+	if count, err := Connector(upgradeDB.Connect).Up(ctx, position279.Name); err != nil {
 		t.Fatal(err)
 	} else if count != int(position279.Position) {
 		t.Fatalf("position-279 setup applied %d migrations, want %d", count, position279.Position)
 	}
-	assertActiveFoundationSchema(t, ctx, upgradeURL, false)
+	assertActiveFoundationSchema(t, ctx, upgradeDB, false)
 
-	conn, err := pgx.Connect(ctx, upgradeURL)
+	conn, err := upgradeDB.Connect(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1080,16 +1070,16 @@ func TestPostgresActiveFoundationReconciliationSafeRollbackAndPopulatedRefusal(t
 		t.Fatal(err)
 	}
 
-	if count, err := Up(ctx, upgradeURL, position280.Name); err != nil {
+	if count, err := Connector(upgradeDB.Connect).Up(ctx, position280.Name); err != nil {
 		t.Fatal(err)
 	} else if count != 1 {
 		t.Fatalf("position-279 to position-280 upgrade applied %d migrations, want 1", count)
 	}
-	assertActiveFoundationSchema(t, ctx, upgradeURL, true)
-	assertActiveFoundationRows(t, ctx, upgradeURL, userID, organizationID)
-	assertActiveFoundationProvenance(t, ctx, upgradeURL, position280, true)
+	assertActiveFoundationSchema(t, ctx, upgradeDB, true)
+	assertActiveFoundationRows(t, ctx, upgradeDB, userID, organizationID)
+	assertActiveFoundationProvenance(t, ctx, upgradeDB, position280, true)
 
-	count, err := Down(ctx, upgradeURL, position279.Name)
+	count, err := Connector(upgradeDB.Connect).Down(ctx, position279.Name)
 	if count != 0 || err == nil {
 		t.Fatalf("populated position-280 rollback = (%d, %v), want zero applied and refusal", count, err)
 	}
@@ -1102,21 +1092,21 @@ func TestPostgresActiveFoundationReconciliationSafeRollbackAndPopulatedRefusal(t
 	// The guard is the first Down action and the migration runner wraps every
 	// direction in one transaction, so refusal leaves schema, rows, and both
 	// migration ledgers at position 280.
-	assertActiveFoundationSchema(t, ctx, upgradeURL, true)
-	assertActiveFoundationRows(t, ctx, upgradeURL, userID, organizationID)
-	assertActiveFoundationProvenance(t, ctx, upgradeURL, position280, true)
+	assertActiveFoundationSchema(t, ctx, upgradeDB, true)
+	assertActiveFoundationRows(t, ctx, upgradeDB, userID, organizationID)
+	assertActiveFoundationProvenance(t, ctx, upgradeDB, position280, true)
 	// A no-op Up through position 280 revalidates the canonical applied prefix
 	// without incorrectly requiring the later position-281 ownership migration.
-	if count, err := Up(ctx, upgradeURL, position280.Name); err != nil {
+	if count, err := Connector(upgradeDB.Connect).Up(ctx, position280.Name); err != nil {
 		t.Fatal(err)
 	} else if count != 0 {
 		t.Fatalf("position-280 Up after refused rollback applied %d migrations, want 0", count)
 	}
 }
 
-func assertActiveFoundationSchema(t *testing.T, ctx context.Context, testURL string, reconciled bool) {
+func assertActiveFoundationSchema(t *testing.T, ctx context.Context, testDB *pgtest.Database, reconciled bool) {
 	t.Helper()
-	conn, err := pgx.Connect(ctx, testURL)
+	conn, err := testDB.Connect(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1149,9 +1139,9 @@ func assertActiveFoundationSchema(t *testing.T, ctx context.Context, testURL str
 	}
 }
 
-func assertActiveFoundationRows(t *testing.T, ctx context.Context, testURL string, userID, organizationID uuid.UUID) {
+func assertActiveFoundationRows(t *testing.T, ctx context.Context, testDB *pgtest.Database, userID, organizationID uuid.UUID) {
 	t.Helper()
-	conn, err := pgx.Connect(ctx, testURL)
+	conn, err := testDB.Connect(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1174,9 +1164,9 @@ func assertActiveFoundationRows(t *testing.T, ctx context.Context, testURL strin
 	}
 }
 
-func assertActiveFoundationSafeRollbackState(t *testing.T, ctx context.Context, testURL string) {
+func assertActiveFoundationSafeRollbackState(t *testing.T, ctx context.Context, testDB *pgtest.Database) {
 	t.Helper()
-	conn, err := pgx.Connect(ctx, testURL)
+	conn, err := testDB.Connect(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1202,9 +1192,9 @@ func assertActiveFoundationSafeRollbackState(t *testing.T, ctx context.Context, 
 	}
 }
 
-func assertActiveFoundationProvenance(t *testing.T, ctx context.Context, testURL string, entry canonicalMigration, want bool) {
+func assertActiveFoundationProvenance(t *testing.T, ctx context.Context, testDB *pgtest.Database, entry canonicalMigration, want bool) {
 	t.Helper()
-	conn, err := pgx.Connect(ctx, testURL)
+	conn, err := testDB.Connect(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1239,9 +1229,9 @@ func assertActiveFoundationProvenance(t *testing.T, ctx context.Context, testURL
 	}
 }
 
-func assertHumanSecurityGenerationCapability(t *testing.T, ctx context.Context, testURL string, wantExists bool, wantRows int) {
+func assertHumanSecurityGenerationCapability(t *testing.T, ctx context.Context, testDB *pgtest.Database, wantExists bool, wantRows int) {
 	t.Helper()
-	conn, err := pgx.Connect(ctx, testURL)
+	conn, err := testDB.Connect(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1395,9 +1385,9 @@ func assertHumanSecurityGenerationCapability(t *testing.T, ctx context.Context, 
 	}
 }
 
-func assertRestoredHumanSecurityGenerationBehavior(t *testing.T, ctx context.Context, testURL string) {
+func assertRestoredHumanSecurityGenerationBehavior(t *testing.T, ctx context.Context, testDB *pgtest.Database) {
 	t.Helper()
-	conn, err := pgx.Connect(ctx, testURL)
+	conn, err := testDB.Connect(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1560,9 +1550,9 @@ func assertHumanSecurityGenerationPGError(t *testing.T, err error, expected huma
 	}
 }
 
-func assertHumanSecurityGenerationPersistenceProvenance(t *testing.T, ctx context.Context, testURL string, entry canonicalMigration) {
+func assertHumanSecurityGenerationPersistenceProvenance(t *testing.T, ctx context.Context, testDB *pgtest.Database, entry canonicalMigration) {
 	t.Helper()
-	conn, err := pgx.Connect(ctx, testURL)
+	conn, err := testDB.Connect(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1581,9 +1571,9 @@ func assertHumanSecurityGenerationPersistenceProvenance(t *testing.T, ctx contex
 	}
 }
 
-func assertGenerationRetirementProvenance(t *testing.T, ctx context.Context, testURL string, entry canonicalMigration) {
+func assertGenerationRetirementProvenance(t *testing.T, ctx context.Context, testDB *pgtest.Database, entry canonicalMigration) {
 	t.Helper()
-	conn, err := pgx.Connect(ctx, testURL)
+	conn, err := testDB.Connect(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1602,9 +1592,9 @@ func assertGenerationRetirementProvenance(t *testing.T, ctx context.Context, tes
 	}
 }
 
-func assertGenerationRetirementProvenanceAbsent(t *testing.T, ctx context.Context, testURL string, entry canonicalMigration) {
+func assertGenerationRetirementProvenanceAbsent(t *testing.T, ctx context.Context, testDB *pgtest.Database, entry canonicalMigration) {
 	t.Helper()
-	conn, err := pgx.Connect(ctx, testURL)
+	conn, err := testDB.Connect(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1621,9 +1611,9 @@ func assertGenerationRetirementProvenanceAbsent(t *testing.T, ctx context.Contex
 	}
 }
 
-func assertRetainedOrganizationAssignmentObjects(t *testing.T, ctx context.Context, testURL string) {
+func assertRetainedOrganizationAssignmentObjects(t *testing.T, ctx context.Context, testDB *pgtest.Database) {
 	t.Helper()
-	conn, err := pgx.Connect(ctx, testURL)
+	conn, err := testDB.Connect(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1651,9 +1641,9 @@ func assertRetainedOrganizationAssignmentObjects(t *testing.T, ctx context.Conte
 	}
 }
 
-func assertUserOrganizationAssignmentTable(t *testing.T, ctx context.Context, testURL string, wantExists bool, wantRows int) {
+func assertUserOrganizationAssignmentTable(t *testing.T, ctx context.Context, testDB *pgtest.Database, wantExists bool, wantRows int) {
 	t.Helper()
-	conn, err := pgx.Connect(ctx, testURL)
+	conn, err := testDB.Connect(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1677,9 +1667,9 @@ func assertUserOrganizationAssignmentTable(t *testing.T, ctx context.Context, te
 	}
 }
 
-func assertAssignmentPersistenceProvenance(t *testing.T, ctx context.Context, testURL string, entry canonicalMigration) {
+func assertAssignmentPersistenceProvenance(t *testing.T, ctx context.Context, testDB *pgtest.Database, entry canonicalMigration) {
 	t.Helper()
-	conn, err := pgx.Connect(ctx, testURL)
+	conn, err := testDB.Connect(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1705,9 +1695,9 @@ type defaultOrganizationIdentity struct {
 	CanonicalName  string
 }
 
-func readDefaultOrganizationIdentity(t *testing.T, ctx context.Context, testURL string) defaultOrganizationIdentity {
+func readDefaultOrganizationIdentity(t *testing.T, ctx context.Context, testDB *pgtest.Database) defaultOrganizationIdentity {
 	t.Helper()
-	conn, err := pgx.Connect(ctx, testURL)
+	conn, err := testDB.Connect(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1733,9 +1723,9 @@ func readDefaultOrganizationIdentity(t *testing.T, ctx context.Context, testURL 
 	return identity
 }
 
-func assertOrganizationPersistenceProvenance(t *testing.T, ctx context.Context, testURL string, entry canonicalMigration) {
+func assertOrganizationPersistenceProvenance(t *testing.T, ctx context.Context, testDB *pgtest.Database, entry canonicalMigration) {
 	t.Helper()
-	conn, err := pgx.Connect(ctx, testURL)
+	conn, err := testDB.Connect(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1754,9 +1744,9 @@ func assertOrganizationPersistenceProvenance(t *testing.T, ctx context.Context, 
 	}
 }
 
-func assertOrganizationTablesAbsent(t *testing.T, ctx context.Context, testURL string) {
+func assertOrganizationTablesAbsent(t *testing.T, ctx context.Context, testDB *pgtest.Database) {
 	t.Helper()
-	conn, err := pgx.Connect(ctx, testURL)
+	conn, err := testDB.Connect(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1775,12 +1765,12 @@ func assertOrganizationTablesAbsent(t *testing.T, ctx context.Context, testURL s
 }
 
 func TestPostgresTestDatabaseCleanupWaitsForSessionsToDrain(t *testing.T) {
-	baseURL := postgresIntegrationURL(t)
-	dbName, testURL := newPostgresTestDatabaseDetails(t, baseURL)
+	admission := postgresIntegration(t)
+	dbName, testDB := newPostgresTestDatabaseDetails(t, admission)
 
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	heldConn, err := pgx.Connect(ctx, testURL)
+	heldConn, err := testDB.Connect(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1790,7 +1780,7 @@ func TestPostgresTestDatabaseCleanupWaitsForSessionsToDrain(t *testing.T) {
 	go func() {
 		cleanupCtx, cleanupCancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cleanupCancel()
-		dropResult <- dropPostgresTestDatabase(cleanupCtx, baseURL, dbName)
+		dropResult <- testDB.Drop(cleanupCtx)
 	}()
 
 	select {
@@ -1814,7 +1804,7 @@ func TestPostgresTestDatabaseCleanupWaitsForSessionsToDrain(t *testing.T) {
 		t.Fatalf("cleanup did not finish after the held database session drained: %v", ctx.Err())
 	}
 
-	admin, err := pgx.Connect(ctx, baseURL)
+	admin, err := admission.Maintenance(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1843,9 +1833,9 @@ type provenanceSemanticRecord struct {
 	RecordOrigin        string
 }
 
-func assertDeterministicProvenanceState(t *testing.T, ctx context.Context, testURL string, history *canonicalHistory) []provenanceSemanticRecord {
+func assertDeterministicProvenanceState(t *testing.T, ctx context.Context, testDB *pgtest.Database, history *canonicalHistory) []provenanceSemanticRecord {
 	t.Helper()
-	conn, err := pgx.Connect(ctx, testURL)
+	conn, err := testDB.Connect(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1924,9 +1914,9 @@ func assertDeterministicProvenanceState(t *testing.T, ctx context.Context, testU
 	return snapshot
 }
 
-func assertProvenanceTableAbsent(t *testing.T, ctx context.Context, testURL string) {
+func assertProvenanceTableAbsent(t *testing.T, ctx context.Context, testDB *pgtest.Database) {
 	t.Helper()
-	conn, err := pgx.Connect(ctx, testURL)
+	conn, err := testDB.Connect(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1940,9 +1930,9 @@ func assertProvenanceTableAbsent(t *testing.T, ctx context.Context, testURL stri
 	}
 }
 
-func readAppliedTimes(t *testing.T, ctx context.Context, testURL string, entries []canonicalMigration) map[string]time.Time {
+func readAppliedTimes(t *testing.T, ctx context.Context, testDB *pgtest.Database, entries []canonicalMigration) map[string]time.Time {
 	t.Helper()
-	conn, err := pgx.Connect(ctx, testURL)
+	conn, err := testDB.Connect(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1958,9 +1948,9 @@ func readAppliedTimes(t *testing.T, ctx context.Context, testURL string, entries
 	return times
 }
 
-func assertAppliedTimes(t *testing.T, ctx context.Context, testURL string, want map[string]time.Time) {
+func assertAppliedTimes(t *testing.T, ctx context.Context, testDB *pgtest.Database, want map[string]time.Time) {
 	t.Helper()
-	conn, err := pgx.Connect(ctx, testURL)
+	conn, err := testDB.Connect(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1976,109 +1966,18 @@ func assertAppliedTimes(t *testing.T, ctx context.Context, testURL string, want 
 	}
 }
 
-func postgresIntegrationURL(t *testing.T) string {
+func postgresIntegration(t *testing.T) *pgtest.Admission {
 	t.Helper()
-	if os.Getenv(postgresIntegrationEnableEnv) != "1" {
-		t.Skipf("set %s=1 to run PostgreSQL migration integration tests", postgresIntegrationEnableEnv)
-	}
-	value := os.Getenv("DB_URL")
-	if value == "" {
-		t.Fatal("DB_URL must be configured for PostgreSQL migration integration tests")
-	}
-	if _, err := url.Parse(value); err != nil {
-		t.Fatalf("parse DB_URL: %v", err)
-	}
-	return value
+	return pgtest.Require(t)
 }
 
-func newPostgresTestDatabase(t *testing.T, baseURL string) string {
+func newPostgresTestDatabase(t *testing.T, admission *pgtest.Admission) *pgtest.Database {
 	t.Helper()
-	_, testURL := newPostgresTestDatabaseDetails(t, baseURL)
-	return testURL
+	return admission.NewDatabase(t, "msoc_migrate_provenance_")
 }
 
-func newPostgresTestDatabaseDetails(t *testing.T, baseURL string) (string, string) {
+func newPostgresTestDatabaseDetails(t *testing.T, admission *pgtest.Admission) (string, *pgtest.Database) {
 	t.Helper()
-	parsed, err := url.Parse(baseURL)
-	if err != nil {
-		t.Fatal(err)
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
-	admin, err := pgx.Connect(ctx, baseURL)
-	if err != nil {
-		t.Fatalf("connect to PostgreSQL integration server: %v", err)
-	}
-	var random [4]byte
-	if _, err := rand.Read(random[:]); err != nil {
-		admin.Close(ctx)
-		t.Fatal(err)
-	}
-	dbName := fmt.Sprintf("msoc_migrate_provenance_%d_%s", time.Now().Unix(), hex.EncodeToString(random[:]))
-	quotedName := pgx.Identifier{dbName}.Sanitize()
-	if _, err := admin.Exec(ctx, "create database "+quotedName); err != nil {
-		admin.Close(ctx)
-		t.Fatalf("create PostgreSQL integration database: %v", err)
-	}
-	t.Cleanup(func() {
-		cleanupCtx, cleanupCancel := context.WithTimeout(context.Background(), postgresTestDatabaseCleanupTimeout)
-		defer cleanupCancel()
-		if err := dropPostgresTestDatabase(cleanupCtx, baseURL, dbName); err != nil {
-			t.Errorf("drop PostgreSQL integration database: %v", err)
-		}
-	})
-	if err := admin.Close(ctx); err != nil {
-		t.Fatal(err)
-	}
-
-	parsed.Path = "/" + dbName
-	return dbName, parsed.String()
-}
-
-func dropPostgresTestDatabase(ctx context.Context, baseURL, dbName string) (returnErr error) {
-	cleanupConn, err := pgx.Connect(ctx, baseURL)
-	if err != nil {
-		return fmt.Errorf("connect for PostgreSQL integration cleanup: %w", err)
-	}
-	defer func() {
-		closeCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer cancel()
-		if err := cleanupConn.Close(closeCtx); err != nil {
-			returnErr = errors.Join(returnErr, fmt.Errorf("close PostgreSQL integration cleanup connection: %w", err))
-		}
-	}()
-
-	quotedName := pgx.Identifier{dbName}.Sanitize()
-	ticker := time.NewTicker(postgresTestDatabaseCleanupPollInterval)
-	defer ticker.Stop()
-	var activeSessions int
-	var lastDropErr error
-	for {
-		if err := cleanupConn.QueryRow(ctx, `select count(*) from pg_stat_activity where datname = $1 and pid <> pg_backend_pid()`, dbName).Scan(&activeSessions); err != nil {
-			return fmt.Errorf("inspect active sessions for PostgreSQL integration database %q: %w", dbName, err)
-		}
-		if activeSessions == 0 {
-			if _, err := cleanupConn.Exec(ctx, "drop database if exists "+quotedName); err == nil {
-				return nil
-			} else if !isPostgresDatabaseInUseError(err) {
-				return fmt.Errorf("drop PostgreSQL integration database %q: %w", dbName, err)
-			} else {
-				lastDropErr = err
-			}
-		}
-
-		select {
-		case <-ctx.Done():
-			if lastDropErr != nil {
-				return fmt.Errorf("timed out dropping PostgreSQL integration database %q with %d active session(s); last transient drop error: %v: %w", dbName, activeSessions, lastDropErr, ctx.Err())
-			}
-			return fmt.Errorf("timed out waiting for %d active session(s) on PostgreSQL integration database %q to drain: %w", activeSessions, dbName, ctx.Err())
-		case <-ticker.C:
-		}
-	}
-}
-
-func isPostgresDatabaseInUseError(err error) bool {
-	var pgErr *pgconn.PgError
-	return errors.As(err, &pgErr) && pgErr.Code == "55006"
+	database := newPostgresTestDatabase(t, admission)
+	return database.Name(), database
 }

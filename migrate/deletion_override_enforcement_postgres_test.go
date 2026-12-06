@@ -5,11 +5,11 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"github.com/target/goalert/devtools/pgtest"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/stdlib"
 	"github.com/stretchr/testify/require"
 	"github.com/target/goalert/assignment"
@@ -246,9 +246,9 @@ func TestPostgresDeletionEnforcementOverrideCleanup(t *testing.T) {
 }
 
 // A deterministic SQL blocking barrier, from the existing native profile suites.
-func overrideProfileTraced(t *testing.T, uri string, needle string) (*sql.DB, *serviceProfileCertificationBarrier) {
+func overrideProfileTraced(t *testing.T, database *pgtest.Database, needle string) (*sql.DB, *serviceProfileCertificationBarrier) {
 	t.Helper()
-	conf, err := pgx.ParseConfig(uri)
+	conf, err := database.ConnConfig()
 	require.NoError(t, err)
 	b := &serviceProfileCertificationBarrier{nrQueryBarrier: &nrQueryBarrier{needle: needle, arrived: make(chan struct{}), resume: make(chan struct{})}}
 	conf.Tracer = b
@@ -429,7 +429,7 @@ func TestPostgresDeletionEnforcementOverrideAuthorization(t *testing.T) {
 }
 
 func TestPostgresDeletionEnforcementOverrideIndependent(t *testing.T) {
-	ctx, uri, db := boundedAuditDB(t, len(Names()))
+	ctx, database, db := boundedAuditDB(t, len(Names()))
 	ctx = permission.SystemContext(ctx, "OverrideProfileTest")
 	for _, first := range []string{"writer", "delete"} {
 		for index := 0; index < 9; index++ {
@@ -458,7 +458,7 @@ func TestPostgresDeletionEnforcementOverrideIndependent(t *testing.T) {
 					require.NoError(t, err)
 					require.EqualValues(t, 1, n)
 				}
-				conf, err := pgx.ParseConfig(uri)
+				conf, err := database.ConnConfig()
 				require.NoError(t, err)
 				barrier := &serviceProfileCertificationBarrier{nrQueryBarrier: &nrQueryBarrier{needle: "VALUES($1,'certified'", arrived: make(chan struct{}), resume: make(chan struct{})}}
 				if first == "delete" {

@@ -105,14 +105,29 @@ func ParseURI(raw string) (*url.URL, error) {
 // Admission fixes the identity and pins the private directory and socket
 // entries for the lifetime of one runner or test process.
 type Admission struct {
-	id        Identity
-	directory os.FileInfo
-	socket    os.FileInfo
+	id         Identity
+	directory  os.FileInfo
+	socket     os.FileInfo
+	runPattern string
 }
 
 // Admit checks the exact input with the same pgx parser used by the harness,
 // before pinning the socket. It does not connect.
 func Admit(raw, encodedIdentity string) (*Admission, error) {
+	a, err := prepareAdmission(raw, encodedIdentity)
+	if err != nil {
+		return nil, err
+	}
+	if _, err := a.parse(raw, a.id.Database); err != nil {
+		return nil, err
+	}
+	return a, nil
+}
+
+// Prepare the filesystem-bound target without running the driver parser.
+// Test processes must first verify a live Runner grant.
+func prepareAdmission(raw, encodedIdentity string) (*Admission, error) {
+
 	if raw == "" {
 		return nil, ErrURI
 	}
@@ -123,7 +138,7 @@ func Admit(raw, encodedIdentity string) (*Admission, error) {
 		return nil, ErrIdentity
 	}
 	a := &Admission{id: id}
-	if _, err := a.parse(raw, id.Database); err != nil {
+	if _, err := a.validateURI(raw, id.Database); err != nil {
 		return nil, err
 	}
 	resolved, err := filepath.EvalSymlinks(id.SocketDir)
@@ -153,28 +168,37 @@ func rejectInheritedSettings() error {
 	return nil
 }
 
-func (a *Admission) parse(raw, expectedDatabase string) (*pgxpool.Config, error) {
+func (a *Admission) validateURI(raw, expectedDatabase string) (string, error) {
 	u, err := ParseURI(raw)
 	if err != nil {
-		return nil, err
+		return "", err
 	}
 	database := strings.TrimPrefix(u.Path, "/")
 	if u.Host != "" || u.User != nil || !validDBName(database) ||
 		(expectedDatabase != "" && expectedDatabase != database) {
-		return nil, ErrTarget
+		return "", ErrTarget
 	}
 	query := u.Query() // ParseURI already checked the encoding.
 	expected := a.id.parameters()
 	if len(query) != len(expected) {
-		return nil, ErrTarget
+		return "", ErrTarget
 	}
 	for key, values := range expected {
 		actual := query[key]
 		if len(actual) != 1 || actual[0] != values[0] {
-			return nil, ErrTarget
+			return "", ErrTarget
 		}
 	}
 	if err := rejectInheritedSettings(); err != nil {
+		return "", err
+	}
+
+	return database, nil
+}
+
+func (a *Admission) parse(raw, expectedDatabase string) (*pgxpool.Config, error) {
+	database, err := a.validateURI(raw, expectedDatabase)
+	if err != nil {
 		return nil, err
 	}
 
@@ -221,6 +245,11 @@ func (a *Admission) PoolConfig(raw, database string) (*pgxpool.Config, error) {
 		}
 		if err := a.checkSocket(); err != nil {
 			return nil, err
+		}
+		if a.runPattern != "" {
+			if pattern, err := a.testRun(); err != nil || pattern != a.runPattern {
+				return nil, ErrRun
+			}
 		}
 		return dial(ctx, network, address)
 	}

@@ -968,7 +968,7 @@ func TestPostgresDeletionEnforcementServiceControllerMissingWindow(t *testing.T)
 			f, other := newServiceProfileFixture(t, ctx, db), newServiceProfileFixture(t, ctx, db)
 			enforcementExec(t, ctx, db, `UPDATE users SET role='admin' WHERE id=$1`, f.actor)
 			human := previewAdmit(t, ctx, db, f.actor)
-			conf, err := pgx.ParseConfig(uri)
+			conf, err := uri.ConnConfig()
 			require.NoError(t, err)
 			barrier := &serviceProfileCertificationBarrier{nrQueryBarrier: &nrQueryBarrier{needle: "VALUES($1,'certified'", arrived: make(chan struct{}), resume: make(chan struct{})}}
 			conf.Tracer = barrier
@@ -1073,7 +1073,7 @@ func TestPostgresDeletionEnforcementServiceScopedAlertStatusWriters(t *testing.T
 				}
 				aid := serviceProfileAlert(t, ctx, db, f.service, status)
 				version := serviceProfileVersion(t, ctx, db, f.service)
-				conf, err := pgx.ParseConfig(uri)
+				conf, err := uri.ConnConfig()
 				require.NoError(t, err)
 				barrier := &nrQueryBarrier{needle: "commit", arrived: make(chan struct{}), resume: make(chan struct{})}
 				if first == "writer" {

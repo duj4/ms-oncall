@@ -7,6 +7,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"github.com/target/goalert/devtools/pgtest"
 	"os"
 	"path/filepath"
 	"sort"
@@ -15,7 +16,6 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/stretchr/testify/require"
 	pgdump "github.com/target/goalert/devtools/pgdump-lite"
@@ -25,22 +25,22 @@ import (
 
 const boundedAuditTable = "schedule_rotation_update_audit_events"
 
-func boundedAuditDB(t *testing.T, position int) (context.Context, string, *sql.DB) {
+func boundedAuditDB(t *testing.T, position int) (context.Context, *pgtest.Database, *sql.DB) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	t.Cleanup(cancel)
-	name, uri := newPostgresTestDatabaseDetails(t, postgresIntegrationURL(t))
+	name, database := newPostgresTestDatabaseDetails(t, postgresIntegration(t))
 	t.Log("task-owned isolated database:", name)
 	h, err := loadEmbeddedHistory()
 	require.NoError(t, err)
-	n, err := Up(ctx, uri, h.entries[position-1].Name)
+	n, err := Connector(database.Connect).Up(ctx, h.entries[position-1].Name)
 	require.NoError(t, err)
 	require.Equal(t, position, n)
-	db, err := sql.Open("pgx", uri)
+	db, err := database.OpenDB()
 	require.NoError(t, err)
 	db.SetMaxOpenConns(4)
 	t.Cleanup(func() { require.NoError(t, db.Close()) })
-	return ctx, uri, db
+	return ctx, database, db
 }
 
 func boundedEvidence(t *testing.T, db *sql.DB, label string) string {
@@ -108,7 +108,7 @@ func boundedCount(t *testing.T, db *sql.DB) int {
 }
 
 func TestPostgresBoundedAuditUpgradePreservation(t *testing.T) {
-	ctx, uri, db := boundedAuditDB(t, 290)
+	ctx, database, db := boundedAuditDB(t, 290)
 	f := newBoundedFixture(t, ctx, db)
 	tx, err := db.BeginTx(ctx, nil)
 	require.NoError(t, err)
@@ -133,7 +133,7 @@ func TestPostgresBoundedAuditUpgradePreservation(t *testing.T) {
 	for i, q := range queries {
 		require.NoError(t, db.QueryRowContext(ctx, q).Scan(&before[i]))
 	}
-	n, err := Up(ctx, uri, "existing-root-global-update-audit")
+	n, err := Connector(database.Connect).Up(ctx, "existing-root-global-update-audit")
 	require.NoError(t, err)
 	require.Equal(t, 2, n)
 	for i, q := range queries {
@@ -141,32 +141,32 @@ func TestPostgresBoundedAuditUpgradePreservation(t *testing.T) {
 		require.NoError(t, db.QueryRowContext(ctx, q).Scan(&after))
 		require.Equal(t, before[i], after, "old snapshot %d", i)
 	}
-	n, err = Up(ctx, uri, "")
+	n, err = Connector(database.Connect).Up(ctx, "")
 	require.NoError(t, err)
 	require.Equal(t, len(Names())-292, n)
-	require.NoError(t, VerifyAll(ctx, uri))
-	require.NoError(t, VerifyIsLatest(ctx, uri))
-	n, err = Up(ctx, uri, "")
+	require.NoError(t, Connector(database.Connect).VerifyAll(ctx))
+	require.NoError(t, Connector(database.Connect).VerifyIsLatest(ctx))
+	n, err = Connector(database.Connect).Up(ctx, "")
 	require.NoError(t, err)
 	require.Zero(t, n)
 	h, err := loadEmbeddedHistory()
 	require.NoError(t, err)
 	for _, target := range []string{h.entries[289].Name, h.entries[288].Name} {
-		n, err = Down(ctx, uri, target)
+		n, err = Connector(database.Connect).Down(ctx, target)
 		require.Zero(t, n)
 		var pg *pgconn.PgError
 		require.ErrorAs(t, err, &pg)
 		require.Equal(t, "55000", pg.Code)
-		require.NoError(t, VerifyAll(ctx, uri))
+		require.NoError(t, Connector(database.Connect).VerifyAll(ctx))
 	}
 	boundedEvidence(t, db, "after-up-and-refused-down")
 }
 
 func TestPostgresBoundedAuditMigrationAtomicity(t *testing.T) {
-	ctx, uri, db := boundedAuditDB(t, 290)
+	ctx, database, db := boundedAuditDB(t, 290)
 	_, err := db.ExecContext(ctx, "CREATE TABLE "+boundedAuditTable+"(collision boolean)")
 	require.NoError(t, err)
-	n, err := Up(ctx, uri, "existing-root-global-update-audit")
+	n, err := Connector(database.Connect).Up(ctx, "existing-root-global-update-audit")
 	require.Error(t, err)
 	require.Zero(t, n)
 	checkAbsent := func() {
@@ -186,7 +186,7 @@ func TestPostgresBoundedAuditMigrationAtomicity(t *testing.T) {
 	require.NoError(t, err)
 	m, err := parseMigrations(h)
 	require.NoError(t, err)
-	conn, err := pgx.Connect(ctx, uri)
+	conn, err := database.Connect(ctx)
 	require.NoError(t, err)
 	_, err = conn.Begin(ctx)
 	require.NoError(t, err)
@@ -207,15 +207,15 @@ func TestPostgresBoundedAuditMigrationAtomicity(t *testing.T) {
 	var absent bool
 	require.NoError(t, db.QueryRowContext(ctx, "SELECT to_regclass('"+boundedAuditTable+"') IS NULL").Scan(&absent))
 	require.True(t, absent)
-	n, err = Up(ctx, uri, "existing-root-global-update-audit")
+	n, err = Connector(database.Connect).Up(ctx, "existing-root-global-update-audit")
 	require.NoError(t, err)
 	require.Equal(t, 2, n)
 	boundedEvidence(t, db, "recovered")
 }
 
 func TestPostgresBoundedAuditHistoryFailClosed(t *testing.T) {
-	ctx, uri, db := boundedAuditDB(t, 291)
-	conn, err := pgx.Connect(ctx, uri)
+	ctx, database, db := boundedAuditDB(t, 291)
+	conn, err := database.Connect(ctx)
 	require.NoError(t, err)
 	defer conn.Close(ctx)
 	for name, mutation := range map[string]string{
@@ -243,13 +243,13 @@ func TestPostgresBoundedAuditHistoryFailClosed(t *testing.T) {
 	var pg *pgconn.PgError
 	require.ErrorAs(t, err, &pg)
 	require.Equal(t, "23505", pg.Code)
-	n, err := Up(ctx, uri, "existing-root-global-update-audit")
+	n, err := Connector(database.Connect).Up(ctx, "existing-root-global-update-audit")
 	require.NoError(t, err)
 	require.Equal(t, 1, n)
-	n, err = Up(ctx, uri, "")
+	n, err = Connector(database.Connect).Up(ctx, "")
 	require.NoError(t, err)
 	require.Equal(t, len(Names())-292, n)
-	require.NoError(t, VerifyAll(ctx, uri))
+	require.NoError(t, Connector(database.Connect).VerifyAll(ctx))
 	boundedEvidence(t, db, "rejected-corruption-restored")
 }
 
@@ -467,8 +467,8 @@ func TestPostgresBoundedAuditRotationEffects(t *testing.T) {
 // Reproduce the make db-schema header and the repository's actual DumpSchema
 // using only a new isolated DB. No shared mk_dump_schema name or schema fixture.
 func TestPostgresBoundedAuditCanonicalSchema(t *testing.T) {
-	ctx, uri, db := boundedAuditDB(t, 294)
-	conn, err := pgx.Connect(ctx, uri)
+	ctx, database, db := boundedAuditDB(t, 294)
+	conn, err := database.Connect(ctx)
 	require.NoError(t, err)
 	defer conn.Close(ctx)
 	entries, err := migrationFS.ReadDir("migrations")

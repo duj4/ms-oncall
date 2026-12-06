@@ -7,13 +7,13 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"github.com/target/goalert/devtools/pgtest"
 	"math"
 	"testing"
 	"testing/fstest"
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5"
 	"github.com/stretchr/testify/require"
 	audit "github.com/target/goalert/user/authsubjectdeleteaudit"
 	useraudit "github.com/target/goalert/user/deleteaudit"
@@ -42,29 +42,29 @@ func TestPostgresAuthSubjectDeleteMigration(t *testing.T) {
 	for _, start := range []int{0, 302} {
 		t.Run(fmt.Sprint(start), func(t *testing.T) {
 			ctx := context.Background()
-			var uri string
+			var database *pgtest.Database
 			var db *sql.DB
 			if start == 0 {
-				uri = newPostgresTestDatabase(t, postgresIntegrationURL(t))
+				database = newPostgresTestDatabase(t, postgresIntegration(t))
 				var err error
-				db, err = sql.Open("pgx", uri)
+				db, err = database.OpenDB()
 				require.NoError(t, err)
 				t.Cleanup(func() { require.NoError(t, db.Close()) })
 			} else {
-				ctx, uri, db = boundedAuditDB(t, start)
+				ctx, database, db = boundedAuditDB(t, start)
 				tx, err := db.BeginTx(ctx, nil)
 				require.NoError(t, err)
 				require.NoError(t, useraudit.Append(ctx, tx, sd8SchemaEvent()))
 				require.NoError(t, tx.Commit())
-				require.Error(t, VerifyAll(ctx, uri))
-				require.Error(t, VerifyIsLatest(ctx, uri))
+				require.Error(t, Connector(database.Connect).VerifyAll(ctx))
+				require.Error(t, Connector(database.Connect).VerifyIsLatest(ctx))
 			}
-			n, err := Up(ctx, uri, "")
+			n, err := Connector(database.Connect).Up(ctx, "")
 			require.NoError(t, err)
 			require.Equal(t, len(Names())-start, n)
-			require.NoError(t, VerifyAll(ctx, uri))
-			require.NoError(t, VerifyIsLatest(ctx, uri))
-			n, err = Up(ctx, uri, "")
+			require.NoError(t, Connector(database.Connect).VerifyAll(ctx))
+			require.NoError(t, Connector(database.Connect).VerifyIsLatest(ctx))
+			n, err = Connector(database.Connect).Up(ctx, "")
 			require.NoError(t, err)
 			require.Zero(t, n)
 			if start == 302 {
@@ -159,7 +159,7 @@ func TestPostgresAuthSubjectFailureObservation(t *testing.T) {
 }
 
 func TestPostgresAuthSubjectOldHistoryGate(t *testing.T) {
-	ctx, uri, _ := boundedAuditDB(t, len(Names()))
+	ctx, database, _ := boundedAuditDB(t, len(Names()))
 	h, err := loadEmbeddedHistory()
 	require.NoError(t, err)
 	marker := []byte(",\n    {\n      \"id\": \"ms-oncall-auth-subject-delete-audit-d09-sd9\",")
@@ -174,7 +174,7 @@ func TestPostgresAuthSubjectOldHistoryGate(t *testing.T) {
 	}
 	old, err := loadCanonicalHistory(files)
 	require.NoError(t, err)
-	conn, err := pgx.Connect(ctx, uri)
+	conn, err := database.Connect(ctx)
 	require.NoError(t, err)
 	defer conn.Close(ctx)
 	_, err = loadAppliedHistory(ctx, conn, old)

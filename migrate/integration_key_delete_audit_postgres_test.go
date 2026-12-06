@@ -45,11 +45,11 @@ func integrationKeyDeleteAuditSchemaAndReplay(t *testing.T, start int) {
 	require.NoError(t, err)
 	var safe uuid.UUID
 	require.NoError(t, db.QueryRowContext(ctx, `INSERT INTO integration_keys(id,service_id,name,type) VALUES($1,$2,'SYNTHETIC_NAME_SECRET','generic') RETURNING audit_resource_id`, credential, svc).Scan(&safe))
-	n, err := Up(ctx, uri, "")
+	n, err := Connector(uri.Connect).Up(ctx, "")
 	require.NoError(t, err)
 	require.Equal(t, len(Names())-start, n)
-	require.NoError(t, VerifyAll(ctx, uri))
-	require.NoError(t, VerifyIsLatest(ctx, uri))
+	require.NoError(t, Connector(uri.Connect).VerifyAll(ctx))
+	require.NoError(t, Connector(uri.Connect).VerifyIsLatest(ctx))
 	var unchanged uuid.UUID
 	require.NoError(t, db.QueryRowContext(ctx, `SELECT audit_resource_id FROM integration_keys WHERE id=$1`, credential).Scan(&unchanged))
 	require.Equal(t, safe, unchanged)
@@ -114,6 +114,6 @@ func integrationKeyDeleteAuditSchemaAndReplay(t *testing.T, start int) {
 	var after string
 	require.NoError(t, db.QueryRowContext(ctx, `SELECT to_jsonb(e)::text FROM integration_key_delete_audit_events e WHERE event_id=$1`, e.EventID).Scan(&after))
 	require.Equal(t, raw, after)
-	_, err = Down(ctx, uri, "service-cascade-b2-effects")
+	_, err = Connector(uri.Connect).Down(ctx, "service-cascade-b2-effects")
 	require.Error(t, err)
 }

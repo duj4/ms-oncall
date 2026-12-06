@@ -71,7 +71,7 @@ func TestRiverCorrectnessCanonicalBundle(t *testing.T) {
 // consumes the jobs, so committed business state and durable work can be
 // inspected independently.
 func TestPostgresRiverCorrectnessUpgradeAndReusedSession(t *testing.T) {
-	baseURL := postgresIntegrationURL(t)
+	admission := postgresIntegration(t)
 	var dbName string
 	t.Cleanup(func() {
 		if dbName == "" {
@@ -79,7 +79,7 @@ func TestPostgresRiverCorrectnessUpgradeAndReusedSession(t *testing.T) {
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
-		admin, err := pgx.Connect(ctx, baseURL)
+		admin, err := admission.Maintenance(ctx)
 		if err != nil {
 			t.Error(err)
 			return
@@ -95,7 +95,7 @@ func TestPostgresRiverCorrectnessUpgradeAndReusedSession(t *testing.T) {
 		}
 	})
 	// The helper registers its drop after the absence check, so it runs first.
-	dbName, testURL := newPostgresTestDatabaseDetails(t, baseURL)
+	dbName, testDB := newPostgresTestDatabaseDetails(t, admission)
 	t.Logf("task-owned database: %s", dbName)
 
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
@@ -104,27 +104,27 @@ func TestPostgresRiverCorrectnessUpgradeAndReusedSession(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if count, err := Up(ctx, testURL, history.entries[281-1].Name); err != nil || count != 281 {
+	if count, err := Connector(testDB.Connect).Up(ctx, history.entries[281-1].Name); err != nil || count != 281 {
 		t.Fatalf("empty -> 281 = (%d, %v)", count, err)
 	}
 	t.Log("empty -> 281: applied 281")
-	if count, err := Up(ctx, testURL, history.entries[288-1].Name); err != nil || count != 7 {
+	if count, err := Connector(testDB.Connect).Up(ctx, history.entries[288-1].Name); err != nil || count != 7 {
 		t.Fatalf("281 -> 288 = (%d, %v)", count, err)
 	}
 	t.Log("281 -> 288: applied 7")
 	prefix := *history
 	prefix.entries = history.entries[:288]
-	before := assertDeterministicProvenanceState(t, ctx, testURL, &prefix)
-	if err := VerifyAll(ctx, testURL); err == nil || !strings.Contains(err.Error(), history.latest().Name) {
+	before := assertDeterministicProvenanceState(t, ctx, testDB, &prefix)
+	if err := Connector(testDB.Connect).VerifyAll(ctx); err == nil || !strings.Contains(err.Error(), history.latest().Name) {
 		t.Fatalf("position-288 VerifyAll = %v, want pending position 289", err)
 	}
 
-	conn, err := pgx.Connect(ctx, testURL)
+	conn, err := testDB.Connect(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer conn.Close(ctx)
-	observer, err := pgx.Connect(ctx, testURL)
+	observer, err := testDB.Connect(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -240,11 +240,11 @@ func TestPostgresRiverCorrectnessUpgradeAndReusedSession(t *testing.T) {
 		runRiverGuardTransaction(t, ctx, conn, observer, path, 2, 1, false)
 	}
 
-	if count, err := Up(ctx, testURL, ""); err != nil || count != 1 {
+	if count, err := Connector(testDB.Connect).Up(ctx, ""); err != nil || count != 1 {
 		t.Fatalf("288 -> 289 = (%d, %v)", count, err)
 	}
 	t.Log("288 -> 289: applied 1")
-	after := assertDeterministicProvenanceState(t, ctx, testURL, history)
+	after := assertDeterministicProvenanceState(t, ctx, testDB, history)
 	if !slices.Equal(before, after[:288]) {
 		t.Fatal("upgrade changed position 1–288 provenance")
 	}
@@ -261,15 +261,15 @@ func TestPostgresRiverCorrectnessUpgradeAndReusedSession(t *testing.T) {
 	if migrationCount != 289 || provenanceCount != 289 {
 		t.Fatalf("execution/provenance counts = %d/%d, want 289/289", migrationCount, provenanceCount)
 	}
-	for name, verify := range map[string]func(context.Context, string) error{
-		"VerifyAll": VerifyAll, "VerifyIsLatest": VerifyIsLatest,
+	for name, verify := range map[string]func(context.Context) error{
+		"VerifyAll": Connector(testDB.Connect).VerifyAll, "VerifyIsLatest": Connector(testDB.Connect).VerifyIsLatest,
 	} {
-		if err := verify(ctx, testURL); err != nil {
+		if err := verify(ctx); err != nil {
 			t.Fatalf("%s: %v", name, err)
 		}
 		t.Logf("%s: PASS", name)
 	}
-	if count, err := Up(ctx, testURL, ""); err != nil || count != 0 {
+	if count, err := Connector(testDB.Connect).Up(ctx, ""); err != nil || count != 0 {
 		t.Fatalf("repeated upgrade = (%d, %v), want no-op", count, err)
 	}
 	t.Logf("gorp=%d provenance=%d tail=%s; repeated upgrade applied 0", migrationCount, provenanceCount, LatestID())

@@ -6,7 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"net/url"
+	"github.com/target/goalert/devtools/pgtest"
 	"reflect"
 	"sort"
 	"strings"
@@ -30,7 +30,7 @@ import (
 )
 
 func TestPostgresResourceRootOrganizationOwnershipMigration(t *testing.T) {
-	baseURL := postgresIntegrationURL(t)
+	admission := postgresIntegration(t)
 	history, err := loadEmbeddedHistory()
 	if err != nil {
 		t.Fatal(err)
@@ -45,16 +45,16 @@ func TestPostgresResourceRootOrganizationOwnershipMigration(t *testing.T) {
 	defer cancel()
 
 	t.Run("clean chain constraints and foreign keys", func(t *testing.T) {
-		testURL := newPostgresTestDatabase(t, baseURL)
-		if count, err := Up(ctx, testURL, ""); err != nil {
+		testDB := newPostgresTestDatabase(t, admission)
+		if count, err := Connector(testDB.Connect).Up(ctx, ""); err != nil {
 			t.Fatal(err)
 		} else if count != len(history.entries) {
 			t.Fatalf("clean chain applied %d migrations, want %d", count, len(history.entries))
 		}
-		assertResourceRootOwnershipSchema(t, ctx, testURL, true)
-		assertResourceRootOwnershipProvenance(t, ctx, testURL, position281, true)
+		assertResourceRootOwnershipSchema(t, ctx, testDB, true)
+		assertResourceRootOwnershipProvenance(t, ctx, testDB, position281, true)
 
-		conn, err := pgx.Connect(ctx, testURL)
+		conn, err := testDB.Connect(ctx)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -87,13 +87,13 @@ func TestPostgresResourceRootOrganizationOwnershipMigration(t *testing.T) {
 	})
 
 	t.Run("populated position 280 fails atomically", func(t *testing.T) {
-		testURL := newPostgresTestDatabase(t, baseURL)
-		if count, err := Up(ctx, testURL, position280.Name); err != nil {
+		testDB := newPostgresTestDatabase(t, admission)
+		if count, err := Connector(testDB.Connect).Up(ctx, position280.Name); err != nil {
 			t.Fatal(err)
 		} else if count != int(position280.Position) {
 			t.Fatalf("position-280 setup applied %d migrations, want %d", count, position280.Position)
 		}
-		conn, err := pgx.Connect(ctx, testURL)
+		conn, err := testDB.Connect(ctx)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -102,7 +102,7 @@ func TestPostgresResourceRootOrganizationOwnershipMigration(t *testing.T) {
 			t.Fatal(err)
 		}
 
-		count, err := Up(ctx, testURL, position281.Name)
+		count, err := Connector(testDB.Connect).Up(ctx, position281.Name)
 		if count != 0 || err == nil {
 			t.Fatalf("populated position-281 Up = (%d, %v), want zero applied and refusal", count, err)
 		}
@@ -110,10 +110,10 @@ func TestPostgresResourceRootOrganizationOwnershipMigration(t *testing.T) {
 		if !errors.As(err, &databaseError) || databaseError.Code != "23502" {
 			t.Fatalf("populated position-281 Up error = %#v / %v, want SQLSTATE 23502", databaseError, err)
 		}
-		assertResourceRootOwnershipSchema(t, ctx, testURL, false)
-		assertResourceRootOwnershipProvenance(t, ctx, testURL, position281, false)
+		assertResourceRootOwnershipSchema(t, ctx, testDB, false)
+		assertResourceRootOwnershipProvenance(t, ctx, testDB, position281, false)
 
-		conn, err = pgx.Connect(ctx, testURL)
+		conn, err = testDB.Connect(ctx)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -130,26 +130,26 @@ func TestPostgresResourceRootOrganizationOwnershipMigration(t *testing.T) {
 	})
 
 	t.Run("safe empty Down and populated refusal", func(t *testing.T) {
-		testURL := newPostgresTestDatabase(t, baseURL)
-		if count, err := Up(ctx, testURL, position281.Name); err != nil {
+		testDB := newPostgresTestDatabase(t, admission)
+		if count, err := Connector(testDB.Connect).Up(ctx, position281.Name); err != nil {
 			t.Fatal(err)
 		} else if count != int(position281.Position) {
 			t.Fatalf("clean chain applied %d migrations, want %d", count, int(position281.Position))
 		}
-		if count, err := Down(ctx, testURL, position280.Name); err != nil {
+		if count, err := Connector(testDB.Connect).Down(ctx, position280.Name); err != nil {
 			t.Fatal(err)
 		} else if count != 1 {
 			t.Fatalf("empty position-281 Down applied %d migrations, want 1", count)
 		}
-		assertResourceRootOwnershipSchema(t, ctx, testURL, false)
-		assertResourceRootOwnershipProvenance(t, ctx, testURL, position281, false)
-		if count, err := Up(ctx, testURL, position281.Name); err != nil {
+		assertResourceRootOwnershipSchema(t, ctx, testDB, false)
+		assertResourceRootOwnershipProvenance(t, ctx, testDB, position281, false)
+		if count, err := Connector(testDB.Connect).Up(ctx, position281.Name); err != nil {
 			t.Fatal(err)
 		} else if count != 1 {
 			t.Fatalf("position-281 reapply applied %d migrations, want 1", count)
 		}
 
-		conn, err := pgx.Connect(ctx, testURL)
+		conn, err := testDB.Connect(ctx)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -170,7 +170,7 @@ func TestPostgresResourceRootOrganizationOwnershipMigration(t *testing.T) {
 			t.Fatal(err)
 		}
 
-		count, err := Down(ctx, testURL, position280.Name)
+		count, err := Connector(testDB.Connect).Down(ctx, position280.Name)
 		if count != 0 || err == nil {
 			t.Fatalf("populated position-281 Down = (%d, %v), want zero applied and refusal", count, err)
 		}
@@ -179,27 +179,27 @@ func TestPostgresResourceRootOrganizationOwnershipMigration(t *testing.T) {
 			databaseError.Message != "position-281 downgrade refused: resource rows retain Organization ownership" {
 			t.Fatalf("populated position-281 Down error = %#v / %v", databaseError, err)
 		}
-		assertResourceRootOwnershipSchema(t, ctx, testURL, true)
-		assertResourceRootOwnershipProvenance(t, ctx, testURL, position281, true)
-		if count, err := Up(ctx, testURL, ""); err != nil {
+		assertResourceRootOwnershipSchema(t, ctx, testDB, true)
+		assertResourceRootOwnershipProvenance(t, ctx, testDB, position281, true)
+		if count, err := Connector(testDB.Connect).Up(ctx, ""); err != nil {
 			t.Fatal(err)
 		} else if count != len(history.entries)-int(position281.Position) {
 			t.Fatalf("post-refusal upgrade applied %d migrations, want %d", count, len(history.entries)-int(position281.Position))
 		}
-		if err := VerifyAll(ctx, testURL); err != nil {
+		if err := Connector(testDB.Connect).VerifyAll(ctx); err != nil {
 			t.Fatal(err)
 		}
 	})
 
 	t.Run("concurrent committed create forces Down refusal", func(t *testing.T) {
-		testURL := newPostgresTestDatabase(t, baseURL)
-		if count, err := Up(ctx, testURL, position281.Name); err != nil {
+		testDB := newPostgresTestDatabase(t, admission)
+		if count, err := Connector(testDB.Connect).Up(ctx, position281.Name); err != nil {
 			t.Fatal(err)
 		} else if count != int(position281.Position) {
 			t.Fatalf("position-281 setup applied %d migrations, want %d", count, int(position281.Position))
 		}
 
-		insertConn, err := pgx.Connect(ctx, testURL)
+		insertConn, err := testDB.Connect(ctx)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -226,7 +226,17 @@ func TestPostgresResourceRootOrganizationOwnershipMigration(t *testing.T) {
 		}
 
 		applicationName := "resource-root-down-" + uuid.NewString()
-		downURL := postgresURLWithApplicationName(t, testURL, applicationName)
+		down := Connector(func(ctx context.Context) (*pgx.Conn, error) {
+			conn, err := testDB.Connect(ctx)
+			if err != nil {
+				return nil, err
+			}
+			if _, err := conn.Exec(ctx, "SELECT set_config('application_name', $1, false)", applicationName); err != nil {
+				_ = conn.Close(ctx)
+				return nil, err
+			}
+			return conn, nil
+		})
 		type downResult struct {
 			count int
 			err   error
@@ -235,11 +245,11 @@ func TestPostgresResourceRootOrganizationOwnershipMigration(t *testing.T) {
 		downCtx, cancelDown := context.WithTimeout(ctx, 30*time.Second)
 		defer cancelDown()
 		go func() {
-			count, err := Down(downCtx, downURL, position280.Name)
+			count, err := down.Down(downCtx, position280.Name)
 			downResultCh <- downResult{count: count, err: err}
 		}()
 
-		observer, err := pgx.Connect(ctx, testURL)
+		observer, err := testDB.Connect(ctx)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -304,40 +314,28 @@ func TestPostgresResourceRootOrganizationOwnershipMigration(t *testing.T) {
 		if persistedOrganizationID != organizationID {
 			t.Fatalf("committed concurrent schedule owner = %s, want %s", persistedOrganizationID, organizationID)
 		}
-		assertResourceRootOwnershipSchema(t, ctx, testURL, true)
-		assertResourceRootOwnershipProvenance(t, ctx, testURL, position281, true)
-		if count, err := Up(ctx, testURL, ""); err != nil {
+		assertResourceRootOwnershipSchema(t, ctx, testDB, true)
+		assertResourceRootOwnershipProvenance(t, ctx, testDB, position281, true)
+		if count, err := Connector(testDB.Connect).Up(ctx, ""); err != nil {
 			t.Fatal(err)
 		} else if count != len(history.entries)-int(position281.Position) {
 			t.Fatalf("post-refusal upgrade applied %d migrations, want %d", count, len(history.entries)-int(position281.Position))
 		}
-		if err := VerifyAll(ctx, testURL); err != nil {
+		if err := Connector(testDB.Connect).VerifyAll(ctx); err != nil {
 			t.Fatal(err)
 		}
 	})
 }
 
-func postgresURLWithApplicationName(t *testing.T, databaseURL, applicationName string) string {
-	t.Helper()
-	parsed, err := url.Parse(databaseURL)
-	if err != nil {
-		t.Fatal(err)
-	}
-	query := parsed.Query()
-	query.Set("application_name", applicationName)
-	parsed.RawQuery = query.Encode()
-	return parsed.String()
-}
-
 func TestPostgresResourceRootOrganizationOwnershipStores(t *testing.T) {
-	baseURL := postgresIntegrationURL(t)
-	testURL := newPostgresTestDatabase(t, baseURL)
+	admission := postgresIntegration(t)
+	testDB := newPostgresTestDatabase(t, admission)
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
 	defer cancel()
-	if _, err := Up(ctx, testURL, ""); err != nil {
+	if _, err := Connector(testDB.Connect).Up(ctx, ""); err != nil {
 		t.Fatal(err)
 	}
-	db, err := sql.Open("pgx", testURL)
+	db, err := testDB.OpenDB()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -528,14 +526,14 @@ type scopedRootStoreAdapter struct {
 }
 
 func TestPostgresResourceRootOrganizationScopedCRUD(t *testing.T) {
-	baseURL := postgresIntegrationURL(t)
-	testURL := newPostgresTestDatabase(t, baseURL)
+	admission := postgresIntegration(t)
+	testDB := newPostgresTestDatabase(t, admission)
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
 	defer cancel()
-	if _, err := Up(ctx, testURL, ""); err != nil {
+	if _, err := Connector(testDB.Connect).Up(ctx, ""); err != nil {
 		t.Fatal(err)
 	}
-	db, err := sql.Open("pgx", testURL)
+	db, err := testDB.OpenDB()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1265,9 +1263,9 @@ func TestResourceRootOrganizationOwnershipIsInternalOnly(t *testing.T) {
 	}
 }
 
-func assertResourceRootOwnershipSchema(t *testing.T, ctx context.Context, testURL string, present bool) {
+func assertResourceRootOwnershipSchema(t *testing.T, ctx context.Context, testDB *pgtest.Database, present bool) {
 	t.Helper()
-	conn, err := pgx.Connect(ctx, testURL)
+	conn, err := testDB.Connect(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1324,9 +1322,9 @@ func assertResourceRootOwnershipSchema(t *testing.T, ctx context.Context, testUR
 	}
 }
 
-func assertResourceRootOwnershipProvenance(t *testing.T, ctx context.Context, testURL string, entry canonicalMigration, present bool) {
+func assertResourceRootOwnershipProvenance(t *testing.T, ctx context.Context, testDB *pgtest.Database, entry canonicalMigration, present bool) {
 	t.Helper()
-	conn, err := pgx.Connect(ctx, testURL)
+	conn, err := testDB.Connect(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}

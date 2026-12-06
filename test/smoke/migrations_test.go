@@ -3,23 +3,20 @@ package smoke
 import (
 	"bytes"
 	"context"
-	"database/sql"
 	"fmt"
+	"github.com/target/goalert/devtools/pgtest"
 	"math/rand"
 	"os"
-	"strings"
 	"testing"
 	"text/template"
 	"time"
 
-	"github.com/google/uuid"
 	_ "github.com/jackc/pgx/v5/stdlib" // import db driver
 	"github.com/stretchr/testify/require"
 	"github.com/target/goalert/migrate"
 	"github.com/target/goalert/test/smoke/harness"
 	"github.com/target/goalert/test/smoke/migratetest"
 	"github.com/target/goalert/util/log"
-	"github.com/target/goalert/util/sqlutil"
 )
 
 // DefaultSkipToMigration is the default migration to skip to when running the migration tests.
@@ -277,40 +274,16 @@ func migrateLogCtx() context.Context {
 }
 
 func TestMigrations(t *testing.T) {
-	if harness.Isolated() {
-		testProtectedMigrationLifecycle(t)
-		return
-	}
-	if testing.Short() {
-		t.Skip("skipping migrations tests for short mode")
-	}
+	testProtectedMigrationLifecycle(t)
+}
+
+func TestFullMigrationCampaign(t *testing.T) {
+	database := pgtest.Require(t).NewDatabase(t, "migrate_campaign_")
 	t.Parallel()
 	start := "atomic-escalation-policies"
 	t.Logf("Starting migration testing at %s", start)
 
-	db, err := harness.OpenDB("")
-	if err != nil {
-		t.Fatal("failed to open db:", err)
-	}
-	defer db.Close()
-
-	// Postgres has a limit of 63 characters for database names,
-	// it will automatically truncate them, however, starting with
-	// Postgres 17, trying to connect will fail with database not found
-	// if the name is too long. In either case we want to avoid the
-	// truncation, so we generate a name that is guaranteed to be
-	// less than 63 characters.
-	dbName := strings.ReplaceAll("migrate_test_"+time.Now().Format("20060102030405")+uuid.New().String(), "-", "")
-	require.LessOrEqual(t, len(dbName), 63, "database name too long")
-
-	testURL := harness.DBURL(dbName)
-	migrations := harness.Migrations(dbName)
-
-	_, err = db.Exec("create database " + sqlutil.QuoteID(dbName))
-	if err != nil {
-		t.Fatal("failed to create db:", err)
-	}
-	defer func() { _, _ = db.Exec("drop database " + sqlutil.QuoteID(dbName)) }()
+	migrations := migrate.Connector(database.Connect)
 
 	n, err := migrations.Up(migrateLogCtx(), start)
 	if err != nil {
@@ -319,7 +292,7 @@ func TestMigrations(t *testing.T) {
 
 	initSQL := renderQuery(t, migrateInitData)
 
-	err = harness.ExecSQLBatch(context.Background(), testURL, initSQL)
+	err = harness.ExecSQLBatch(context.Background(), database.Connect, initSQL)
 	if err != nil {
 		t.Fatalf("failed to init db %v", err)
 	}
@@ -344,7 +317,7 @@ func TestMigrations(t *testing.T) {
 			}
 
 			initSQL := renderQuery(t, data.SQL)
-			err = harness.ExecSQLBatch(context.Background(), testURL, initSQL)
+			err = harness.ExecSQLBatch(context.Background(), database.Connect, initSQL)
 			require.NoError(t, err, "failed to init db %v", err)
 		}
 	}
@@ -376,7 +349,7 @@ func TestMigrations(t *testing.T) {
 	snapshot := func(t *testing.T, name string) *migratetest.Snapshot {
 		t.Helper()
 
-		pool, err := harness.OpenPool(t.Context(), dbName)
+		pool, err := database.OpenPool(t.Context())
 		require.NoError(t, err)
 		defer pool.Close()
 		snap, err := migratetest.NewSnapshot(t.Context(), pool)
@@ -439,23 +412,10 @@ func TestMigrations(t *testing.T) {
 // The strict Runner exercises the real migration, connector and snapshot paths
 // on an empty private database, with data export limited to one fixture table.
 func testProtectedMigrationLifecycle(t *testing.T) {
+	database := pgtest.Require(t).NewDatabase(t, "migrate_test_")
 	ctx, cancel := context.WithTimeout(t.Context(), 45*time.Second)
 	defer cancel()
-	db, err := harness.OpenDB("")
-	require.NoError(t, err)
-	defer db.Close()
-	name := "migrate_test_" + strings.ReplaceAll(uuid.NewString(), "-", "")
-	quoted := sqlutil.QuoteID(name)
-	_, err = db.ExecContext(ctx, "CREATE DATABASE "+quoted)
-	require.NoError(t, err)
-	defer func() {
-		cleanup, stop := context.WithTimeout(context.Background(), 10*time.Second)
-		defer stop()
-		_, err := db.ExecContext(cleanup, "DROP DATABASE "+quoted)
-		require.NoError(t, err)
-	}()
-
-	migrations := harness.Migrations(name)
+	migrations := migrate.Connector(database.Connect)
 	const before, target = "users-table", "user-settings"
 	count, err := migrations.Up(ctx, target)
 	require.NoError(t, err)
@@ -463,7 +423,7 @@ func testProtectedMigrationLifecycle(t *testing.T) {
 	require.ErrorContains(t, migrations.VerifyAll(ctx), "has not been applied")
 	require.ErrorContains(t, migrations.VerifyIsLatest(ctx), "latest migration in DB")
 
-	pool, err := harness.OpenPool(ctx, name)
+	pool, err := database.OpenPool(ctx)
 	require.NoError(t, err)
 	defer pool.Close()
 	_, err = pool.Exec(ctx, "CREATE TABLE pgtest_snapshot_fixture (value text); INSERT INTO pgtest_snapshot_fixture VALUES ('fixture')")
@@ -486,14 +446,13 @@ func testProtectedMigrationLifecycle(t *testing.T) {
 	require.Equal(t, 1, count)
 
 	var current string
-	conn, err := harness.Connect(ctx, name)
+	conn, err := database.Connect(ctx)
 	require.NoError(t, err)
 	defer conn.Close(ctx)
 	require.NoError(t, conn.QueryRow(ctx, "SELECT current_database()").Scan(&current))
-	require.Equal(t, name, current)
-	connector, err := sd8PGConnector(name)
+	require.Equal(t, database.Name(), current)
+	c, err := database.OpenDB()
 	require.NoError(t, err)
-	c := sql.OpenDB(connector)
 	defer c.Close()
 	var firstPID, nextPID int
 	c.SetMaxIdleConns(0)

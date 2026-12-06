@@ -8,7 +8,6 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/stdlib"
 	"github.com/stretchr/testify/require"
@@ -185,7 +184,7 @@ func TestPostgresDeletionUserPhaseAJSONOldReadGap(t *testing.T) {
 	ctx := permission.SystemContext(base, "UserPhaseA")
 	f := newUserPhaseAFixture(t, ctx, db)
 	id := f.newSchedule(t, ctx)
-	conf, err := pgx.ParseConfig(uri)
+	conf, err := uri.ConnConfig()
 	require.NoError(t, err)
 	barrier := &nrQueryBarrier{needle: "SELECT organization_id FROM public.schedules WHERE id=$1 FOR SHARE NOWAIT", arrived: make(chan struct{}), resume: make(chan struct{})}
 	conf.Tracer = barrier

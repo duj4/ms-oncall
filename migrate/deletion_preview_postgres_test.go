@@ -18,7 +18,6 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/stdlib"
 	"github.com/stretchr/testify/require"
 	"github.com/target/goalert/auth"
@@ -100,7 +99,7 @@ func TestPostgresDeletionPreviewPoliciesPaginationAndReadOnly(t *testing.T) {
 	ctx, uri, db := boundedAuditDB(t, len(Names()))
 	f := newDeletionFixture(t, ctx, db)
 	ctx = permission.SystemContext(ctx, "DeletionPreviewNativeTest")
-	pgConfig, err := pgx.ParseConfig(uri)
+	pgConfig, err := uri.ConnConfig()
 	require.NoError(t, err)
 	trace := &deletionReadTrace{}
 	wrapped := sql.OpenDB(deletionReadConnector{Connector: stdlib.GetConnector(*pgConfig), trace: trace})
@@ -311,7 +310,7 @@ func TestPostgresDeletionPreviewMalformedAndIncomplete(t *testing.T) {
 	}
 	setDeletionJSON(t, ctx, db, f, f.user.String(), f.now.Add(-time.Hour), f.now.Add(time.Hour))
 	for _, stream := range []bool{false, true} {
-		cfg, err := pgx.ParseConfig(uri)
+		cfg, err := uri.ConnConfig()
 		require.NoError(t, err)
 		trace := &deletionReadTrace{failStream: stream}
 		if !stream {

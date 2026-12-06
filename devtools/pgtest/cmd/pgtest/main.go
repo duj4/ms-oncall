@@ -16,6 +16,7 @@ import (
 	"os/user"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -169,6 +170,9 @@ func run(ctx context.Context, opts options, report *receipt) (runErr error) {
 			}
 		}
 	}
+	if runtime.GOOS != "linux" {
+		return errors.New("private PostgreSQL test process admission requires Linux")
+	}
 	if err := checkTools(ctx, opts, env, report); err != nil {
 		return err
 	}
@@ -209,6 +213,25 @@ func run(ctx context.Context, opts options, report *receipt) (runErr error) {
 	// the directory whose process and cleanup state the Runner controls.
 	env = append(env, "TMPDIR="+toolTmp)
 
+	if suites[opts.suite].listTests {
+		listCtx, cancelList := context.WithTimeout(ctx, opts.timeout)
+		listed, err := runTool(listCtx, env, report, "list_tests", "go", "test", "-buildvcs=false", "-list", pattern, target)
+		cancelList()
+		if err != nil {
+			return errors.New("could not list Go tests before private cluster startup")
+		}
+		var names []string
+		for line := range strings.SplitSeq(string(listed), "\n") {
+			if exactTestName.MatchString(line) {
+				names = append(names, line)
+			}
+		}
+		slices.Sort(names)
+		if !slices.Equal(expected, names) {
+			return errors.New("requested Go tests do not match the package listing")
+		}
+	}
+
 	setup, cancel := context.WithTimeout(ctx, 45*time.Second)
 	defer cancel()
 	id, err := initCluster(setup, work, opts.pgBin, env, report)
@@ -248,7 +271,7 @@ func run(ctx context.Context, opts options, report *receipt) (runErr error) {
 
 	testEnv := append(env, "DB_URL="+raw, pgtest.ModeEnv+"="+pgtest.Isolated, pgtest.IdentityEnv+"="+string(encoded), pgtest.MailpitEnv+"="+opts.mailpit)
 	testCtx, cancelTests := context.WithTimeout(ctx, opts.timeout)
-	testErr := runTests(testCtx, opts, target, pattern, testEnv, report)
+	testErr := runTests(testCtx, opts, target, pattern, testEnv, admission, report)
 	cancelTests()
 
 	check, cancelCheck := context.WithTimeout(context.Background(), 10*time.Second)
@@ -294,12 +317,12 @@ func privateEnv(environment []string) []string {
 	for _, entry := range environment {
 		key, _, _ := strings.Cut(entry, "=")
 		if strings.HasPrefix(key, "PG") || strings.HasPrefix(key, "GOALERT_") ||
-			key == "DB_URL" || key == "GOFLAGS" || key == "GOENV" {
+			key == "DB_URL" || key == "DBURL" || key == "DATABASE_URL" || key == "HUMAN_SESSION_SCHEMA_OUT" || strings.HasPrefix(key, "MS_ONCALL_") || key == "GOFLAGS" || key == "GOENV" || key == "GOWORK" {
 			continue
 		}
 		result = append(result, entry)
 	}
-	return append(result, "GOENV=off")
+	return append(result, "GOENV=off", "GOWORK=off")
 }
 
 func runTool(ctx context.Context, env []string, report *receipt, name, executable string, args ...string) ([]byte, error) {
@@ -468,23 +491,44 @@ func databases(ctx context.Context, admission *pgtest.Admission, raw string) (na
 	return pgx.CollectRows(rows, pgx.RowTo[string])
 }
 
-func runTests(ctx context.Context, opts options, target, pattern string, env []string, report *receipt) error {
+func runTests(ctx context.Context, opts options, target, pattern string, env []string, admission *pgtest.Admission, report *receipt) error {
 	args := []string{"test", "-json", "-buildvcs=false", "-count=1", "-timeout", opts.timeout.String(), "-run", pattern}
 	if opts.race {
 		args = append(args, "-race")
 	}
 	args = append(args, target)
 	report.TestCommand = append([]string{"go"}, args...)
-	process, status, runErr := runCommand(ctx, env, "go", args...)
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	packageDir, err := filepath.Abs(target)
+	if err != nil {
+		return err
+	}
+	packageDir, err = filepath.EvalSymlinks(packageDir)
+	if err != nil {
+		return err
+	}
+	process, err := startProcess(env, "go", args...)
+	if err != nil {
+		return err
+	}
+	grant, grantErr := admission.PublishRun(pattern, packageDir, process.cmd.Process.Pid)
+	finishCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	if grantErr != nil {
+		cancel()
+	}
+	status, runErr := process.finish(finishCtx)
+	if grant != nil {
+		runErr = errors.Join(runErr, grant.Close())
+	}
 	report.Processes["go_test"] = status
 	report.TestsStarted = status.Started
 	report.TestProcessesGone = status.GroupGone
 	report.TestExitCode = status.ExitCode
-	if process == nil {
-		return runErr
-	}
 	report.testOutput = process.stdout()
 	report.testStderr = process.output[1].buffer.Bytes()
 	parseErr := parseTestResults(report.testOutput, "github.com/target/goalert/"+strings.TrimPrefix(target, "./"), report)
-	return errors.Join(runErr, parseErr)
+	return errors.Join(grantErr, runErr, parseErr)
 }

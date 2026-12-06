@@ -6,7 +6,6 @@ import (
 	"crypto/sha256"
 	"fmt"
 	"os"
-	"path/filepath"
 	"sort"
 	"strings"
 	"testing"
@@ -16,36 +15,21 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/stretchr/testify/require"
 	pgdump "github.com/target/goalert/devtools/pgdump-lite"
-	"github.com/target/goalert/test/smoke/harness"
-	"github.com/target/goalert/util/sqlutil"
+	"github.com/target/goalert/devtools/pgtest"
+	"github.com/target/goalert/migrate"
 )
 
 func TestHumanSessionLifecycleMigration(t *testing.T) {
-	if !harness.Isolated() {
-		t.Skip("requires the private pgtest runner")
-	}
+	const sessionMigration = "human-session-lifecycle"
+	const sessionMigrationID = "20261204120702-human-session-lifecycle.sql"
+	database := pgtest.Require(t).NewDatabase(t, "session_migration_")
 	ctx := t.Context()
-	maintenance, err := harness.OpenDB("")
-	require.NoError(t, err)
-	t.Cleanup(func() { require.NoError(t, maintenance.Close()) })
-
-	name := "session_migration_" + strings.ReplaceAll(uuid.NewString(), "-", "")
-	quoted := sqlutil.QuoteID(name)
-	_, err = maintenance.ExecContext(ctx, "CREATE DATABASE "+quoted)
-	require.NoError(t, err)
-	t.Cleanup(func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-		defer cancel()
-		_, err := maintenance.ExecContext(ctx, "DROP DATABASE "+quoted)
-		require.NoError(t, err)
-	})
-
-	migrations := harness.Migrations(name)
+	migrations := migrate.Connector(database.Connect)
 	count, err := migrations.Up(ctx, "product-audit-v1")
 	require.NoError(t, err)
 	require.Equal(t, 310, count)
 
-	conn, err := harness.Connect(ctx, name)
+	conn, err := database.Connect(ctx)
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, conn.Close(context.Background())) })
 	legacyID := uuid.New()
@@ -60,7 +44,7 @@ func TestHumanSessionLifecycleMigration(t *testing.T) {
 	// and its migration history intact.
 	_, err = conn.Exec(ctx, `create function public.human_session_clock() returns timestamptz language sql as 'select now()'`)
 	require.NoError(t, err)
-	_, err = migrations.Up(ctx, "")
+	_, err = migrations.Up(ctx, sessionMigration)
 	require.Error(t, err)
 	var newColumns int
 	require.NoError(t, conn.QueryRow(ctx, `select count(*) from information_schema.columns where table_name = 'auth_user_sessions' and column_name = 'credential_hash'`).Scan(&newColumns))
@@ -68,10 +52,10 @@ func TestHumanSessionLifecycleMigration(t *testing.T) {
 	_, err = conn.Exec(ctx, `drop function public.human_session_clock()`)
 	require.NoError(t, err)
 
-	count, err = migrations.Up(ctx, "")
+	count, err = migrations.Up(ctx, sessionMigration)
 	require.NoError(t, err)
 	require.Equal(t, 1, count)
-	require.NoError(t, migrations.VerifyAll(ctx))
+	require.ErrorContains(t, migrations.VerifyAll(ctx), "has not been applied")
 
 	var migratedAuditID uuid.UUID
 	var migratedCutoff, created, lastAccess, deadline time.Time
@@ -96,24 +80,13 @@ func TestHumanSessionLifecycleMigration(t *testing.T) {
 	require.NoError(t, conn.QueryRow(ctx, `select count(*) from auth_user_sessions where legacy_session_cutoff is not null`).Scan(&newColumns))
 	require.Equal(t, 1, newColumns)
 
-	canonical := humanSessionCanonicalSchema(t, conn)
-	if output := os.Getenv("HUMAN_SESSION_SCHEMA_OUT"); output != "" {
-		require.True(t, filepath.IsAbs(output))
-		f, err := os.OpenFile(output, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
-		require.NoError(t, err)
-		_, writeErr := f.Write(canonical)
-		require.NoError(t, f.Close())
-		require.NoError(t, writeErr)
-	} else {
-		expected, err := os.ReadFile("../../migrate/schema.sql")
-		require.NoError(t, err)
-		require.True(t, bytes.Equal(expected, canonical), "PostgreSQL-generated canonical schema differs")
-	}
+	canonical := canonicalSchemaThrough(t, conn, sessionMigrationID)
+
 	_, err = conn.Exec(ctx, `update auth_user_sessions set credential_hash = decode(repeat('ab',32), 'hex') where id = $1`, legacyID)
 	require.NoError(t, err)
 	_, err = migrations.Down(ctx, "product-audit-v1")
 	require.ErrorContains(t, err, "human session state prevents safe schema downgrade")
-	require.NoError(t, migrations.VerifyAll(ctx))
+	require.ErrorContains(t, migrations.VerifyAll(ctx), "has not been applied")
 	_, err = conn.Exec(ctx, `update auth_user_sessions set credential_hash = null where id = $1`, legacyID)
 	require.NoError(t, err)
 
@@ -126,7 +99,7 @@ func TestHumanSessionLifecycleMigration(t *testing.T) {
 	require.NoError(t, err)
 	_, err = migrations.Down(ctx, "product-audit-v1")
 	require.ErrorContains(t, err, "human session state prevents safe schema downgrade")
-	require.NoError(t, migrations.VerifyAll(ctx))
+	require.ErrorContains(t, migrations.VerifyAll(ctx), "has not been applied")
 	_, err = conn.Exec(ctx, `delete from auth_user_sessions where id = $1`, oldWriterSession)
 	require.NoError(t, err)
 
@@ -135,15 +108,17 @@ func TestHumanSessionLifecycleMigration(t *testing.T) {
 	require.Equal(t, 1, count)
 	require.NoError(t, conn.QueryRow(ctx, `select audit_resource_id from auth_user_sessions where id = $1`, legacyID).Scan(&migratedAuditID))
 	require.Equal(t, legacyAuditID, migratedAuditID)
-	count, err = migrations.Up(ctx, "")
+	count, err = migrations.Up(ctx, sessionMigration)
 	require.NoError(t, err)
 	require.Equal(t, 1, count)
-	require.True(t, bytes.Equal(canonical, humanSessionCanonicalSchema(t, conn)))
-}
-
-func humanSessionCanonicalSchema(t *testing.T, conn *pgx.Conn) []byte {
-	t.Helper()
-	return canonicalSchemaThrough(t, conn, "")
+	require.True(t, bytes.Equal(canonical, canonicalSchemaThrough(t, conn, sessionMigrationID)))
+	count, err = migrations.Up(ctx, "")
+	require.NoError(t, err)
+	require.Equal(t, len(migrate.Names())-311, count)
+	require.NoError(t, migrations.VerifyAll(ctx))
+	expected, err := os.ReadFile("../../migrate/schema.sql")
+	require.NoError(t, err)
+	require.True(t, bytes.Equal(expected, canonicalSchemaThrough(t, conn, "")), "PostgreSQL-generated canonical schema differs")
 }
 
 func canonicalSchemaThrough(t *testing.T, conn *pgx.Conn, through string) []byte {

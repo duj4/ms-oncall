@@ -114,6 +114,7 @@ func TestSupportedSignalAdmissionAndQueue(t *testing.T) {
 // versus content-type discrepancy as a desired header contract.
 func TestSupportedUIKSynchronousWebhook(t *testing.T) {
 	var receipts atomic.Int32
+	harness.RequireDatabase(t)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		assert.Equal(t, http.MethodPost, r.Method)
 		assert.Equal(t, "/direct", r.URL.Path)

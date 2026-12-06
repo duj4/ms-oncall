@@ -35,7 +35,7 @@ func TestPostgresServiceCascadePG17HistoryAndPG19KeyIdentity(t *testing.T) {
 		t.Run(fmt.Sprint(start), func(t *testing.T) {
 			ctx, uri, db := boundedAuditDB(t, start)
 			if start < 296 {
-				_, err := Up(ctx, uri, "user-cmnr-delete-audit")
+				_, err := Connector(uri.Connect).Up(ctx, "user-cmnr-delete-audit")
 				require.NoError(t, err)
 			}
 			f := newBoundedFixture(t, ctx, db)
@@ -60,11 +60,11 @@ func TestPostgresServiceCascadePG17HistoryAndPG19KeyIdentity(t *testing.T) {
 			var before, cmBefore string
 			require.NoError(t, db.QueryRowContext(ctx, `SELECT to_jsonb(e)::text FROM service_delete_audit_events e`).Scan(&before))
 			require.NoError(t, db.QueryRowContext(ctx, `SELECT to_jsonb(e)::text FROM user_cmnr_delete_audit_events e`).Scan(&cmBefore))
-			n, err := Up(ctx, uri, "")
+			n, err := Connector(uri.Connect).Up(ctx, "")
 			require.NoError(t, err)
 			require.Equal(t, len(Names())-296, n)
-			require.NoError(t, VerifyAll(ctx, uri))
-			require.NoError(t, VerifyIsLatest(ctx, uri))
+			require.NoError(t, Connector(uri.Connect).VerifyAll(ctx))
+			require.NoError(t, Connector(uri.Connect).VerifyIsLatest(ctx))
 			var after, cmAfter string
 			var historical bool
 			require.NoError(t, db.QueryRowContext(ctx, `SELECT (to_jsonb(e)-ARRAY['effects_version','execution_id','effects'])::text,effects_version IS NULL AND execution_id IS NULL AND effects IS NULL FROM service_delete_audit_events e`).Scan(&after, &historical))
@@ -93,7 +93,7 @@ func TestPostgresServiceCascadePG17HistoryAndPG19KeyIdentity(t *testing.T) {
 			var service uuid.UUID
 			require.NoError(t, db.QueryRowContext(ctx, `SELECT service_id FROM integration_keys WHERE id=$1 AND type='generic'`, key).Scan(&service))
 			require.Equal(t, svc, service)
-			_, err = Down(ctx, uri, "user-cmnr-delete-audit")
+			_, err = Connector(uri.Connect).Down(ctx, "user-cmnr-delete-audit")
 			require.Error(t, err)
 		})
 	}

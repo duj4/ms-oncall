@@ -4,17 +4,16 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"github.com/jackc/pgx/v5"
+	"github.com/target/goalert/devtools/pgtest"
 	"io"
 	"log/slog"
-	"net/url"
-	"os"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/stdlib"
 	"github.com/riverqueue/river"
 	"github.com/riverqueue/river/riverdriver/riverdatabasesql"
@@ -62,32 +61,14 @@ func (b *deletionStateBarrier) TraceQueryEnd(ctx context.Context, _ *pgx.Conn, d
 // The real engine worker runs, including its processing lock, scheduled River
 // job, state calculation, RotMgrUpdate, and commit. No trigger is suppressed.
 func TestPostgresDeletionEnforcementRotationManager(t *testing.T) {
-	if os.Getenv("MS_ONCALL_CORE_MIGRATION_TEST_POSTGRES_ENABLE") != "1" {
-		t.Skip("opt-in private PostgreSQL campaign")
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	database := pgtest.Require(t).NewDatabase(t, "rotation_profile_manager_")
+	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Minute)
 	defer cancel()
 	ctx = permission.SystemContext(ctx, "RotationDeletionManagerTest")
-	base := os.Getenv("DB_URL")
-	require.NotEmpty(t, base)
-	admin, err := pgx.Connect(ctx, base)
-	require.NoError(t, err)
-	defer admin.Close(ctx)
-	name := "rotation_profile_manager_" + strings.ReplaceAll(uuid.NewString(), "-", "")
-	_, err = admin.Exec(ctx, "CREATE DATABASE "+pgx.Identifier{name}.Sanitize())
-	require.NoError(t, err)
-	defer func() {
-		_, err := admin.Exec(context.Background(), "DROP DATABASE "+pgx.Identifier{name}.Sanitize())
-		require.NoError(t, err)
-	}()
-	parsed, err := url.Parse(base)
-	require.NoError(t, err)
-	parsed.Path = "/" + name
-	uri := parsed.String()
-	n, err := migrate.Up(ctx, uri, "")
+	n, err := migrate.Connector(database.Connect).Up(ctx, "")
 	require.NoError(t, err)
 	require.Equal(t, len(migrate.Names()), n)
-	db, err := sql.Open("pgx", uri)
+	db, err := database.OpenDB()
 	require.NoError(t, err)
 	defer db.Close()
 	for _, first := range []string{"engine", "delete"} {
@@ -117,7 +98,7 @@ func TestPostgresDeletionEnforcementRotationManager(t *testing.T) {
 			_, err = db.ExecContext(ctx, `UPDATE rotation_state SET shift_start=now()-interval '48 hours' WHERE rotation_id=$1`, id)
 			require.NoError(t, err)
 			barrier := &deletionStateBarrier{arrived: make(chan struct{}), resume: make(chan struct{}), pid: make(chan uint32, 1), pause: first == "engine"}
-			conf, err := pgx.ParseConfig(uri)
+			conf, err := database.ConnConfig()
 			require.NoError(t, err)
 			conf.Tracer = barrier
 			traced := sql.OpenDB(stdlib.GetConnector(*conf))
@@ -174,7 +155,7 @@ func TestPostgresDeletionEnforcementRotationManager(t *testing.T) {
 			require.Equal(t, 1, roots)
 			require.Equal(t, 2, parts)
 			require.Equal(t, 1, states)
-			deletionManagerCommit(t, ctx, uri, db, id, user, first)
+			deletionManagerCommit(t, ctx, database, db, id, user, first)
 		})
 	}
 }
@@ -199,12 +180,12 @@ func (b *deletionCertifiedBarrier) TraceQueryEnd(ctx context.Context, _ *pgx.Con
 
 // After the original rollback/lock proof, run the actual controller to Commit
 // against the real engine in both orders, and inspect persisted business/audit.
-func deletionManagerCommit(t *testing.T, ctx context.Context, uri string, db *sql.DB, root, user uuid.UUID, first string) {
+func deletionManagerCommit(t *testing.T, ctx context.Context, database *pgtest.Database, db *sql.DB, root, user uuid.UUID, first string) {
 	t.Helper()
 	_, err := db.ExecContext(ctx, `UPDATE rotation_state SET shift_start=now()-interval '48 hours' WHERE rotation_id=$1`, root)
 	require.NoError(t, err)
 	engineBarrier := &deletionStateBarrier{arrived: make(chan struct{}), resume: make(chan struct{}), pid: make(chan uint32, 1), pause: first == "engine"}
-	conf, err := pgx.ParseConfig(uri)
+	conf, err := database.ConnConfig()
 	require.NoError(t, err)
 	conf.Tracer = engineBarrier
 	engineDB := stdlib.OpenDB(*conf)
@@ -214,7 +195,7 @@ func deletionManagerCommit(t *testing.T, ctx context.Context, uri string, db *sq
 	manager, err := NewDB(ctx, engineDB, client)
 	require.NoError(t, err)
 	cert := &deletionCertifiedBarrier{deletionStateBarrier: deletionStateBarrier{arrived: make(chan struct{}), resume: make(chan struct{})}}
-	conf, err = pgx.ParseConfig(uri)
+	conf, err = database.ConnConfig()
 	require.NoError(t, err)
 	if first == "delete" {
 		conf.Tracer = cert

@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"github.com/target/goalert/devtools/pgtest"
 	"io"
 	"log/slog"
 	"strings"
@@ -11,7 +12,6 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/stdlib"
 	"github.com/riverqueue/river"
@@ -134,9 +134,9 @@ func TestPostgresUserJSONStoreCooperation(t *testing.T) {
 	}
 }
 
-func jsonWriterTraced(t *testing.T, uri, needle string) (*sql.DB, *nrQueryBarrier) {
+func jsonWriterTraced(t *testing.T, database *pgtest.Database, needle string) (*sql.DB, *nrQueryBarrier) {
 	t.Helper()
-	conf, err := pgx.ParseConfig(uri)
+	conf, err := database.ConnConfig()
 	require.NoError(t, err)
 	b := &nrQueryBarrier{needle: needle, arrived: make(chan struct{}), resume: make(chan struct{})}
 	conf.Tracer = b
@@ -164,7 +164,7 @@ func jsonWriterWait(t *testing.T, ctx context.Context, b *nrQueryBarrier, done <
 }
 
 func TestPostgresUserJSONInsertConflictAndLateWriter(t *testing.T) {
-	base, uri, db := boundedAuditDB(t, len(Names()))
+	base, database, db := boundedAuditDB(t, len(Names()))
 	ctx := permission.SystemContext(base, "JSONWriterCooperation")
 	f := newUserPhaseAFixture(t, ctx, db)
 	for _, mode := range []string{"unique_conflict", "late_user_lock"} {
@@ -174,7 +174,7 @@ func TestPostgresUserJSONInsertConflictAndLateWriter(t *testing.T) {
 			if mode == "late_user_lock" {
 				needle = "-- name: SchedUpdateData"
 			}
-			traced, b := jsonWriterTraced(t, uri, needle)
+			traced, b := jsonWriterTraced(t, database, needle)
 			store, err := schedule.NewStore(ctx, traced, f.users)
 			require.NoError(t, err)
 			done := make(chan error, 1)
@@ -247,7 +247,7 @@ func TestPostgresUserJSONBackgroundCooperation(t *testing.T) {
 	for _, kind := range []string{"manager_rewrite", "manager_rules", "cleanup_rewrite", "cleanup_skip"} {
 		for _, first := range []string{"writer", "delete"} {
 			t.Run(kind+"/"+first, func(t *testing.T) {
-				base, uri, db := boundedAuditDB(t, len(Names()))
+				base, database, db := boundedAuditDB(t, len(Names()))
 				ctx := permission.SystemContext(base, "JSONWriterCooperation")
 				var cfg config.Config
 				cfg.Maintenance.ScheduleCleanupDays = 30
@@ -269,7 +269,7 @@ func TestPostgresUserJSONBackgroundCooperation(t *testing.T) {
 				if first == "delete" {
 					needle = "unreachable barrier"
 				}
-				traced, b := jsonWriterTraced(t, uri, needle)
+				traced, b := jsonWriterTraced(t, database, needle)
 				run := jsonWriterBackground(t, ctx, traced, f, id, kind)
 				root := userPhaseATx(t, ctx, db)
 				_, err := root.ExecContext(ctx, `LOCK TABLE rotation_participants,rotation_state,user_overrides IN EXCLUSIVE MODE NOWAIT`)
@@ -298,13 +298,13 @@ func TestPostgresUserJSONManagerRepeatableRead(t *testing.T) {
 	for _, kind := range []string{"manager_rewrite", "manager_rules"} {
 		for _, change := range []string{"update", "delete"} {
 			t.Run(kind+"/"+change, func(t *testing.T) {
-				base, uri, db := boundedAuditDB(t, len(Names()))
+				base, database, db := boundedAuditDB(t, len(Names()))
 				ctx := permission.SystemContext(base, "JSONWriterCooperation")
 				f := newUserPhaseAFixture(t, ctx, db)
 				id := f.newSchedule(t, ctx)
 				jsonWriterBackgroundSetup(t, ctx, db, f, id, kind)
 				before := jsonWriterData(t, ctx, db, id)
-				traced, b := jsonWriterTraced(t, uri, "SELECT organization_id FROM public.schedules WHERE id=$1 FOR SHARE NOWAIT")
+				traced, b := jsonWriterTraced(t, database, "SELECT organization_id FROM public.schedules WHERE id=$1 FOR SHARE NOWAIT")
 				run := jsonWriterBackground(t, ctx, traced, f, id, kind)
 				done := make(chan error, 1)
 				go func() { done <- run() }()
@@ -325,11 +325,11 @@ func TestPostgresUserJSONManagerRepeatableRead(t *testing.T) {
 }
 
 func TestPostgresUserJSONDeletedBeforeInsert(t *testing.T) {
-	base, uri, db := boundedAuditDB(t, len(Names()))
+	base, database, db := boundedAuditDB(t, len(Names()))
 	ctx := permission.SystemContext(base, "JSONWriterCooperation")
 	f := newUserPhaseAFixture(t, ctx, db)
 	id := f.newSchedule(t, ctx)
-	traced, b := jsonWriterTraced(t, uri, "SELECT organization_id FROM public.schedules WHERE id=$1 FOR SHARE NOWAIT")
+	traced, b := jsonWriterTraced(t, database, "SELECT organization_id FROM public.schedules WHERE id=$1 FOR SHARE NOWAIT")
 	store, err := schedule.NewStore(ctx, traced, f.users)
 	require.NoError(t, err)
 	done := make(chan error, 1)
@@ -342,7 +342,7 @@ func TestPostgresUserJSONDeletedBeforeInsert(t *testing.T) {
 }
 
 func TestPostgresUserJSONCleanupOldRead(t *testing.T) {
-	base, uri, db := boundedAuditDB(t, len(Names()))
+	base, database, db := boundedAuditDB(t, len(Names()))
 	ctx := permission.SystemContext(base, "JSONWriterCooperation")
 	var cfg config.Config
 	cfg.Maintenance.ScheduleCleanupDays = 30
@@ -351,7 +351,7 @@ func TestPostgresUserJSONCleanupOldRead(t *testing.T) {
 	id := f.newSchedule(t, ctx)
 	jsonWriterBackgroundSetup(t, ctx, db, f, id, "cleanup_rewrite")
 	before := jsonWriterData(t, ctx, db, id)
-	traced, b := jsonWriterTraced(t, uri, "SELECT organization_id FROM public.schedules WHERE id=$1 FOR SHARE NOWAIT")
+	traced, b := jsonWriterTraced(t, database, "SELECT organization_id FROM public.schedules WHERE id=$1 FOR SHARE NOWAIT")
 	run := jsonWriterBackground(t, ctx, traced, f, id, "cleanup_rewrite")
 	done := make(chan error, 1)
 	go func() { done <- run() }()
@@ -452,7 +452,7 @@ func TestPostgresUserJSONMultipleUsersScopeAndVersion(t *testing.T) {
 }
 
 func TestPostgresUserJSONScopeLocks(t *testing.T) {
-	base, uri, db := boundedAuditDB(t, len(Names()))
+	base, database, db := boundedAuditDB(t, len(Names()))
 	ctx := permission.SystemContext(base, "JSONWriterCooperation")
 	f := newUserPhaseAFixture(t, ctx, db)
 	id := f.newSchedule(t, ctx)
@@ -500,7 +500,7 @@ func TestPostgresUserJSONScopeLocks(t *testing.T) {
 	// rechecked under the final parent lock even when no User is being added.
 	t.Run("parent_changed_after_authorization", func(t *testing.T) {
 		other := newUserPhaseAFixture(t, ctx, db)
-		traced, b := jsonWriterTraced(t, uri, "-- name: SchedFindDataForUpdate")
+		traced, b := jsonWriterTraced(t, database, "-- name: SchedFindDataForUpdate")
 		store, err := schedule.NewStore(ctx, traced, f.users)
 		require.NoError(t, err)
 		before := jsonWriterData(t, ctx, db, id)
@@ -678,7 +678,7 @@ func TestPostgresUserJSONMigrationRollbackRetry(t *testing.T) {
 }
 
 func TestPostgresUserJSONCleanupRetainsValidAndStoreCompetition(t *testing.T) {
-	base, uri, db := boundedAuditDB(t, len(Names()))
+	base, database, db := boundedAuditDB(t, len(Names()))
 	ctx := permission.SystemContext(base, "JSONWriterCooperation")
 	var cfg config.Config
 	cfg.Maintenance.ScheduleCleanupDays = 30
@@ -701,7 +701,7 @@ func TestPostgresUserJSONCleanupRetainsValidAndStoreCompetition(t *testing.T) {
 			if first == "store" {
 				needle = "-- name: SchedUpdateData"
 			}
-			traced, b := jsonWriterTraced(t, uri, needle)
+			traced, b := jsonWriterTraced(t, database, needle)
 			store, err := schedule.NewStore(ctx, traced, f.users)
 			require.NoError(t, err)
 			cleanup := jsonWriterBackground(t, ctx, traced, f, id, "cleanup_skip")

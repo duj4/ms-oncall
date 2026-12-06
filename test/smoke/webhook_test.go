@@ -25,6 +25,8 @@ func TestWebhookAlert(t *testing.T) {
 
 	ch := make(chan WebhookTestingAlert, 1)
 
+	harness.RequireDatabase(t)
+
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var alert WebhookTestingAlert
 
