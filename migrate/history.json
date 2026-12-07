@@ -2426,6 +2426,35 @@
           "sha256": "673f1db89b52fab8f614498577fd4f469ea6fa103c4ce3b040cbe357d07dc023"
         }
       ]
+    },
+    {
+      "id": "ms-oncall-cross-organization-oncall-directory",
+      "first_position": 316,
+      "provenance": "MS_ONCALL",
+      "source": {
+        "kind": "MS_ONCALL_CHECKPOINT_BASE",
+        "repository": "https://github.com/duj4/ms-oncall",
+        "checkpoint": "CROSS-ORGANIZATION-ONCALL-DIRECTORY",
+        "base_commit": "e4a51538f2ecb276e54ae2d0faab5166aefe81be",
+        "base_tree": "7fb51d78cc38faa36bd1d45cb87e048eb8b6eeb9",
+        "authorization_repository": "https://github.com/duj4/ms-oncall-project",
+        "authorization_commit": "eb2ffc7d251da99b2f8e7304f0fd2dbb99f4f8c4",
+        "authorization_tree": "769acbd9510597d3ed87bf9e43e0e68118872c2d"
+      },
+      "depends_on": {
+        "bundle_id": "ms-oncall-personal-key-expiry-notification",
+        "migration_id": "20261206205033-personal-key-expiry-notification.sql",
+        "sha256": "673f1db89b52fab8f614498577fd4f469ea6fa103c4ce3b040cbe357d07dc023",
+        "evidence": "DIRECT_OWNER_DIRECTORY_APPEND_AFTER_EXACT_POSITION_315"
+      },
+      "adaptation_evidence": "OWNER_APPROVED_NARROW_ONCALL_DIRECTORY_AND_PER_CONTACT_PUBLICATION",
+      "entries": [
+        {
+          "id": "20261207111137-cross-organization-oncall-directory.sql",
+          "original_id": "20261207111137-cross-organization-oncall-directory.sql",
+          "sha256": "8b68d3a60efd2991b4f1d05dc972738e1c0c14fa44188e8072b3042590295782"
+        }
+      ]
     }
   ]
 }

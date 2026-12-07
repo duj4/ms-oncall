@@ -92,7 +92,11 @@ WHERE
 UPDATE
     user_contact_methods
 SET
-    disabled = $2
+    disabled = $2,
+    directory_verified_at = CASE WHEN $2 AND dest ->> 'Type' = 'builtin-twilio-voice'
+        THEN NULL ELSE directory_verified_at END,
+    directory_target_version = CASE WHEN $2 AND dest ->> 'Type' = 'builtin-twilio-voice'
+        THEN gen_random_uuid() ELSE directory_target_version END
 WHERE
     dest = $1
 RETURNING

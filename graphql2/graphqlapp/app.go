@@ -210,11 +210,18 @@ func (a *App) Handler() http.Handler {
 
 	type hasTraceKey int
 	h.Use(apolloTracer{Tracer: apollotracing.Tracer{}, shouldTrace: func(ctx context.Context) bool {
-		enabled, ok := ctx.Value(hasTraceKey(1)).(bool)
-		return ok && enabled && graphql.HasOperationContext(ctx) && !permission.IsPersonalKey(ctx) && !authSubjectDeleteOperation(ctx) && !sessionDiagnosticOperation(ctx) && !productAuditDiagnosticsSelected(ctx)
+		enabled, _ := ctx.Value(hasTraceKey(1)).(bool)
+		if !enabled || !graphql.HasOperationContext(ctx) {
+			return false
+		}
+		directory, _ := directoryOperation(ctx)
+		return !directory && !permission.IsPersonalKey(ctx) && !authSubjectDeleteOperation(ctx) && !sessionDiagnosticOperation(ctx) && !productAuditDiagnosticsSelected(ctx)
 	}})
 
 	h.SetRecoverFunc(func(ctx context.Context, recovered any) error {
+		if directory, _ := directoryOperation(ctx); directory {
+			return directoryUnavailable
+		}
 		if permission.IsPersonalKey(ctx) {
 			return errors.New("GraphQL operation failed")
 		}
@@ -232,6 +239,9 @@ func (a *App) Handler() http.Handler {
 	})
 	h.Use(apikey.Middleware{})
 	h.AroundOperations(func(ctx context.Context, next graphql.OperationHandler) graphql.ResponseHandler {
+		if _, overBudget := directoryOperation(ctx); overBudget {
+			return graphql.OneShot(graphql.ErrorResponse(ctx, "on-call directory query exceeds the request budget"))
+		}
 		selectSessionDiagnostics(ctx)
 		return next(ctx)
 	})
@@ -294,6 +304,13 @@ func (a *App) Handler() http.Handler {
 	h.Use(&errSkipHandler{})
 
 	h.SetErrorPresenter(func(ctx context.Context, err error) *gqlerror.Error {
+		if errors.Is(err, errDirectoryOrganizationUnavailable) {
+			return &gqlerror.Error{
+				Message:    errDirectoryOrganizationUnavailable.Error(),
+				Path:       graphql.GetPath(ctx),
+				Extensions: map[string]interface{}{"code": "DIRECTORY_ORGANIZATION_UNAVAILABLE"},
+			}
+		}
 		if f := graphql.GetFieldContext(ctx); f != nil && f.Object == "Mutation" && (f.Field.Name == "deleteAll" || f.Field.Name == "updateEscalationPolicy" || f.Field.Name == "updateEscalationPolicyStep" || f.Field.Name == "updateScheduleTarget" || f.Field.Name == "updateRotation" || f.Field.Name == "updateService" || f.Field.Name == "setTemporarySchedule" || f.Field.Name == "clearTemporarySchedules") {
 			if typed, ok := deletionSafetyError(err); ok {
 				return deletionPreviewGraphQLError(ctx, typed)

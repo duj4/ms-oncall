@@ -1376,6 +1376,24 @@ type NotificationPolicyCycle struct {
 	UserID      uuid.UUID
 }
 
+type OnCallDirectoryOrganization struct {
+	Enabled        bool
+	Locator        uuid.UUID
+	OrganizationID uuid.UUID
+}
+
+type OnCallDirectoryPlatformSetting struct {
+	AllowedWorkDomains []string
+	Enabled            bool
+	Revision           int32
+	Singleton          bool
+}
+
+type OnCallDirectorySchedule struct {
+	OrganizationID uuid.UUID
+	ScheduleID     uuid.UUID
+}
+
 type Organization struct {
 	CanonicalName  string
 	Classification MsOncallOrganizationClassification
@@ -1921,18 +1939,23 @@ type UserCmnrDeleteAuditEvent struct {
 }
 
 type UserContactMethod struct {
-	Dest                NullDestV1
-	Disabled            bool
-	EnableStatusUpdates bool
-	ID                  uuid.UUID
-	LastTestVerifyAt    sql.NullTime
-	Metadata            pqtype.NullRawMessage
-	Name                string
-	Pending             bool
-	Private             bool
-	Type                EnumUserContactMethodType
-	UserID              uuid.UUID
-	Value               string
+	Dest                      NullDestV1
+	DirectoryAuthorityVersion sql.NullInt64
+	DirectoryGrantHome        uuid.NullUUID
+	DirectoryPurpose          sql.NullString
+	DirectoryTargetVersion    uuid.UUID
+	DirectoryVerifiedAt       sql.NullTime
+	Disabled                  bool
+	EnableStatusUpdates       bool
+	ID                        uuid.UUID
+	LastTestVerifyAt          sql.NullTime
+	Metadata                  pqtype.NullRawMessage
+	Name                      string
+	Pending                   bool
+	Private                   bool
+	Type                      EnumUserContactMethodType
+	UserID                    uuid.UUID
+	Value                     string
 }
 
 type UserDeleteAuditEffect struct {
@@ -2091,9 +2114,10 @@ type UserSlackDatum struct {
 }
 
 type UserVerificationCode struct {
-	Code            int32
-	ContactMethodID uuid.UUID
-	ExpiresAt       time.Time
-	ID              uuid.UUID
-	Sent            bool
+	Code                   int32
+	ContactMethodID        uuid.UUID
+	DirectoryTargetVersion uuid.NullUUID
+	ExpiresAt              time.Time
+	ID                     uuid.UUID
+	Sent                   bool
 }

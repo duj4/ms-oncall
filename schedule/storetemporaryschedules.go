@@ -53,6 +53,32 @@ func (store *Store) TemporarySchedules(ctx context.Context, tx *sql.Tx, schedule
 	return data.V1.TemporarySchedules, nil
 }
 
+// TemporarySchedulesInSnapshot returns the normalized temporary coverage
+// from the caller's transaction. The Directory checks user affiliation
+// against the same snapshot after calculating the eligible intervals.
+func (store *Store) TemporarySchedulesInSnapshot(ctx context.Context, tx *sql.Tx, scheduleID uuid.UUID, start, end time.Time) ([]TemporarySchedule, error) {
+	if err := permission.LimitCheckAny(ctx, permission.User); err != nil {
+		return nil, err
+	}
+	data, err := store.scheduleData(ctx, tx, scheduleID)
+	if err != nil {
+		return nil, err
+	}
+	selected := make([]TemporarySchedule, 0)
+	shifts := 0
+	for _, span := range data.V1.TemporarySchedules {
+		if !span.Start.Before(end) || !span.End.After(start) {
+			continue
+		}
+		shifts += len(span.Shifts)
+		if len(selected) >= 256 || shifts > 2048 {
+			return nil, errors.New("directory temporary schedule limit exceeded")
+		}
+		selected = append(selected, span)
+	}
+	return MergeTemporarySchedules(selected), nil
+}
+
 func validateFuture(fieldName string, t time.Time) error {
 	return validateFutureAt(fieldName, t, time.Now())
 }

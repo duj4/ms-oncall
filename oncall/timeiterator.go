@@ -8,6 +8,7 @@ import (
 // TimeIterator will iterate between start and end at a particular step interval.
 type TimeIterator struct {
 	t, start, end, step int64
+	precision           time.Duration
 
 	nextStep int64
 	init     bool
@@ -47,17 +48,29 @@ func (fn NextFunc) Done() {}
 
 // NewTimeIterator will create a new TimeIterator with the given configuration.
 func NewTimeIterator(start, end time.Time, step time.Duration) *TimeIterator {
-	step = step.Truncate(time.Second)
-	stepUnix := step.Nanoseconds() / int64(time.Second)
-	start = start.Truncate(step)
-	end = end.Truncate(step)
+	return newTimeIterator(start, end, step.Truncate(time.Second), time.Second)
+}
 
-	return &TimeIterator{
-		step:     stepUnix,
-		start:    start.Unix(),
-		end:      end.Unix(),
-		nextStep: start.Unix(),
+func newTimeIterator(start, end time.Time, step, precision time.Duration) *TimeIterator {
+	iter := &TimeIterator{step: int64(step / precision), precision: precision}
+	iter.start = iter.tick(start.Truncate(step))
+	iter.end = iter.tick(end.Truncate(step))
+	iter.nextStep = iter.start
+	return iter
+}
+
+func (iter *TimeIterator) tick(t time.Time) int64 {
+	if iter.precision == time.Microsecond {
+		return t.UnixMicro()
 	}
+	return t.Unix()
+}
+
+func (iter *TimeIterator) instant(tick int64) time.Time {
+	if iter.precision == time.Microsecond {
+		return time.UnixMicro(tick)
+	}
+	return time.Unix(tick, 0)
 }
 
 // Register adds a new sub Iterator.
@@ -124,13 +137,15 @@ func (iter *TimeIterator) Close() {
 }
 
 // Unix will return the current unix timestamp (seconds).
-func (iter *TimeIterator) Unix() int64 { return iter.t }
+func (iter *TimeIterator) Unix() int64 { return iter.Time().Unix() }
+
+func (iter *TimeIterator) Time() time.Time { return iter.instant(iter.t) }
 
 // Start will return start time of the TimeIterator.
-func (iter *TimeIterator) Start() time.Time { return time.Unix(iter.start, 0) }
+func (iter *TimeIterator) Start() time.Time { return iter.instant(iter.start) }
 
 // End will return the end time of the TimeIterator.
-func (iter *TimeIterator) End() time.Time { return time.Unix(iter.end, 0) }
+func (iter *TimeIterator) End() time.Time { return iter.instant(iter.end) }
 
 // Step will return the iterators step value.
-func (iter *TimeIterator) Step() time.Duration { return time.Second * time.Duration(iter.step) }
+func (iter *TimeIterator) Step() time.Duration { return iter.precision * time.Duration(iter.step) }

@@ -99,6 +99,8 @@ func defaultHumanOperation(ctx context.Context, object, field string, args map[s
 	switch object {
 	case "Query":
 		switch field {
+		case "onCallDirectoryAccess", "onCallDirectoryOrganizations", "onCallDirectory", "onCallDirectoryPlatformSettings":
+			return nil // Dedicated Human Directory roots revalidate the precise capability.
 		case "personalKeys", "personalKey":
 			return nil // owner-only Personal Key management revalidates the real Human
 		case "integrationKeyExpiryRecipients":
@@ -126,6 +128,8 @@ func defaultHumanOperation(ctx context.Context, object, field string, args map[s
 		}
 	case "Mutation":
 		switch field {
+		case "setOnCallDirectoryPlatformSettings":
+			return nil // The resolver revalidates the actual current PlatformAdmin.
 		case "createPersonalKey", "revokePersonalKey":
 			return nil // the Store revalidates current Key management authority
 		case "setIntegrationKeyExpiryRecipients":

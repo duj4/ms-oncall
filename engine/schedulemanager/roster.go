@@ -102,6 +102,27 @@ func ResolveRoster(ctx context.Context, tx *sql.Tx, scheduleID uuid.UUID) ([]str
 	return rosterUsers(info, now), nil
 }
 
+// ResolveRosters validates the exact current roster of each published schedule
+// in the caller's snapshot, using the same source as ResolveRoster.
+func ResolveRosters(ctx context.Context, tx *sql.Tx, ids []uuid.UUID) (map[uuid.UUID][]string, error) {
+	result := make(map[uuid.UUID][]string, len(ids))
+	if len(ids) == 0 {
+		return result, nil
+	}
+	inputs, now, err := loadRosterInputs(ctx, tx, ids)
+	if err != nil {
+		return nil, err
+	}
+	for _, id := range ids {
+		info := inputs[id]
+		if info == nil {
+			return nil, errInvalidRosterSource
+		}
+		result[id] = rosterUsers(info, now)
+	}
+	return result, nil
+}
+
 // loadRosterInputs batches source reads for the selected schedules. A nil
 // updateInfo denotes an existing Schedule whose configuration cannot be used.
 func loadRosterInputs(ctx context.Context, tx *sql.Tx, scheduleIDs []uuid.UUID) (map[uuid.UUID]*updateInfo, time.Time, error) {

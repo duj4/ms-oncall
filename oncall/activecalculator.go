@@ -87,7 +87,7 @@ func (act *ActiveCalculator) SetSpan(start, end time.Time) {
 }
 
 func (act *ActiveCalculator) set(t time.Time, isStart bool) {
-	id := t.Unix()
+	id := act.tick(t)
 
 	if len(act.states) == 0 && !isStart {
 		panic("end registered before start")

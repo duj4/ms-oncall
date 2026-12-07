@@ -17,6 +17,7 @@ import (
 	"github.com/target/goalert/expflag"
 	"github.com/target/goalert/genericapi"
 	"github.com/target/goalert/grafana"
+	"github.com/target/goalert/graphql2/graphqlapp"
 	"github.com/target/goalert/mailgun"
 	"github.com/target/goalert/notification/twilio"
 	"github.com/target/goalert/permission"
@@ -135,7 +136,7 @@ func (app *App) initHTTP(ctx context.Context) error {
 		UserStore:           app.UserStore,
 	})
 
-	graphQL := app.graphql2.Handler()
+	graphQL := graphqlapp.AdmitDirectoryHTTPPost(app.graphql2.Handler())
 	mux.HandleFunc("POST /api/graphql", func(w http.ResponseWriter, req *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
 		graphQL.ServeHTTP(w, req)

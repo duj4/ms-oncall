@@ -9,6 +9,7 @@ import (
 	"math/rand"
 	"time"
 
+	"github.com/target/goalert/executioncontext"
 	"github.com/target/goalert/gadb"
 	"github.com/target/goalert/permission"
 	"github.com/target/goalert/search"
@@ -70,8 +71,9 @@ func NewStore(ctx context.Context, db *sql.DB) (*Store, error) {
 
 		// should result in sending a verification code to the specified contact method
 		setVerificationCode: p.P(`
-			insert into user_verification_codes (id, contact_method_id, code, expires_at)
-			values ($1, $2, $3, NOW() + '15 minutes'::interval)
+			insert into user_verification_codes (id, contact_method_id, code, expires_at, directory_target_version)
+			select $1, cm.id, $3, now() + interval '15 minutes', cm.directory_target_version
+			from user_contact_methods cm where cm.id = $2
 			on conflict (contact_method_id) do update
 			set
 				sent = false,
@@ -80,15 +82,27 @@ func NewStore(ctx context.Context, db *sql.DB) (*Store, error) {
 
 		// should reactivate a contact method if specified code matches what was set
 		verifyAndEnableContactMethod: p.P(`
-			with v as (
-				delete from user_verification_codes
-				where contact_method_id = $1 and code = $2
-				returning contact_method_id id
+			with target as materialized (
+				select id from user_contact_methods where id = $1 for update
+			), consumed as (
+				delete from user_verification_codes challenge
+				using target
+				where challenge.contact_method_id = target.id and challenge.code = $2
+				returning challenge.contact_method_id, challenge.directory_target_version,
+					challenge.sent, challenge.expires_at
 			)
 			update user_contact_methods cm
-			set disabled = false
-			from v
-			where cm.id = v.id
+			set disabled = false,
+				directory_verified_at = case
+					when cm.user_id = $3::uuid
+						and cm.directory_target_version = consumed.directory_target_version
+						and consumed.sent and clock_timestamp() < consumed.expires_at
+						and cm.dest ->> 'Type' in ('builtin-twilio-voice', 'builtin-smtp-email')
+					then clock_timestamp()
+					else cm.directory_verified_at
+				end
+			from consumed
+			where cm.id = consumed.contact_method_id
 			returning cm.id
 		`),
 
@@ -335,7 +349,13 @@ func (s *Store) VerifyContactMethodTx(ctx context.Context, tx *sql.Tx, cmID stri
 	if tx != nil {
 		stmt = tx.StmtContext(ctx, stmt)
 	}
-	res, err := stmt.ExecContext(ctx, cmID, code)
+	// A successful legacy operation only witnesses Directory verification
+	// when the admitted actor is the owner of the exact current destination.
+	var directoryOwner uuid.NullUUID
+	if human, err := executioncontext.CheckHumanAuthority(ctx); err == nil {
+		directoryOwner = uuid.NullUUID{UUID: uuid.MustParse(human.ActualActorID()), Valid: true}
+	}
+	res, err := stmt.ExecContext(ctx, cmID, code, directoryOwner)
 	if errors.Is(err, sql.ErrNoRows) {
 		return validation.NewFieldError("code", "invalid code")
 	}

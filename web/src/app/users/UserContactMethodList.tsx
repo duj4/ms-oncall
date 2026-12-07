@@ -1,6 +1,13 @@
 import React, { useState, ReactNode, Suspense } from 'react'
 import { gql, useQuery } from 'urql'
-import { Button, Card, CardHeader, Grid, IconButton } from '@mui/material'
+import {
+  Alert,
+  Button,
+  Card,
+  CardHeader,
+  Grid,
+  IconButton,
+} from '@mui/material'
 import makeStyles from '@mui/styles/makeStyles'
 import { Theme } from '@mui/material/styles'
 import { Add } from '@mui/icons-material'
@@ -18,6 +25,10 @@ import UserContactMethodEditDialog from './UserContactMethodEditDialog'
 import UserContactMethodCreateDialog from './UserContactMethodCreateDialog'
 import CompList from '../lists/CompList'
 import { CompListItemText } from '../lists/CompListItems'
+import {
+  ContactDirectoryAction,
+  useContactPublications,
+} from '../directory/ContactDirectoryAction'
 
 const deletionQueryContext = { suspense: false }
 
@@ -91,6 +102,15 @@ export default function UserContactMethodList(
 
   const { userID: currentUserID } = useSessionInfo()
   const isCurrentUser = props.userID === currentUserID
+  const [publicationRefresh, setPublicationRefresh] = useState(0)
+  const [publicationFailure, setPublicationFailure] = useState(false)
+  const publications = useContactPublications(
+    currentUserID,
+    publicationRefresh,
+    isCurrentUser && !props.readOnly,
+  )
+  const refreshPublication = (): void =>
+    setPublicationRefresh((value) => value + 1)
 
   if (!data?.user) return <ObjectNotFound type='user' />
   if (error) return <GenericError error={error.message} />
@@ -156,8 +176,21 @@ export default function UserContactMethodList(
   }
 
   function getSecondaryAction(cm: UserContactMethod): JSX.Element {
+    const publication = publications.data?.myContactDirectoryPublications.find(
+      (entry) => entry.contactMethodID === cm.id,
+    )
     return (
       <Grid container spacing={2} alignItems='center' wrap='nowrap'>
+        {isCurrentUser && !props.readOnly && publication && (
+          <Grid item>
+            <ContactDirectoryAction
+              item={publication}
+              refresh={refreshPublication}
+              reportFailure={() => setPublicationFailure(true)}
+              verify={() => setShowVerifyDialogByID(cm.id)}
+            />
+          </Grid>
+        )}
         {cm.disabled && !props.readOnly && !mobile && isCurrentUser && (
           <Grid item>
             <Button
@@ -213,6 +246,12 @@ export default function UserContactMethodList(
             ) : null
           }
         />
+        {isCurrentUser && publicationFailure && (
+          <Alert severity='error' onClose={() => setPublicationFailure(false)}>
+            The operation could not be confirmed. Check the current publication
+            status.
+          </Alert>
+        )}
         <CompList data-cy='contact-methods' emptyMessage='No contact methods'>
           {sortContactMethods(contactMethods).map((cm) => {
             const destType = destinationTypes.find(
@@ -239,19 +278,26 @@ export default function UserContactMethodList(
               onClose={(contactMethodID = '') => {
                 setShowAddDialog(false)
                 setShowVerifyDialogByID(contactMethodID)
+                refreshPublication()
               }}
             />
           )}
           {showVerifyDialogByID && (
             <UserContactMethodVerificationDialog
               contactMethodID={showVerifyDialogByID}
-              onClose={() => setShowVerifyDialogByID('')}
+              onClose={() => {
+                setShowVerifyDialogByID('')
+                refreshPublication()
+              }}
             />
           )}
           {showEditDialogByID && (
             <UserContactMethodEditDialog
               contactMethodID={showEditDialogByID}
-              onClose={() => setShowEditDialogByID('')}
+              onClose={() => {
+                setShowEditDialogByID('')
+                refreshPublication()
+              }}
             />
           )}
           {showSendTestByID && (

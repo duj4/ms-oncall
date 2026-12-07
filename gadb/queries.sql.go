@@ -1895,7 +1895,11 @@ const contactMethodEnableDisable = `-- name: ContactMethodEnableDisable :one
 UPDATE
     user_contact_methods
 SET
-    disabled = $2
+    disabled = $2,
+    directory_verified_at = CASE WHEN $2 AND dest ->> 'Type' = 'builtin-twilio-voice'
+        THEN NULL ELSE directory_verified_at END,
+    directory_target_version = CASE WHEN $2 AND dest ->> 'Type' = 'builtin-twilio-voice'
+        THEN gen_random_uuid() ELSE directory_target_version END
 WHERE
     dest = $1
 RETURNING
@@ -1916,7 +1920,7 @@ func (q *Queries) ContactMethodEnableDisable(ctx context.Context, arg ContactMet
 
 const contactMethodFindAll = `-- name: ContactMethodFindAll :many
 SELECT
-    dest, disabled, enable_status_updates, id, last_test_verify_at, metadata, name, pending, private, type, user_id, value
+    dest, directory_authority_version, directory_grant_home, directory_purpose, directory_target_version, directory_verified_at, disabled, enable_status_updates, id, last_test_verify_at, metadata, name, pending, private, type, user_id, value
 FROM
     user_contact_methods
 WHERE
@@ -1934,6 +1938,11 @@ func (q *Queries) ContactMethodFindAll(ctx context.Context, userID uuid.UUID) ([
 		var i UserContactMethod
 		if err := rows.Scan(
 			&i.Dest,
+			&i.DirectoryAuthorityVersion,
+			&i.DirectoryGrantHome,
+			&i.DirectoryPurpose,
+			&i.DirectoryTargetVersion,
+			&i.DirectoryVerifiedAt,
 			&i.Disabled,
 			&i.EnableStatusUpdates,
 			&i.ID,
@@ -1961,7 +1970,7 @@ func (q *Queries) ContactMethodFindAll(ctx context.Context, userID uuid.UUID) ([
 
 const contactMethodFindMany = `-- name: ContactMethodFindMany :many
 SELECT
-    dest, disabled, enable_status_updates, id, last_test_verify_at, metadata, name, pending, private, type, user_id, value
+    dest, directory_authority_version, directory_grant_home, directory_purpose, directory_target_version, directory_verified_at, disabled, enable_status_updates, id, last_test_verify_at, metadata, name, pending, private, type, user_id, value
 FROM
     user_contact_methods
 WHERE
@@ -1979,6 +1988,11 @@ func (q *Queries) ContactMethodFindMany(ctx context.Context, dollar_1 []uuid.UUI
 		var i UserContactMethod
 		if err := rows.Scan(
 			&i.Dest,
+			&i.DirectoryAuthorityVersion,
+			&i.DirectoryGrantHome,
+			&i.DirectoryPurpose,
+			&i.DirectoryTargetVersion,
+			&i.DirectoryVerifiedAt,
 			&i.Disabled,
 			&i.EnableStatusUpdates,
 			&i.ID,
@@ -2006,7 +2020,7 @@ func (q *Queries) ContactMethodFindMany(ctx context.Context, dollar_1 []uuid.UUI
 
 const contactMethodFindOneUpdate = `-- name: ContactMethodFindOneUpdate :one
 SELECT
-    dest, disabled, enable_status_updates, id, last_test_verify_at, metadata, name, pending, private, type, user_id, value
+    dest, directory_authority_version, directory_grant_home, directory_purpose, directory_target_version, directory_verified_at, disabled, enable_status_updates, id, last_test_verify_at, metadata, name, pending, private, type, user_id, value
 FROM
     user_contact_methods
 WHERE
@@ -2019,6 +2033,11 @@ func (q *Queries) ContactMethodFindOneUpdate(ctx context.Context, id uuid.UUID) 
 	var i UserContactMethod
 	err := row.Scan(
 		&i.Dest,
+		&i.DirectoryAuthorityVersion,
+		&i.DirectoryGrantHome,
+		&i.DirectoryPurpose,
+		&i.DirectoryTargetVersion,
+		&i.DirectoryVerifiedAt,
 		&i.Disabled,
 		&i.EnableStatusUpdates,
 		&i.ID,
@@ -2036,7 +2055,7 @@ func (q *Queries) ContactMethodFindOneUpdate(ctx context.Context, id uuid.UUID) 
 
 const contactMethodFineOne = `-- name: ContactMethodFineOne :one
 SELECT
-    dest, disabled, enable_status_updates, id, last_test_verify_at, metadata, name, pending, private, type, user_id, value
+    dest, directory_authority_version, directory_grant_home, directory_purpose, directory_target_version, directory_verified_at, disabled, enable_status_updates, id, last_test_verify_at, metadata, name, pending, private, type, user_id, value
 FROM
     user_contact_methods
 WHERE
@@ -2048,6 +2067,11 @@ func (q *Queries) ContactMethodFineOne(ctx context.Context, id uuid.UUID) (UserC
 	var i UserContactMethod
 	err := row.Scan(
 		&i.Dest,
+		&i.DirectoryAuthorityVersion,
+		&i.DirectoryGrantHome,
+		&i.DirectoryPurpose,
+		&i.DirectoryTargetVersion,
+		&i.DirectoryVerifiedAt,
 		&i.Disabled,
 		&i.EnableStatusUpdates,
 		&i.ID,

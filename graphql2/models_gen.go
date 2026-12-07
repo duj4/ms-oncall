@@ -185,6 +185,14 @@ type ConfigValueInput struct {
 	Value string `json:"value"`
 }
 
+type ContactDirectoryPublication struct {
+	ContactMethodID   string                    `json:"contactMethodID"`
+	Purpose           *ContactDirectoryPurpose  `json:"purpose,omitempty"`
+	AvailablePurposes []ContactDirectoryPurpose `json:"availablePurposes"`
+	State             ContactDirectoryState     `json:"state"`
+	Reason            *string                   `json:"reason,omitempty"`
+}
+
 type CreateAlertInput struct {
 	Summary   string  `json:"summary"`
 	Details   *string `json:"details,omitempty"`
@@ -700,6 +708,72 @@ type NotificationState struct {
 	Details           string              `json:"details"`
 	Status            *NotificationStatus `json:"status,omitempty"`
 	FormattedSrcValue string              `json:"formattedSrcValue"`
+}
+
+type OnCallDirectory struct {
+	Organization *OnCallDirectoryOrganization `json:"organization"`
+	TimeZone     string                       `json:"timeZone"`
+	LocalDate    string                       `json:"localDate"`
+	AsOf         string                       `json:"asOf"`
+	NextDay      string                       `json:"nextDay"`
+	People       []OnCallDirectoryPerson      `json:"people"`
+	NextCursor   *string                      `json:"nextCursor,omitempty"`
+}
+
+type OnCallDirectoryAccess struct {
+	Enabled        bool `json:"enabled"`
+	ManagePlatform bool `json:"managePlatform"`
+	ManageHome     bool `json:"manageHome"`
+	ManageContacts bool `json:"manageContacts"`
+}
+
+type OnCallDirectoryContact struct {
+	Purpose ContactDirectoryPurpose `json:"purpose"`
+	Label   string                  `json:"label"`
+	Address string                  `json:"address"`
+}
+
+type OnCallDirectoryInterval struct {
+	Start          string  `json:"start"`
+	End            *string `json:"end,omitempty"`
+	StartConfirmed bool    `json:"startConfirmed"`
+	OnCallNow      bool    `json:"onCallNow"`
+}
+
+type OnCallDirectoryOrganization struct {
+	Locator     string `json:"locator"`
+	DisplayName string `json:"displayName"`
+}
+
+type OnCallDirectoryOrganizationSettings struct {
+	PlatformEnabled bool                               `json:"platformEnabled"`
+	Enabled         bool                               `json:"enabled"`
+	Schedules       []OnCallDirectoryScheduleSelection `json:"schedules"`
+}
+
+type OnCallDirectoryOrganizations struct {
+	Organizations []OnCallDirectoryOrganization `json:"organizations"`
+	NextCursor    *string                       `json:"nextCursor,omitempty"`
+}
+
+type OnCallDirectoryPerson struct {
+	DisplayKey  string                    `json:"displayKey"`
+	DisplayName string                    `json:"displayName"`
+	OnCallNow   bool                      `json:"onCallNow"`
+	Intervals   []OnCallDirectoryInterval `json:"intervals"`
+	Contacts    []OnCallDirectoryContact  `json:"contacts"`
+}
+
+type OnCallDirectoryPlatformSettings struct {
+	Enabled            bool     `json:"enabled"`
+	AllowedWorkDomains []string `json:"allowedWorkDomains"`
+	Revision           int      `json:"revision"`
+}
+
+type OnCallDirectoryScheduleSelection struct {
+	ID        string `json:"id"`
+	Name      string `json:"name"`
+	Published bool   `json:"published"`
 }
 
 type OnCallJSONEffect struct {
@@ -1405,6 +1479,126 @@ func (e *ConfigType) UnmarshalJSON(b []byte) error {
 }
 
 func (e ConfigType) MarshalJSON() ([]byte, error) {
+	var buf bytes.Buffer
+	e.MarshalGQL(&buf)
+	return buf.Bytes(), nil
+}
+
+type ContactDirectoryPurpose string
+
+const (
+	ContactDirectoryPurposeOfficePhone ContactDirectoryPurpose = "office_phone"
+	ContactDirectoryPurposeWorkMobile  ContactDirectoryPurpose = "work_mobile"
+	ContactDirectoryPurposeOnCallPhone ContactDirectoryPurpose = "on_call_phone"
+	ContactDirectoryPurposeWorkEmail   ContactDirectoryPurpose = "work_email"
+)
+
+var AllContactDirectoryPurpose = []ContactDirectoryPurpose{
+	ContactDirectoryPurposeOfficePhone,
+	ContactDirectoryPurposeWorkMobile,
+	ContactDirectoryPurposeOnCallPhone,
+	ContactDirectoryPurposeWorkEmail,
+}
+
+func (e ContactDirectoryPurpose) IsValid() bool {
+	switch e {
+	case ContactDirectoryPurposeOfficePhone, ContactDirectoryPurposeWorkMobile, ContactDirectoryPurposeOnCallPhone, ContactDirectoryPurposeWorkEmail:
+		return true
+	}
+	return false
+}
+
+func (e ContactDirectoryPurpose) String() string {
+	return string(e)
+}
+
+func (e *ContactDirectoryPurpose) UnmarshalGQL(v any) error {
+	str, ok := v.(string)
+	if !ok {
+		return fmt.Errorf("enums must be strings")
+	}
+
+	*e = ContactDirectoryPurpose(str)
+	if !e.IsValid() {
+		return fmt.Errorf("%s is not a valid ContactDirectoryPurpose", str)
+	}
+	return nil
+}
+
+func (e ContactDirectoryPurpose) MarshalGQL(w io.Writer) {
+	fmt.Fprint(w, strconv.Quote(e.String()))
+}
+
+func (e *ContactDirectoryPurpose) UnmarshalJSON(b []byte) error {
+	s, err := strconv.Unquote(string(b))
+	if err != nil {
+		return err
+	}
+	return e.UnmarshalGQL(s)
+}
+
+func (e ContactDirectoryPurpose) MarshalJSON() ([]byte, error) {
+	var buf bytes.Buffer
+	e.MarshalGQL(&buf)
+	return buf.Bytes(), nil
+}
+
+type ContactDirectoryState string
+
+const (
+	ContactDirectoryStatePublished              ContactDirectoryState = "published"
+	ContactDirectoryStateNotPublished           ContactDirectoryState = "not_published"
+	ContactDirectoryStateIneligible             ContactDirectoryState = "ineligible"
+	ContactDirectoryStateTemporarilyHidden      ContactDirectoryState = "temporarily_hidden"
+	ContactDirectoryStateReconfirmationRequired ContactDirectoryState = "reconfirmation_required"
+)
+
+var AllContactDirectoryState = []ContactDirectoryState{
+	ContactDirectoryStatePublished,
+	ContactDirectoryStateNotPublished,
+	ContactDirectoryStateIneligible,
+	ContactDirectoryStateTemporarilyHidden,
+	ContactDirectoryStateReconfirmationRequired,
+}
+
+func (e ContactDirectoryState) IsValid() bool {
+	switch e {
+	case ContactDirectoryStatePublished, ContactDirectoryStateNotPublished, ContactDirectoryStateIneligible, ContactDirectoryStateTemporarilyHidden, ContactDirectoryStateReconfirmationRequired:
+		return true
+	}
+	return false
+}
+
+func (e ContactDirectoryState) String() string {
+	return string(e)
+}
+
+func (e *ContactDirectoryState) UnmarshalGQL(v any) error {
+	str, ok := v.(string)
+	if !ok {
+		return fmt.Errorf("enums must be strings")
+	}
+
+	*e = ContactDirectoryState(str)
+	if !e.IsValid() {
+		return fmt.Errorf("%s is not a valid ContactDirectoryState", str)
+	}
+	return nil
+}
+
+func (e ContactDirectoryState) MarshalGQL(w io.Writer) {
+	fmt.Fprint(w, strconv.Quote(e.String()))
+}
+
+func (e *ContactDirectoryState) UnmarshalJSON(b []byte) error {
+	s, err := strconv.Unquote(string(b))
+	if err != nil {
+		return err
+	}
+	return e.UnmarshalGQL(s)
+}
+
+func (e ContactDirectoryState) MarshalJSON() ([]byte, error) {
 	var buf bytes.Buffer
 	e.MarshalGQL(&buf)
 	return buf.Bytes(), nil

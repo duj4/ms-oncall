@@ -20,6 +20,7 @@ import { Theme, useTheme } from '@mui/material/styles'
 import RequireConfig from '../util/RequireConfig'
 import NavBarLink, { NavBarSubLink } from './NavBarLink'
 import { useOrganizationManagement } from './OrganizationManagement'
+import { useDirectoryAccess } from '../directory/request'
 
 import logoImgSrc from '../public/logos/lightmode_logo.svg'
 import darkModeLogoImgSrc from '../public/logos/darkmode_logo.svg'
@@ -43,8 +44,12 @@ const useStyles = makeStyles((theme: Theme) => ({
 export default function NavBar(): React.JSX.Element {
   const classes = useStyles()
   const theme = useTheme()
-  const defaultHome =
-    useOrganizationManagement()?.identity.homeClassification === 'DEFAULT'
+  const identity = useOrganizationManagement()?.identity
+  const defaultHome = identity?.homeClassification === 'DEFAULT'
+  const directory = useDirectoryAccess(
+    identity?.userID || '',
+    Boolean(identity && (!defaultHome || identity.isPlatformAdmin)),
+  )
 
   let localDevFooter = null
   let localDevRiver = null
@@ -92,6 +97,27 @@ export default function NavBar(): React.JSX.Element {
             icon={<RotateRight />}
           />
           <NavBarLink to='/schedules' title='Schedules' icon={<Today />} />
+          {directory?.enabled && (
+            <NavBarLink
+              to='/on-call-directory'
+              title='On-Call Directory'
+              icon={<Today />}
+            />
+          )}
+          {directory?.manageHome && (
+            <NavBarLink
+              to='/on-call-directory/publication'
+              title='Organization Directory'
+              icon={<Group />}
+            />
+          )}
+          {directory?.managePlatform && (
+            <NavBarLink
+              to='/on-call-directory/platform'
+              title='Directory settings'
+              icon={<Build />}
+            />
+          )}
           <NavBarLink
             to='/escalation-policies'
             title='Escalation Policies'

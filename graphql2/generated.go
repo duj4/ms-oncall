@@ -214,6 +214,14 @@ type ComplexityRoot struct {
 		Value       func(childComplexity int) int
 	}
 
+	ContactDirectoryPublication struct {
+		AvailablePurposes func(childComplexity int) int
+		ContactMethodID   func(childComplexity int) int
+		Purpose           func(childComplexity int) int
+		Reason            func(childComplexity int) int
+		State             func(childComplexity int) int
+	}
+
 	CreatedGQLAPIKey struct {
 		ID    func(childComplexity int) int
 		Token func(childComplexity int) int
@@ -555,68 +563,72 @@ type ComplexityRoot struct {
 	}
 
 	Mutation struct {
-		AddAuthSubject                     func(childComplexity int, input user.AuthSubject) int
-		ClearTemporarySchedules            func(childComplexity int, input ClearTemporarySchedulesInput) int
-		CloseMatchingAlert                 func(childComplexity int, input CloseMatchingAlertInput) int
-		CreateAlert                        func(childComplexity int, input CreateAlertInput) int
-		CreateBasicAuth                    func(childComplexity int, input CreateBasicAuthInput) int
-		CreateEscalationPolicy             func(childComplexity int, input CreateEscalationPolicyInput) int
-		CreateEscalationPolicyStep         func(childComplexity int, input CreateEscalationPolicyStepInput) int
-		CreateGQLAPIKey                    func(childComplexity int, input CreateGQLAPIKeyInput) int
-		CreateHeartbeatMonitor             func(childComplexity int, input CreateHeartbeatMonitorInput) int
-		CreateIntegrationKey               func(childComplexity int, input CreateIntegrationKeyInput) int
-		CreatePersonalKey                  func(childComplexity int, name string, lifetimeDays *int) int
-		CreateRotation                     func(childComplexity int, input CreateRotationInput) int
-		CreateSchedule                     func(childComplexity int, input CreateScheduleInput) int
-		CreateService                      func(childComplexity int, input CreateServiceInput) int
-		CreateUser                         func(childComplexity int, input CreateUserInput) int
-		CreateUserCalendarSubscription     func(childComplexity int, input CreateUserCalendarSubscriptionInput) int
-		CreateUserContactMethod            func(childComplexity int, input CreateUserContactMethodInput) int
-		CreateUserNotificationRule         func(childComplexity int, input CreateUserNotificationRuleInput) int
-		CreateUserOverride                 func(childComplexity int, input CreateUserOverrideInput) int
-		DebugCarrierInfo                   func(childComplexity int, input DebugCarrierInfoInput) int
-		DebugSendSms                       func(childComplexity int, input DebugSendSMSInput) int
-		DeleteAll                          func(childComplexity int, input []assignment.RawTarget, confirmation *DeletionSafetyConfirmationInput) int
-		DeleteAuthSubject                  func(childComplexity int, input user.AuthSubject) int
-		DeleteGQLAPIKey                    func(childComplexity int, id string) int
-		DeleteSecondaryToken               func(childComplexity int, id string) int
-		EndAllAuthSessionsByCurrentUser    func(childComplexity int) int
-		EscalateAlerts                     func(childComplexity int, input []int) int
-		GenerateKeyToken                   func(childComplexity int, id string) int
-		LinkAccount                        func(childComplexity int, token string) int
-		PromoteSecondaryToken              func(childComplexity int, id string) int
-		ReEncryptKeyringsAndConfig         func(childComplexity int) int
-		RevokeIntegrationKey               func(childComplexity int, id string) int
-		RevokePersonalKey                  func(childComplexity int, id string, userID *string) int
-		SendContactMethodVerification      func(childComplexity int, input SendContactMethodVerificationInput) int
-		SendSignal                         func(childComplexity int, input SendSignalInput) int
-		SetAlertNoiseReason                func(childComplexity int, input SetAlertNoiseReasonInput) int
-		SetConfig                          func(childComplexity int, input []ConfigValueInput) int
-		SetFavorite                        func(childComplexity int, input SetFavoriteInput) int
-		SetIntegrationKeyExpiryRecipients  func(childComplexity int, target IntegrationKeyExpiryRecipientTarget, revision int, addresses []string) int
-		SetLabel                           func(childComplexity int, input SetLabelInput) int
-		SetScheduleOnCallNotificationRules func(childComplexity int, input SetScheduleOnCallNotificationRulesInput) int
-		SetSystemLimits                    func(childComplexity int, input []SystemLimitInput) int
-		SetTemporarySchedule               func(childComplexity int, input SetTemporaryScheduleInput) int
-		SwoAction                          func(childComplexity int, action SWOAction) int
-		TestContactMethod                  func(childComplexity int, id string) int
-		UpdateAlerts                       func(childComplexity int, input UpdateAlertsInput) int
-		UpdateAlertsByService              func(childComplexity int, input UpdateAlertsByServiceInput) int
-		UpdateBasicAuth                    func(childComplexity int, input UpdateBasicAuthInput) int
-		UpdateEscalationPolicy             func(childComplexity int, input UpdateEscalationPolicyInput) int
-		UpdateEscalationPolicyStep         func(childComplexity int, input UpdateEscalationPolicyStepInput) int
-		UpdateGQLAPIKey                    func(childComplexity int, input UpdateGQLAPIKeyInput) int
-		UpdateHeartbeatMonitor             func(childComplexity int, input UpdateHeartbeatMonitorInput) int
-		UpdateKeyConfig                    func(childComplexity int, input UpdateKeyConfigInput) int
-		UpdateRotation                     func(childComplexity int, input UpdateRotationInput) int
-		UpdateSchedule                     func(childComplexity int, input UpdateScheduleInput) int
-		UpdateScheduleTarget               func(childComplexity int, input ScheduleTargetInput) int
-		UpdateService                      func(childComplexity int, input UpdateServiceInput) int
-		UpdateUser                         func(childComplexity int, input UpdateUserInput) int
-		UpdateUserCalendarSubscription     func(childComplexity int, input UpdateUserCalendarSubscriptionInput) int
-		UpdateUserContactMethod            func(childComplexity int, input UpdateUserContactMethodInput) int
-		UpdateUserOverride                 func(childComplexity int, input UpdateUserOverrideInput) int
-		VerifyContactMethod                func(childComplexity int, input VerifyContactMethodInput) int
+		AddAuthSubject                        func(childComplexity int, input user.AuthSubject) int
+		ClearTemporarySchedules               func(childComplexity int, input ClearTemporarySchedulesInput) int
+		CloseMatchingAlert                    func(childComplexity int, input CloseMatchingAlertInput) int
+		CreateAlert                           func(childComplexity int, input CreateAlertInput) int
+		CreateBasicAuth                       func(childComplexity int, input CreateBasicAuthInput) int
+		CreateEscalationPolicy                func(childComplexity int, input CreateEscalationPolicyInput) int
+		CreateEscalationPolicyStep            func(childComplexity int, input CreateEscalationPolicyStepInput) int
+		CreateGQLAPIKey                       func(childComplexity int, input CreateGQLAPIKeyInput) int
+		CreateHeartbeatMonitor                func(childComplexity int, input CreateHeartbeatMonitorInput) int
+		CreateIntegrationKey                  func(childComplexity int, input CreateIntegrationKeyInput) int
+		CreatePersonalKey                     func(childComplexity int, name string, lifetimeDays *int) int
+		CreateRotation                        func(childComplexity int, input CreateRotationInput) int
+		CreateSchedule                        func(childComplexity int, input CreateScheduleInput) int
+		CreateService                         func(childComplexity int, input CreateServiceInput) int
+		CreateUser                            func(childComplexity int, input CreateUserInput) int
+		CreateUserCalendarSubscription        func(childComplexity int, input CreateUserCalendarSubscriptionInput) int
+		CreateUserContactMethod               func(childComplexity int, input CreateUserContactMethodInput) int
+		CreateUserNotificationRule            func(childComplexity int, input CreateUserNotificationRuleInput) int
+		CreateUserOverride                    func(childComplexity int, input CreateUserOverrideInput) int
+		DebugCarrierInfo                      func(childComplexity int, input DebugCarrierInfoInput) int
+		DebugSendSms                          func(childComplexity int, input DebugSendSMSInput) int
+		DeleteAll                             func(childComplexity int, input []assignment.RawTarget, confirmation *DeletionSafetyConfirmationInput) int
+		DeleteAuthSubject                     func(childComplexity int, input user.AuthSubject) int
+		DeleteGQLAPIKey                       func(childComplexity int, id string) int
+		DeleteSecondaryToken                  func(childComplexity int, id string) int
+		EndAllAuthSessionsByCurrentUser       func(childComplexity int) int
+		EscalateAlerts                        func(childComplexity int, input []int) int
+		GenerateKeyToken                      func(childComplexity int, id string) int
+		LinkAccount                           func(childComplexity int, token string) int
+		PromoteSecondaryToken                 func(childComplexity int, id string) int
+		ReEncryptKeyringsAndConfig            func(childComplexity int) int
+		RevokeIntegrationKey                  func(childComplexity int, id string) int
+		RevokePersonalKey                     func(childComplexity int, id string, userID *string) int
+		SendContactMethodVerification         func(childComplexity int, input SendContactMethodVerificationInput) int
+		SendSignal                            func(childComplexity int, input SendSignalInput) int
+		SetAlertNoiseReason                   func(childComplexity int, input SetAlertNoiseReasonInput) int
+		SetConfig                             func(childComplexity int, input []ConfigValueInput) int
+		SetFavorite                           func(childComplexity int, input SetFavoriteInput) int
+		SetIntegrationKeyExpiryRecipients     func(childComplexity int, target IntegrationKeyExpiryRecipientTarget, revision int, addresses []string) int
+		SetLabel                              func(childComplexity int, input SetLabelInput) int
+		SetMyContactDirectoryPublication      func(childComplexity int, contactMethodID string, purpose *ContactDirectoryPurpose) int
+		SetOnCallDirectoryOrganizationEnabled func(childComplexity int, enabled bool) int
+		SetOnCallDirectoryPlatformSettings    func(childComplexity int, enabled bool, allowedWorkDomains []string) int
+		SetOnCallDirectorySchedules           func(childComplexity int, scheduleIDs []string) int
+		SetScheduleOnCallNotificationRules    func(childComplexity int, input SetScheduleOnCallNotificationRulesInput) int
+		SetSystemLimits                       func(childComplexity int, input []SystemLimitInput) int
+		SetTemporarySchedule                  func(childComplexity int, input SetTemporaryScheduleInput) int
+		SwoAction                             func(childComplexity int, action SWOAction) int
+		TestContactMethod                     func(childComplexity int, id string) int
+		UpdateAlerts                          func(childComplexity int, input UpdateAlertsInput) int
+		UpdateAlertsByService                 func(childComplexity int, input UpdateAlertsByServiceInput) int
+		UpdateBasicAuth                       func(childComplexity int, input UpdateBasicAuthInput) int
+		UpdateEscalationPolicy                func(childComplexity int, input UpdateEscalationPolicyInput) int
+		UpdateEscalationPolicyStep            func(childComplexity int, input UpdateEscalationPolicyStepInput) int
+		UpdateGQLAPIKey                       func(childComplexity int, input UpdateGQLAPIKeyInput) int
+		UpdateHeartbeatMonitor                func(childComplexity int, input UpdateHeartbeatMonitorInput) int
+		UpdateKeyConfig                       func(childComplexity int, input UpdateKeyConfigInput) int
+		UpdateRotation                        func(childComplexity int, input UpdateRotationInput) int
+		UpdateSchedule                        func(childComplexity int, input UpdateScheduleInput) int
+		UpdateScheduleTarget                  func(childComplexity int, input ScheduleTargetInput) int
+		UpdateService                         func(childComplexity int, input UpdateServiceInput) int
+		UpdateUser                            func(childComplexity int, input UpdateUserInput) int
+		UpdateUserCalendarSubscription        func(childComplexity int, input UpdateUserCalendarSubscriptionInput) int
+		UpdateUserContactMethod               func(childComplexity int, input UpdateUserContactMethodInput) int
+		UpdateUserOverride                    func(childComplexity int, input UpdateUserOverrideInput) int
+		VerifyContactMethod                   func(childComplexity int, input VerifyContactMethodInput) int
 	}
 
 	Notice struct {
@@ -629,6 +641,72 @@ type ComplexityRoot struct {
 		Details           func(childComplexity int) int
 		FormattedSrcValue func(childComplexity int) int
 		Status            func(childComplexity int) int
+	}
+
+	OnCallDirectory struct {
+		AsOf         func(childComplexity int) int
+		LocalDate    func(childComplexity int) int
+		NextCursor   func(childComplexity int) int
+		NextDay      func(childComplexity int) int
+		Organization func(childComplexity int) int
+		People       func(childComplexity int) int
+		TimeZone     func(childComplexity int) int
+	}
+
+	OnCallDirectoryAccess struct {
+		Enabled        func(childComplexity int) int
+		ManageContacts func(childComplexity int) int
+		ManageHome     func(childComplexity int) int
+		ManagePlatform func(childComplexity int) int
+	}
+
+	OnCallDirectoryContact struct {
+		Address func(childComplexity int) int
+		Label   func(childComplexity int) int
+		Purpose func(childComplexity int) int
+	}
+
+	OnCallDirectoryInterval struct {
+		End            func(childComplexity int) int
+		OnCallNow      func(childComplexity int) int
+		Start          func(childComplexity int) int
+		StartConfirmed func(childComplexity int) int
+	}
+
+	OnCallDirectoryOrganization struct {
+		DisplayName func(childComplexity int) int
+		Locator     func(childComplexity int) int
+	}
+
+	OnCallDirectoryOrganizationSettings struct {
+		Enabled         func(childComplexity int) int
+		PlatformEnabled func(childComplexity int) int
+		Schedules       func(childComplexity int) int
+	}
+
+	OnCallDirectoryOrganizations struct {
+		NextCursor    func(childComplexity int) int
+		Organizations func(childComplexity int) int
+	}
+
+	OnCallDirectoryPerson struct {
+		Contacts    func(childComplexity int) int
+		DisplayKey  func(childComplexity int) int
+		DisplayName func(childComplexity int) int
+		Intervals   func(childComplexity int) int
+		OnCallNow   func(childComplexity int) int
+	}
+
+	OnCallDirectoryPlatformSettings struct {
+		AllowedWorkDomains func(childComplexity int) int
+		Enabled            func(childComplexity int) int
+		Revision           func(childComplexity int) int
+	}
+
+	OnCallDirectoryScheduleSelection struct {
+		ID        func(childComplexity int) int
+		Name      func(childComplexity int) int
+		Published func(childComplexity int) int
 	}
 
 	OnCallJSONEffect struct {
@@ -756,6 +834,12 @@ type ComplexityRoot struct {
 		MemberPersonalKeys                        func(childComplexity int, userID string) int
 		MessageLogs                               func(childComplexity int, input *MessageLogSearchOptions) int
 		MessageStatusHistory                      func(childComplexity int, id string) int
+		MyContactDirectoryPublications            func(childComplexity int) int
+		OnCallDirectory                           func(childComplexity int, locator string, first *int, after *string) int
+		OnCallDirectoryAccess                     func(childComplexity int) int
+		OnCallDirectoryOrganizationSettings       func(childComplexity int) int
+		OnCallDirectoryOrganizations              func(childComplexity int, search string, first *int, after *string) int
+		OnCallDirectoryPlatformSettings           func(childComplexity int) int
 		PersonalKey                               func(childComplexity int, id string) int
 		PersonalKeys                              func(childComplexity int) int
 		PhoneNumberInfo                           func(childComplexity int, number string) int
@@ -1219,6 +1303,10 @@ type MutationResolver interface {
 	DeleteGQLAPIKey(ctx context.Context, id string) (bool, error)
 	SetIntegrationKeyExpiryRecipients(ctx context.Context, target IntegrationKeyExpiryRecipientTarget, revision int, addresses []string) (*IntegrationKeyExpiryRecipients, error)
 	RevokeIntegrationKey(ctx context.Context, id string) (bool, error)
+	SetOnCallDirectoryPlatformSettings(ctx context.Context, enabled bool, allowedWorkDomains []string) (*OnCallDirectoryPlatformSettings, error)
+	SetOnCallDirectoryOrganizationEnabled(ctx context.Context, enabled bool) (bool, error)
+	SetOnCallDirectorySchedules(ctx context.Context, scheduleIDs []string) (bool, error)
+	SetMyContactDirectoryPublication(ctx context.Context, contactMethodID string, purpose *ContactDirectoryPurpose) (*ContactDirectoryPublication, error)
 	CreatePersonalKey(ctx context.Context, name string, lifetimeDays *int) (*PersonalKeyReceipt, error)
 	RevokePersonalKey(ctx context.Context, id string, userID *string) (bool, error)
 	SendSignal(ctx context.Context, input SendSignalInput) (bool, error)
@@ -1288,6 +1376,12 @@ type QueryResolver interface {
 	Expr(ctx context.Context) (*Expr, error)
 	GqlAPIKeys(ctx context.Context) ([]GQLAPIKey, error)
 	IntegrationKeyExpiryRecipients(ctx context.Context, target IntegrationKeyExpiryRecipientTarget) (*IntegrationKeyExpiryRecipients, error)
+	OnCallDirectoryAccess(ctx context.Context) (*OnCallDirectoryAccess, error)
+	OnCallDirectoryOrganizations(ctx context.Context, search string, first *int, after *string) (*OnCallDirectoryOrganizations, error)
+	OnCallDirectory(ctx context.Context, locator string, first *int, after *string) (*OnCallDirectory, error)
+	OnCallDirectoryPlatformSettings(ctx context.Context) (*OnCallDirectoryPlatformSettings, error)
+	OnCallDirectoryOrganizationSettings(ctx context.Context) (*OnCallDirectoryOrganizationSettings, error)
+	MyContactDirectoryPublications(ctx context.Context) ([]ContactDirectoryPublication, error)
 	PersonalKeys(ctx context.Context) ([]PersonalKey, error)
 	PersonalKey(ctx context.Context, id string) (*PersonalKey, error)
 	MemberPersonalKeys(ctx context.Context, userID string) ([]MemberPersonalKey, error)
@@ -1837,6 +1931,37 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 		}
 
 		return e.ComplexityRoot.ConfigValue.Value(childComplexity), true
+
+	case "ContactDirectoryPublication.availablePurposes":
+		if e.ComplexityRoot.ContactDirectoryPublication.AvailablePurposes == nil {
+			break
+		}
+
+		return e.ComplexityRoot.ContactDirectoryPublication.AvailablePurposes(childComplexity), true
+	case "ContactDirectoryPublication.contactMethodID":
+		if e.ComplexityRoot.ContactDirectoryPublication.ContactMethodID == nil {
+			break
+		}
+
+		return e.ComplexityRoot.ContactDirectoryPublication.ContactMethodID(childComplexity), true
+	case "ContactDirectoryPublication.purpose":
+		if e.ComplexityRoot.ContactDirectoryPublication.Purpose == nil {
+			break
+		}
+
+		return e.ComplexityRoot.ContactDirectoryPublication.Purpose(childComplexity), true
+	case "ContactDirectoryPublication.reason":
+		if e.ComplexityRoot.ContactDirectoryPublication.Reason == nil {
+			break
+		}
+
+		return e.ComplexityRoot.ContactDirectoryPublication.Reason(childComplexity), true
+	case "ContactDirectoryPublication.state":
+		if e.ComplexityRoot.ContactDirectoryPublication.State == nil {
+			break
+		}
+
+		return e.ComplexityRoot.ContactDirectoryPublication.State(childComplexity), true
 
 	case "CreatedGQLAPIKey.id":
 		if e.ComplexityRoot.CreatedGQLAPIKey.ID == nil {
@@ -3597,6 +3722,50 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 		}
 
 		return e.ComplexityRoot.Mutation.SetLabel(childComplexity, args["input"].(SetLabelInput)), true
+	case "Mutation.setMyContactDirectoryPublication":
+		if e.ComplexityRoot.Mutation.SetMyContactDirectoryPublication == nil {
+			break
+		}
+
+		args, err := ec.field_Mutation_setMyContactDirectoryPublication_args(ctx, rawArgs)
+		if err != nil {
+			return 0, false
+		}
+
+		return e.ComplexityRoot.Mutation.SetMyContactDirectoryPublication(childComplexity, args["contactMethodID"].(string), args["purpose"].(*ContactDirectoryPurpose)), true
+	case "Mutation.setOnCallDirectoryOrganizationEnabled":
+		if e.ComplexityRoot.Mutation.SetOnCallDirectoryOrganizationEnabled == nil {
+			break
+		}
+
+		args, err := ec.field_Mutation_setOnCallDirectoryOrganizationEnabled_args(ctx, rawArgs)
+		if err != nil {
+			return 0, false
+		}
+
+		return e.ComplexityRoot.Mutation.SetOnCallDirectoryOrganizationEnabled(childComplexity, args["enabled"].(bool)), true
+	case "Mutation.setOnCallDirectoryPlatformSettings":
+		if e.ComplexityRoot.Mutation.SetOnCallDirectoryPlatformSettings == nil {
+			break
+		}
+
+		args, err := ec.field_Mutation_setOnCallDirectoryPlatformSettings_args(ctx, rawArgs)
+		if err != nil {
+			return 0, false
+		}
+
+		return e.ComplexityRoot.Mutation.SetOnCallDirectoryPlatformSettings(childComplexity, args["enabled"].(bool), args["allowedWorkDomains"].([]string)), true
+	case "Mutation.setOnCallDirectorySchedules":
+		if e.ComplexityRoot.Mutation.SetOnCallDirectorySchedules == nil {
+			break
+		}
+
+		args, err := ec.field_Mutation_setOnCallDirectorySchedules_args(ctx, rawArgs)
+		if err != nil {
+			return 0, false
+		}
+
+		return e.ComplexityRoot.Mutation.SetOnCallDirectorySchedules(childComplexity, args["scheduleIDs"].([]string)), true
 	case "Mutation.setScheduleOnCallNotificationRules":
 		if e.ComplexityRoot.Mutation.SetScheduleOnCallNotificationRules == nil {
 			break
@@ -3877,6 +4046,232 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 		}
 
 		return e.ComplexityRoot.NotificationState.Status(childComplexity), true
+
+	case "OnCallDirectory.asOf":
+		if e.ComplexityRoot.OnCallDirectory.AsOf == nil {
+			break
+		}
+
+		return e.ComplexityRoot.OnCallDirectory.AsOf(childComplexity), true
+	case "OnCallDirectory.localDate":
+		if e.ComplexityRoot.OnCallDirectory.LocalDate == nil {
+			break
+		}
+
+		return e.ComplexityRoot.OnCallDirectory.LocalDate(childComplexity), true
+	case "OnCallDirectory.nextCursor":
+		if e.ComplexityRoot.OnCallDirectory.NextCursor == nil {
+			break
+		}
+
+		return e.ComplexityRoot.OnCallDirectory.NextCursor(childComplexity), true
+	case "OnCallDirectory.nextDay":
+		if e.ComplexityRoot.OnCallDirectory.NextDay == nil {
+			break
+		}
+
+		return e.ComplexityRoot.OnCallDirectory.NextDay(childComplexity), true
+	case "OnCallDirectory.organization":
+		if e.ComplexityRoot.OnCallDirectory.Organization == nil {
+			break
+		}
+
+		return e.ComplexityRoot.OnCallDirectory.Organization(childComplexity), true
+	case "OnCallDirectory.people":
+		if e.ComplexityRoot.OnCallDirectory.People == nil {
+			break
+		}
+
+		return e.ComplexityRoot.OnCallDirectory.People(childComplexity), true
+	case "OnCallDirectory.timeZone":
+		if e.ComplexityRoot.OnCallDirectory.TimeZone == nil {
+			break
+		}
+
+		return e.ComplexityRoot.OnCallDirectory.TimeZone(childComplexity), true
+
+	case "OnCallDirectoryAccess.enabled":
+		if e.ComplexityRoot.OnCallDirectoryAccess.Enabled == nil {
+			break
+		}
+
+		return e.ComplexityRoot.OnCallDirectoryAccess.Enabled(childComplexity), true
+	case "OnCallDirectoryAccess.manageContacts":
+		if e.ComplexityRoot.OnCallDirectoryAccess.ManageContacts == nil {
+			break
+		}
+
+		return e.ComplexityRoot.OnCallDirectoryAccess.ManageContacts(childComplexity), true
+	case "OnCallDirectoryAccess.manageHome":
+		if e.ComplexityRoot.OnCallDirectoryAccess.ManageHome == nil {
+			break
+		}
+
+		return e.ComplexityRoot.OnCallDirectoryAccess.ManageHome(childComplexity), true
+	case "OnCallDirectoryAccess.managePlatform":
+		if e.ComplexityRoot.OnCallDirectoryAccess.ManagePlatform == nil {
+			break
+		}
+
+		return e.ComplexityRoot.OnCallDirectoryAccess.ManagePlatform(childComplexity), true
+
+	case "OnCallDirectoryContact.address":
+		if e.ComplexityRoot.OnCallDirectoryContact.Address == nil {
+			break
+		}
+
+		return e.ComplexityRoot.OnCallDirectoryContact.Address(childComplexity), true
+	case "OnCallDirectoryContact.label":
+		if e.ComplexityRoot.OnCallDirectoryContact.Label == nil {
+			break
+		}
+
+		return e.ComplexityRoot.OnCallDirectoryContact.Label(childComplexity), true
+	case "OnCallDirectoryContact.purpose":
+		if e.ComplexityRoot.OnCallDirectoryContact.Purpose == nil {
+			break
+		}
+
+		return e.ComplexityRoot.OnCallDirectoryContact.Purpose(childComplexity), true
+
+	case "OnCallDirectoryInterval.end":
+		if e.ComplexityRoot.OnCallDirectoryInterval.End == nil {
+			break
+		}
+
+		return e.ComplexityRoot.OnCallDirectoryInterval.End(childComplexity), true
+	case "OnCallDirectoryInterval.onCallNow":
+		if e.ComplexityRoot.OnCallDirectoryInterval.OnCallNow == nil {
+			break
+		}
+
+		return e.ComplexityRoot.OnCallDirectoryInterval.OnCallNow(childComplexity), true
+	case "OnCallDirectoryInterval.start":
+		if e.ComplexityRoot.OnCallDirectoryInterval.Start == nil {
+			break
+		}
+
+		return e.ComplexityRoot.OnCallDirectoryInterval.Start(childComplexity), true
+	case "OnCallDirectoryInterval.startConfirmed":
+		if e.ComplexityRoot.OnCallDirectoryInterval.StartConfirmed == nil {
+			break
+		}
+
+		return e.ComplexityRoot.OnCallDirectoryInterval.StartConfirmed(childComplexity), true
+
+	case "OnCallDirectoryOrganization.displayName":
+		if e.ComplexityRoot.OnCallDirectoryOrganization.DisplayName == nil {
+			break
+		}
+
+		return e.ComplexityRoot.OnCallDirectoryOrganization.DisplayName(childComplexity), true
+	case "OnCallDirectoryOrganization.locator":
+		if e.ComplexityRoot.OnCallDirectoryOrganization.Locator == nil {
+			break
+		}
+
+		return e.ComplexityRoot.OnCallDirectoryOrganization.Locator(childComplexity), true
+
+	case "OnCallDirectoryOrganizationSettings.enabled":
+		if e.ComplexityRoot.OnCallDirectoryOrganizationSettings.Enabled == nil {
+			break
+		}
+
+		return e.ComplexityRoot.OnCallDirectoryOrganizationSettings.Enabled(childComplexity), true
+	case "OnCallDirectoryOrganizationSettings.platformEnabled":
+		if e.ComplexityRoot.OnCallDirectoryOrganizationSettings.PlatformEnabled == nil {
+			break
+		}
+
+		return e.ComplexityRoot.OnCallDirectoryOrganizationSettings.PlatformEnabled(childComplexity), true
+	case "OnCallDirectoryOrganizationSettings.schedules":
+		if e.ComplexityRoot.OnCallDirectoryOrganizationSettings.Schedules == nil {
+			break
+		}
+
+		return e.ComplexityRoot.OnCallDirectoryOrganizationSettings.Schedules(childComplexity), true
+
+	case "OnCallDirectoryOrganizations.nextCursor":
+		if e.ComplexityRoot.OnCallDirectoryOrganizations.NextCursor == nil {
+			break
+		}
+
+		return e.ComplexityRoot.OnCallDirectoryOrganizations.NextCursor(childComplexity), true
+	case "OnCallDirectoryOrganizations.organizations":
+		if e.ComplexityRoot.OnCallDirectoryOrganizations.Organizations == nil {
+			break
+		}
+
+		return e.ComplexityRoot.OnCallDirectoryOrganizations.Organizations(childComplexity), true
+
+	case "OnCallDirectoryPerson.contacts":
+		if e.ComplexityRoot.OnCallDirectoryPerson.Contacts == nil {
+			break
+		}
+
+		return e.ComplexityRoot.OnCallDirectoryPerson.Contacts(childComplexity), true
+	case "OnCallDirectoryPerson.displayKey":
+		if e.ComplexityRoot.OnCallDirectoryPerson.DisplayKey == nil {
+			break
+		}
+
+		return e.ComplexityRoot.OnCallDirectoryPerson.DisplayKey(childComplexity), true
+	case "OnCallDirectoryPerson.displayName":
+		if e.ComplexityRoot.OnCallDirectoryPerson.DisplayName == nil {
+			break
+		}
+
+		return e.ComplexityRoot.OnCallDirectoryPerson.DisplayName(childComplexity), true
+	case "OnCallDirectoryPerson.intervals":
+		if e.ComplexityRoot.OnCallDirectoryPerson.Intervals == nil {
+			break
+		}
+
+		return e.ComplexityRoot.OnCallDirectoryPerson.Intervals(childComplexity), true
+	case "OnCallDirectoryPerson.onCallNow":
+		if e.ComplexityRoot.OnCallDirectoryPerson.OnCallNow == nil {
+			break
+		}
+
+		return e.ComplexityRoot.OnCallDirectoryPerson.OnCallNow(childComplexity), true
+
+	case "OnCallDirectoryPlatformSettings.allowedWorkDomains":
+		if e.ComplexityRoot.OnCallDirectoryPlatformSettings.AllowedWorkDomains == nil {
+			break
+		}
+
+		return e.ComplexityRoot.OnCallDirectoryPlatformSettings.AllowedWorkDomains(childComplexity), true
+	case "OnCallDirectoryPlatformSettings.enabled":
+		if e.ComplexityRoot.OnCallDirectoryPlatformSettings.Enabled == nil {
+			break
+		}
+
+		return e.ComplexityRoot.OnCallDirectoryPlatformSettings.Enabled(childComplexity), true
+	case "OnCallDirectoryPlatformSettings.revision":
+		if e.ComplexityRoot.OnCallDirectoryPlatformSettings.Revision == nil {
+			break
+		}
+
+		return e.ComplexityRoot.OnCallDirectoryPlatformSettings.Revision(childComplexity), true
+
+	case "OnCallDirectoryScheduleSelection.id":
+		if e.ComplexityRoot.OnCallDirectoryScheduleSelection.ID == nil {
+			break
+		}
+
+		return e.ComplexityRoot.OnCallDirectoryScheduleSelection.ID(childComplexity), true
+	case "OnCallDirectoryScheduleSelection.name":
+		if e.ComplexityRoot.OnCallDirectoryScheduleSelection.Name == nil {
+			break
+		}
+
+		return e.ComplexityRoot.OnCallDirectoryScheduleSelection.Name(childComplexity), true
+	case "OnCallDirectoryScheduleSelection.published":
+		if e.ComplexityRoot.OnCallDirectoryScheduleSelection.Published == nil {
+			break
+		}
+
+		return e.ComplexityRoot.OnCallDirectoryScheduleSelection.Published(childComplexity), true
 
 	case "OnCallJSONEffect.change":
 		if e.ComplexityRoot.OnCallJSONEffect.Change == nil {
@@ -4542,6 +4937,52 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 		}
 
 		return e.ComplexityRoot.Query.MessageStatusHistory(childComplexity, args["id"].(string)), true
+	case "Query.myContactDirectoryPublications":
+		if e.ComplexityRoot.Query.MyContactDirectoryPublications == nil {
+			break
+		}
+
+		return e.ComplexityRoot.Query.MyContactDirectoryPublications(childComplexity), true
+	case "Query.onCallDirectory":
+		if e.ComplexityRoot.Query.OnCallDirectory == nil {
+			break
+		}
+
+		args, err := ec.field_Query_onCallDirectory_args(ctx, rawArgs)
+		if err != nil {
+			return 0, false
+		}
+
+		return e.ComplexityRoot.Query.OnCallDirectory(childComplexity, args["locator"].(string), args["first"].(*int), args["after"].(*string)), true
+	case "Query.onCallDirectoryAccess":
+		if e.ComplexityRoot.Query.OnCallDirectoryAccess == nil {
+			break
+		}
+
+		return e.ComplexityRoot.Query.OnCallDirectoryAccess(childComplexity), true
+	case "Query.onCallDirectoryOrganizationSettings":
+		if e.ComplexityRoot.Query.OnCallDirectoryOrganizationSettings == nil {
+			break
+		}
+
+		return e.ComplexityRoot.Query.OnCallDirectoryOrganizationSettings(childComplexity), true
+	case "Query.onCallDirectoryOrganizations":
+		if e.ComplexityRoot.Query.OnCallDirectoryOrganizations == nil {
+			break
+		}
+
+		args, err := ec.field_Query_onCallDirectoryOrganizations_args(ctx, rawArgs)
+		if err != nil {
+			return 0, false
+		}
+
+		return e.ComplexityRoot.Query.OnCallDirectoryOrganizations(childComplexity, args["search"].(string), args["first"].(*int), args["after"].(*string)), true
+	case "Query.onCallDirectoryPlatformSettings":
+		if e.ComplexityRoot.Query.OnCallDirectoryPlatformSettings == nil {
+			break
+		}
+
+		return e.ComplexityRoot.Query.OnCallDirectoryPlatformSettings(childComplexity), true
 	case "Query.personalKey":
 		if e.ComplexityRoot.Query.PersonalKey == nil {
 			break
@@ -6223,7 +6664,7 @@ func newExecutionContext(
 	}
 }
 
-//go:embed "schema.graphql" "graph/_Mutation.graphqls" "graph/_Query.graphqls" "graph/_directives.graphqls" "graph/alerts.graphqls" "graph/deletionpreview.graphqls" "graph/destinations.graphqls" "graph/errorcodes.graphqls" "graph/escalationpolicy.graphqls" "graph/expr.graphqls" "graph/gqlapikeys.graphqls" "graph/integrationKeyExpiry.graphqls" "graph/integrationKeyLifecycle.graphqls" "graph/personalKey.graphqls" "graph/service.graphqls" "graph/signals.graphqls" "graph/univkeys.graphqls" "graph/updatepreview.graphqls"
+//go:embed "schema.graphql" "graph/_Mutation.graphqls" "graph/_Query.graphqls" "graph/_directives.graphqls" "graph/alerts.graphqls" "graph/deletionpreview.graphqls" "graph/destinations.graphqls" "graph/errorcodes.graphqls" "graph/escalationpolicy.graphqls" "graph/expr.graphqls" "graph/gqlapikeys.graphqls" "graph/integrationKeyExpiry.graphqls" "graph/integrationKeyLifecycle.graphqls" "graph/onCallDirectory.graphqls" "graph/personalKey.graphqls" "graph/service.graphqls" "graph/signals.graphqls" "graph/univkeys.graphqls" "graph/updatepreview.graphqls"
 var sourcesFS embed.FS
 
 func sourceData(filename string) string {
@@ -6248,6 +6689,7 @@ var sources = []*ast.Source{
 	{Name: "graph/gqlapikeys.graphqls", Input: sourceData("graph/gqlapikeys.graphqls"), BuiltIn: false},
 	{Name: "graph/integrationKeyExpiry.graphqls", Input: sourceData("graph/integrationKeyExpiry.graphqls"), BuiltIn: false},
 	{Name: "graph/integrationKeyLifecycle.graphqls", Input: sourceData("graph/integrationKeyLifecycle.graphqls"), BuiltIn: false},
+	{Name: "graph/onCallDirectory.graphqls", Input: sourceData("graph/onCallDirectory.graphqls"), BuiltIn: false},
 	{Name: "graph/personalKey.graphqls", Input: sourceData("graph/personalKey.graphqls"), BuiltIn: false},
 	{Name: "graph/service.graphqls", Input: sourceData("graph/service.graphqls"), BuiltIn: false},
 	{Name: "graph/signals.graphqls", Input: sourceData("graph/signals.graphqls"), BuiltIn: false},
@@ -6484,6 +6926,22 @@ func (ec *executionContext) childFields_ConfigValue(ctx context.Context, field g
 		return ec.fieldContext_ConfigValue_deprecated(ctx, field)
 	}
 	return nil, fmt.Errorf("no field named %q was found under type ConfigValue", field.Name)
+}
+
+func (ec *executionContext) childFields_ContactDirectoryPublication(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+	switch field.Name {
+	case "contactMethodID":
+		return ec.fieldContext_ContactDirectoryPublication_contactMethodID(ctx, field)
+	case "purpose":
+		return ec.fieldContext_ContactDirectoryPublication_purpose(ctx, field)
+	case "availablePurposes":
+		return ec.fieldContext_ContactDirectoryPublication_availablePurposes(ctx, field)
+	case "state":
+		return ec.fieldContext_ContactDirectoryPublication_state(ctx, field)
+	case "reason":
+		return ec.fieldContext_ContactDirectoryPublication_reason(ctx, field)
+	}
+	return nil, fmt.Errorf("no field named %q was found under type ContactDirectoryPublication", field.Name)
 }
 
 func (ec *executionContext) childFields_CreatedGQLAPIKey(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
@@ -7180,6 +7638,138 @@ func (ec *executionContext) childFields_NotificationState(ctx context.Context, f
 		return ec.fieldContext_NotificationState_formattedSrcValue(ctx, field)
 	}
 	return nil, fmt.Errorf("no field named %q was found under type NotificationState", field.Name)
+}
+
+func (ec *executionContext) childFields_OnCallDirectory(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+	switch field.Name {
+	case "organization":
+		return ec.fieldContext_OnCallDirectory_organization(ctx, field)
+	case "timeZone":
+		return ec.fieldContext_OnCallDirectory_timeZone(ctx, field)
+	case "localDate":
+		return ec.fieldContext_OnCallDirectory_localDate(ctx, field)
+	case "asOf":
+		return ec.fieldContext_OnCallDirectory_asOf(ctx, field)
+	case "nextDay":
+		return ec.fieldContext_OnCallDirectory_nextDay(ctx, field)
+	case "people":
+		return ec.fieldContext_OnCallDirectory_people(ctx, field)
+	case "nextCursor":
+		return ec.fieldContext_OnCallDirectory_nextCursor(ctx, field)
+	}
+	return nil, fmt.Errorf("no field named %q was found under type OnCallDirectory", field.Name)
+}
+
+func (ec *executionContext) childFields_OnCallDirectoryAccess(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+	switch field.Name {
+	case "enabled":
+		return ec.fieldContext_OnCallDirectoryAccess_enabled(ctx, field)
+	case "managePlatform":
+		return ec.fieldContext_OnCallDirectoryAccess_managePlatform(ctx, field)
+	case "manageHome":
+		return ec.fieldContext_OnCallDirectoryAccess_manageHome(ctx, field)
+	case "manageContacts":
+		return ec.fieldContext_OnCallDirectoryAccess_manageContacts(ctx, field)
+	}
+	return nil, fmt.Errorf("no field named %q was found under type OnCallDirectoryAccess", field.Name)
+}
+
+func (ec *executionContext) childFields_OnCallDirectoryContact(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+	switch field.Name {
+	case "purpose":
+		return ec.fieldContext_OnCallDirectoryContact_purpose(ctx, field)
+	case "label":
+		return ec.fieldContext_OnCallDirectoryContact_label(ctx, field)
+	case "address":
+		return ec.fieldContext_OnCallDirectoryContact_address(ctx, field)
+	}
+	return nil, fmt.Errorf("no field named %q was found under type OnCallDirectoryContact", field.Name)
+}
+
+func (ec *executionContext) childFields_OnCallDirectoryInterval(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+	switch field.Name {
+	case "start":
+		return ec.fieldContext_OnCallDirectoryInterval_start(ctx, field)
+	case "end":
+		return ec.fieldContext_OnCallDirectoryInterval_end(ctx, field)
+	case "startConfirmed":
+		return ec.fieldContext_OnCallDirectoryInterval_startConfirmed(ctx, field)
+	case "onCallNow":
+		return ec.fieldContext_OnCallDirectoryInterval_onCallNow(ctx, field)
+	}
+	return nil, fmt.Errorf("no field named %q was found under type OnCallDirectoryInterval", field.Name)
+}
+
+func (ec *executionContext) childFields_OnCallDirectoryOrganization(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+	switch field.Name {
+	case "locator":
+		return ec.fieldContext_OnCallDirectoryOrganization_locator(ctx, field)
+	case "displayName":
+		return ec.fieldContext_OnCallDirectoryOrganization_displayName(ctx, field)
+	}
+	return nil, fmt.Errorf("no field named %q was found under type OnCallDirectoryOrganization", field.Name)
+}
+
+func (ec *executionContext) childFields_OnCallDirectoryOrganizationSettings(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+	switch field.Name {
+	case "platformEnabled":
+		return ec.fieldContext_OnCallDirectoryOrganizationSettings_platformEnabled(ctx, field)
+	case "enabled":
+		return ec.fieldContext_OnCallDirectoryOrganizationSettings_enabled(ctx, field)
+	case "schedules":
+		return ec.fieldContext_OnCallDirectoryOrganizationSettings_schedules(ctx, field)
+	}
+	return nil, fmt.Errorf("no field named %q was found under type OnCallDirectoryOrganizationSettings", field.Name)
+}
+
+func (ec *executionContext) childFields_OnCallDirectoryOrganizations(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+	switch field.Name {
+	case "organizations":
+		return ec.fieldContext_OnCallDirectoryOrganizations_organizations(ctx, field)
+	case "nextCursor":
+		return ec.fieldContext_OnCallDirectoryOrganizations_nextCursor(ctx, field)
+	}
+	return nil, fmt.Errorf("no field named %q was found under type OnCallDirectoryOrganizations", field.Name)
+}
+
+func (ec *executionContext) childFields_OnCallDirectoryPerson(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+	switch field.Name {
+	case "displayKey":
+		return ec.fieldContext_OnCallDirectoryPerson_displayKey(ctx, field)
+	case "displayName":
+		return ec.fieldContext_OnCallDirectoryPerson_displayName(ctx, field)
+	case "onCallNow":
+		return ec.fieldContext_OnCallDirectoryPerson_onCallNow(ctx, field)
+	case "intervals":
+		return ec.fieldContext_OnCallDirectoryPerson_intervals(ctx, field)
+	case "contacts":
+		return ec.fieldContext_OnCallDirectoryPerson_contacts(ctx, field)
+	}
+	return nil, fmt.Errorf("no field named %q was found under type OnCallDirectoryPerson", field.Name)
+}
+
+func (ec *executionContext) childFields_OnCallDirectoryPlatformSettings(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+	switch field.Name {
+	case "enabled":
+		return ec.fieldContext_OnCallDirectoryPlatformSettings_enabled(ctx, field)
+	case "allowedWorkDomains":
+		return ec.fieldContext_OnCallDirectoryPlatformSettings_allowedWorkDomains(ctx, field)
+	case "revision":
+		return ec.fieldContext_OnCallDirectoryPlatformSettings_revision(ctx, field)
+	}
+	return nil, fmt.Errorf("no field named %q was found under type OnCallDirectoryPlatformSettings", field.Name)
+}
+
+func (ec *executionContext) childFields_OnCallDirectoryScheduleSelection(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+	switch field.Name {
+	case "id":
+		return ec.fieldContext_OnCallDirectoryScheduleSelection_id(ctx, field)
+	case "name":
+		return ec.fieldContext_OnCallDirectoryScheduleSelection_name(ctx, field)
+	case "published":
+		return ec.fieldContext_OnCallDirectoryScheduleSelection_published(ctx, field)
+	}
+	return nil, fmt.Errorf("no field named %q was found under type OnCallDirectoryScheduleSelection", field.Name)
 }
 
 func (ec *executionContext) childFields_OnCallJSONEffect(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
@@ -8740,6 +9330,78 @@ func (ec *executionContext) field_Mutation_setLabel_args(ctx context.Context, ra
 	return args, nil
 }
 
+func (ec *executionContext) field_Mutation_setMyContactDirectoryPublication_args(ctx context.Context, rawArgs map[string]any) (map[string]any, error) {
+	var err error
+	args := map[string]any{}
+	arg0, err := graphql.ProcessArgField(ctx, rawArgs, "contactMethodID",
+		func(ctx context.Context, v any) (string, error) {
+			return ec.unmarshalNID2string(ctx, v)
+		})
+	if err != nil {
+		return nil, err
+	}
+	args["contactMethodID"] = arg0
+	arg1, err := graphql.ProcessArgField(ctx, rawArgs, "purpose",
+		func(ctx context.Context, v any) (*ContactDirectoryPurpose, error) {
+			return ec.unmarshalOContactDirectoryPurpose2ᚖgithubᚗcomᚋtargetᚋgoalertᚋgraphql2ᚐContactDirectoryPurpose(ctx, v)
+		})
+	if err != nil {
+		return nil, err
+	}
+	args["purpose"] = arg1
+	return args, nil
+}
+
+func (ec *executionContext) field_Mutation_setOnCallDirectoryOrganizationEnabled_args(ctx context.Context, rawArgs map[string]any) (map[string]any, error) {
+	var err error
+	args := map[string]any{}
+	arg0, err := graphql.ProcessArgField(ctx, rawArgs, "enabled",
+		func(ctx context.Context, v any) (bool, error) {
+			return ec.unmarshalNBoolean2bool(ctx, v)
+		})
+	if err != nil {
+		return nil, err
+	}
+	args["enabled"] = arg0
+	return args, nil
+}
+
+func (ec *executionContext) field_Mutation_setOnCallDirectoryPlatformSettings_args(ctx context.Context, rawArgs map[string]any) (map[string]any, error) {
+	var err error
+	args := map[string]any{}
+	arg0, err := graphql.ProcessArgField(ctx, rawArgs, "enabled",
+		func(ctx context.Context, v any) (bool, error) {
+			return ec.unmarshalNBoolean2bool(ctx, v)
+		})
+	if err != nil {
+		return nil, err
+	}
+	args["enabled"] = arg0
+	arg1, err := graphql.ProcessArgField(ctx, rawArgs, "allowedWorkDomains",
+		func(ctx context.Context, v any) ([]string, error) {
+			return ec.unmarshalNString2ᚕstringᚄ(ctx, v)
+		})
+	if err != nil {
+		return nil, err
+	}
+	args["allowedWorkDomains"] = arg1
+	return args, nil
+}
+
+func (ec *executionContext) field_Mutation_setOnCallDirectorySchedules_args(ctx context.Context, rawArgs map[string]any) (map[string]any, error) {
+	var err error
+	args := map[string]any{}
+	arg0, err := graphql.ProcessArgField(ctx, rawArgs, "scheduleIDs",
+		func(ctx context.Context, v any) ([]string, error) {
+			return ec.unmarshalNID2ᚕstringᚄ(ctx, v)
+		})
+	if err != nil {
+		return nil, err
+	}
+	args["scheduleIDs"] = arg0
+	return args, nil
+}
+
 func (ec *executionContext) field_Mutation_setScheduleOnCallNotificationRules_args(ctx context.Context, rawArgs map[string]any) (map[string]any, error) {
 	var err error
 	args := map[string]any{}
@@ -9499,6 +10161,66 @@ func (ec *executionContext) field_Query_messageStatusHistory_args(ctx context.Co
 		return nil, err
 	}
 	args["id"] = arg0
+	return args, nil
+}
+
+func (ec *executionContext) field_Query_onCallDirectoryOrganizations_args(ctx context.Context, rawArgs map[string]any) (map[string]any, error) {
+	var err error
+	args := map[string]any{}
+	arg0, err := graphql.ProcessArgField(ctx, rawArgs, "search",
+		func(ctx context.Context, v any) (string, error) {
+			return ec.unmarshalNString2string(ctx, v)
+		})
+	if err != nil {
+		return nil, err
+	}
+	args["search"] = arg0
+	arg1, err := graphql.ProcessArgField(ctx, rawArgs, "first",
+		func(ctx context.Context, v any) (*int, error) {
+			return ec.unmarshalOInt2ᚖint(ctx, v)
+		})
+	if err != nil {
+		return nil, err
+	}
+	args["first"] = arg1
+	arg2, err := graphql.ProcessArgField(ctx, rawArgs, "after",
+		func(ctx context.Context, v any) (*string, error) {
+			return ec.unmarshalOString2ᚖstring(ctx, v)
+		})
+	if err != nil {
+		return nil, err
+	}
+	args["after"] = arg2
+	return args, nil
+}
+
+func (ec *executionContext) field_Query_onCallDirectory_args(ctx context.Context, rawArgs map[string]any) (map[string]any, error) {
+	var err error
+	args := map[string]any{}
+	arg0, err := graphql.ProcessArgField(ctx, rawArgs, "locator",
+		func(ctx context.Context, v any) (string, error) {
+			return ec.unmarshalNID2string(ctx, v)
+		})
+	if err != nil {
+		return nil, err
+	}
+	args["locator"] = arg0
+	arg1, err := graphql.ProcessArgField(ctx, rawArgs, "first",
+		func(ctx context.Context, v any) (*int, error) {
+			return ec.unmarshalOInt2ᚖint(ctx, v)
+		})
+	if err != nil {
+		return nil, err
+	}
+	args["first"] = arg1
+	arg2, err := graphql.ProcessArgField(ctx, rawArgs, "after",
+		func(ctx context.Context, v any) (*string, error) {
+			return ec.unmarshalOString2ᚖstring(ctx, v)
+		})
+	if err != nil {
+		return nil, err
+	}
+	args["after"] = arg2
 	return args, nil
 }
 
@@ -11724,6 +12446,121 @@ func (ec *executionContext) _ConfigValue_deprecated(ctx context.Context, field g
 }
 func (ec *executionContext) fieldContext_ConfigValue_deprecated(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
 	return graphql.NewScalarFieldContext("ConfigValue", field, false, false, errors.New("field of type String does not have child fields"))
+}
+
+func (ec *executionContext) _ContactDirectoryPublication_contactMethodID(ctx context.Context, field graphql.CollectedField, obj *ContactDirectoryPublication) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_ContactDirectoryPublication_contactMethodID(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.ContactMethodID, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v string) graphql.Marshaler {
+			return ec.marshalNID2string(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_ContactDirectoryPublication_contactMethodID(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("ContactDirectoryPublication", field, false, false, errors.New("field of type ID does not have child fields"))
+}
+
+func (ec *executionContext) _ContactDirectoryPublication_purpose(ctx context.Context, field graphql.CollectedField, obj *ContactDirectoryPublication) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_ContactDirectoryPublication_purpose(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.Purpose, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v *ContactDirectoryPurpose) graphql.Marshaler {
+			return ec.marshalOContactDirectoryPurpose2ᚖgithubᚗcomᚋtargetᚋgoalertᚋgraphql2ᚐContactDirectoryPurpose(ctx, selections, v)
+		},
+		true,
+		false,
+	)
+}
+func (ec *executionContext) fieldContext_ContactDirectoryPublication_purpose(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("ContactDirectoryPublication", field, false, false, errors.New("field of type ContactDirectoryPurpose does not have child fields"))
+}
+
+func (ec *executionContext) _ContactDirectoryPublication_availablePurposes(ctx context.Context, field graphql.CollectedField, obj *ContactDirectoryPublication) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_ContactDirectoryPublication_availablePurposes(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.AvailablePurposes, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v []ContactDirectoryPurpose) graphql.Marshaler {
+			return ec.marshalNContactDirectoryPurpose2ᚕgithubᚗcomᚋtargetᚋgoalertᚋgraphql2ᚐContactDirectoryPurposeᚄ(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_ContactDirectoryPublication_availablePurposes(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("ContactDirectoryPublication", field, false, false, errors.New("field of type ContactDirectoryPurpose does not have child fields"))
+}
+
+func (ec *executionContext) _ContactDirectoryPublication_state(ctx context.Context, field graphql.CollectedField, obj *ContactDirectoryPublication) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_ContactDirectoryPublication_state(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.State, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v ContactDirectoryState) graphql.Marshaler {
+			return ec.marshalNContactDirectoryState2githubᚗcomᚋtargetᚋgoalertᚋgraphql2ᚐContactDirectoryState(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_ContactDirectoryPublication_state(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("ContactDirectoryPublication", field, false, false, errors.New("field of type ContactDirectoryState does not have child fields"))
+}
+
+func (ec *executionContext) _ContactDirectoryPublication_reason(ctx context.Context, field graphql.CollectedField, obj *ContactDirectoryPublication) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_ContactDirectoryPublication_reason(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.Reason, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v *string) graphql.Marshaler {
+			return ec.marshalOString2ᚖstring(ctx, selections, v)
+		},
+		true,
+		false,
+	)
+}
+func (ec *executionContext) fieldContext_ContactDirectoryPublication_reason(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("ContactDirectoryPublication", field, false, false, errors.New("field of type String does not have child fields"))
 }
 
 func (ec *executionContext) _CreatedGQLAPIKey_id(ctx context.Context, field graphql.CollectedField, obj *CreatedGQLAPIKey) (ret graphql.Marshaler) {
@@ -19482,6 +20319,182 @@ func (ec *executionContext) fieldContext_Mutation_revokeIntegrationKey(ctx conte
 	return fc, nil
 }
 
+func (ec *executionContext) _Mutation_setOnCallDirectoryPlatformSettings(ctx context.Context, field graphql.CollectedField) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_Mutation_setOnCallDirectoryPlatformSettings(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			fc := graphql.GetFieldContext(ctx)
+			return ec.Resolvers.Mutation().SetOnCallDirectoryPlatformSettings(ctx, fc.Args["enabled"].(bool), fc.Args["allowedWorkDomains"].([]string))
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v *OnCallDirectoryPlatformSettings) graphql.Marshaler {
+			return ec.marshalNOnCallDirectoryPlatformSettings2ᚖgithubᚗcomᚋtargetᚋgoalertᚋgraphql2ᚐOnCallDirectoryPlatformSettings(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_Mutation_setOnCallDirectoryPlatformSettings(ctx context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "Mutation",
+		Field:      field,
+		IsMethod:   true,
+		IsResolver: true,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.childFields_OnCallDirectoryPlatformSettings(ctx, field)
+		},
+	}
+	defer func() {
+		if r := recover(); r != nil {
+			err = ec.Recover(ctx, r)
+			ec.Error(ctx, err)
+		}
+	}()
+	ctx = graphql.WithFieldContext(ctx, fc)
+	if fc.Args, err = ec.field_Mutation_setOnCallDirectoryPlatformSettings_args(ctx, field.ArgumentMap(ec.Variables)); err != nil {
+		ec.Error(ctx, err)
+		return fc, err
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _Mutation_setOnCallDirectoryOrganizationEnabled(ctx context.Context, field graphql.CollectedField) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_Mutation_setOnCallDirectoryOrganizationEnabled(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			fc := graphql.GetFieldContext(ctx)
+			return ec.Resolvers.Mutation().SetOnCallDirectoryOrganizationEnabled(ctx, fc.Args["enabled"].(bool))
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v bool) graphql.Marshaler {
+			return ec.marshalNBoolean2bool(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_Mutation_setOnCallDirectoryOrganizationEnabled(ctx context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "Mutation",
+		Field:      field,
+		IsMethod:   true,
+		IsResolver: true,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type Boolean does not have child fields")
+		},
+	}
+	defer func() {
+		if r := recover(); r != nil {
+			err = ec.Recover(ctx, r)
+			ec.Error(ctx, err)
+		}
+	}()
+	ctx = graphql.WithFieldContext(ctx, fc)
+	if fc.Args, err = ec.field_Mutation_setOnCallDirectoryOrganizationEnabled_args(ctx, field.ArgumentMap(ec.Variables)); err != nil {
+		ec.Error(ctx, err)
+		return fc, err
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _Mutation_setOnCallDirectorySchedules(ctx context.Context, field graphql.CollectedField) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_Mutation_setOnCallDirectorySchedules(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			fc := graphql.GetFieldContext(ctx)
+			return ec.Resolvers.Mutation().SetOnCallDirectorySchedules(ctx, fc.Args["scheduleIDs"].([]string))
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v bool) graphql.Marshaler {
+			return ec.marshalNBoolean2bool(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_Mutation_setOnCallDirectorySchedules(ctx context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "Mutation",
+		Field:      field,
+		IsMethod:   true,
+		IsResolver: true,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type Boolean does not have child fields")
+		},
+	}
+	defer func() {
+		if r := recover(); r != nil {
+			err = ec.Recover(ctx, r)
+			ec.Error(ctx, err)
+		}
+	}()
+	ctx = graphql.WithFieldContext(ctx, fc)
+	if fc.Args, err = ec.field_Mutation_setOnCallDirectorySchedules_args(ctx, field.ArgumentMap(ec.Variables)); err != nil {
+		ec.Error(ctx, err)
+		return fc, err
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _Mutation_setMyContactDirectoryPublication(ctx context.Context, field graphql.CollectedField) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_Mutation_setMyContactDirectoryPublication(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			fc := graphql.GetFieldContext(ctx)
+			return ec.Resolvers.Mutation().SetMyContactDirectoryPublication(ctx, fc.Args["contactMethodID"].(string), fc.Args["purpose"].(*ContactDirectoryPurpose))
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v *ContactDirectoryPublication) graphql.Marshaler {
+			return ec.marshalNContactDirectoryPublication2ᚖgithubᚗcomᚋtargetᚋgoalertᚋgraphql2ᚐContactDirectoryPublication(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_Mutation_setMyContactDirectoryPublication(ctx context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "Mutation",
+		Field:      field,
+		IsMethod:   true,
+		IsResolver: true,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.childFields_ContactDirectoryPublication(ctx, field)
+		},
+	}
+	defer func() {
+		if r := recover(); r != nil {
+			err = ec.Recover(ctx, r)
+			ec.Error(ctx, err)
+		}
+	}()
+	ctx = graphql.WithFieldContext(ctx, fc)
+	if fc.Args, err = ec.field_Mutation_setMyContactDirectoryPublication_args(ctx, field.ArgumentMap(ec.Variables)); err != nil {
+		ec.Error(ctx, err)
+		return fc, err
+	}
+	return fc, nil
+}
+
 func (ec *executionContext) _Mutation_createPersonalKey(ctx context.Context, field graphql.CollectedField) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
@@ -19998,6 +21011,888 @@ func (ec *executionContext) _NotificationState_formattedSrcValue(ctx context.Con
 }
 func (ec *executionContext) fieldContext_NotificationState_formattedSrcValue(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
 	return graphql.NewScalarFieldContext("NotificationState", field, false, false, errors.New("field of type String does not have child fields"))
+}
+
+func (ec *executionContext) _OnCallDirectory_organization(ctx context.Context, field graphql.CollectedField, obj *OnCallDirectory) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_OnCallDirectory_organization(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.Organization, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v *OnCallDirectoryOrganization) graphql.Marshaler {
+			return ec.marshalNOnCallDirectoryOrganization2ᚖgithubᚗcomᚋtargetᚋgoalertᚋgraphql2ᚐOnCallDirectoryOrganization(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_OnCallDirectory_organization(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "OnCallDirectory",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.childFields_OnCallDirectoryOrganization(ctx, field)
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _OnCallDirectory_timeZone(ctx context.Context, field graphql.CollectedField, obj *OnCallDirectory) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_OnCallDirectory_timeZone(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.TimeZone, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v string) graphql.Marshaler {
+			return ec.marshalNString2string(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_OnCallDirectory_timeZone(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("OnCallDirectory", field, false, false, errors.New("field of type String does not have child fields"))
+}
+
+func (ec *executionContext) _OnCallDirectory_localDate(ctx context.Context, field graphql.CollectedField, obj *OnCallDirectory) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_OnCallDirectory_localDate(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.LocalDate, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v string) graphql.Marshaler {
+			return ec.marshalNString2string(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_OnCallDirectory_localDate(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("OnCallDirectory", field, false, false, errors.New("field of type String does not have child fields"))
+}
+
+func (ec *executionContext) _OnCallDirectory_asOf(ctx context.Context, field graphql.CollectedField, obj *OnCallDirectory) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_OnCallDirectory_asOf(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.AsOf, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v string) graphql.Marshaler {
+			return ec.marshalNString2string(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_OnCallDirectory_asOf(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("OnCallDirectory", field, false, false, errors.New("field of type String does not have child fields"))
+}
+
+func (ec *executionContext) _OnCallDirectory_nextDay(ctx context.Context, field graphql.CollectedField, obj *OnCallDirectory) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_OnCallDirectory_nextDay(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.NextDay, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v string) graphql.Marshaler {
+			return ec.marshalNString2string(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_OnCallDirectory_nextDay(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("OnCallDirectory", field, false, false, errors.New("field of type String does not have child fields"))
+}
+
+func (ec *executionContext) _OnCallDirectory_people(ctx context.Context, field graphql.CollectedField, obj *OnCallDirectory) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_OnCallDirectory_people(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.People, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v []OnCallDirectoryPerson) graphql.Marshaler {
+			return ec.marshalNOnCallDirectoryPerson2ᚕgithubᚗcomᚋtargetᚋgoalertᚋgraphql2ᚐOnCallDirectoryPersonᚄ(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_OnCallDirectory_people(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "OnCallDirectory",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.childFields_OnCallDirectoryPerson(ctx, field)
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _OnCallDirectory_nextCursor(ctx context.Context, field graphql.CollectedField, obj *OnCallDirectory) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_OnCallDirectory_nextCursor(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.NextCursor, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v *string) graphql.Marshaler {
+			return ec.marshalOString2ᚖstring(ctx, selections, v)
+		},
+		true,
+		false,
+	)
+}
+func (ec *executionContext) fieldContext_OnCallDirectory_nextCursor(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("OnCallDirectory", field, false, false, errors.New("field of type String does not have child fields"))
+}
+
+func (ec *executionContext) _OnCallDirectoryAccess_enabled(ctx context.Context, field graphql.CollectedField, obj *OnCallDirectoryAccess) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_OnCallDirectoryAccess_enabled(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.Enabled, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v bool) graphql.Marshaler {
+			return ec.marshalNBoolean2bool(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_OnCallDirectoryAccess_enabled(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("OnCallDirectoryAccess", field, false, false, errors.New("field of type Boolean does not have child fields"))
+}
+
+func (ec *executionContext) _OnCallDirectoryAccess_managePlatform(ctx context.Context, field graphql.CollectedField, obj *OnCallDirectoryAccess) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_OnCallDirectoryAccess_managePlatform(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.ManagePlatform, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v bool) graphql.Marshaler {
+			return ec.marshalNBoolean2bool(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_OnCallDirectoryAccess_managePlatform(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("OnCallDirectoryAccess", field, false, false, errors.New("field of type Boolean does not have child fields"))
+}
+
+func (ec *executionContext) _OnCallDirectoryAccess_manageHome(ctx context.Context, field graphql.CollectedField, obj *OnCallDirectoryAccess) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_OnCallDirectoryAccess_manageHome(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.ManageHome, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v bool) graphql.Marshaler {
+			return ec.marshalNBoolean2bool(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_OnCallDirectoryAccess_manageHome(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("OnCallDirectoryAccess", field, false, false, errors.New("field of type Boolean does not have child fields"))
+}
+
+func (ec *executionContext) _OnCallDirectoryAccess_manageContacts(ctx context.Context, field graphql.CollectedField, obj *OnCallDirectoryAccess) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_OnCallDirectoryAccess_manageContacts(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.ManageContacts, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v bool) graphql.Marshaler {
+			return ec.marshalNBoolean2bool(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_OnCallDirectoryAccess_manageContacts(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("OnCallDirectoryAccess", field, false, false, errors.New("field of type Boolean does not have child fields"))
+}
+
+func (ec *executionContext) _OnCallDirectoryContact_purpose(ctx context.Context, field graphql.CollectedField, obj *OnCallDirectoryContact) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_OnCallDirectoryContact_purpose(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.Purpose, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v ContactDirectoryPurpose) graphql.Marshaler {
+			return ec.marshalNContactDirectoryPurpose2githubᚗcomᚋtargetᚋgoalertᚋgraphql2ᚐContactDirectoryPurpose(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_OnCallDirectoryContact_purpose(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("OnCallDirectoryContact", field, false, false, errors.New("field of type ContactDirectoryPurpose does not have child fields"))
+}
+
+func (ec *executionContext) _OnCallDirectoryContact_label(ctx context.Context, field graphql.CollectedField, obj *OnCallDirectoryContact) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_OnCallDirectoryContact_label(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.Label, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v string) graphql.Marshaler {
+			return ec.marshalNString2string(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_OnCallDirectoryContact_label(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("OnCallDirectoryContact", field, false, false, errors.New("field of type String does not have child fields"))
+}
+
+func (ec *executionContext) _OnCallDirectoryContact_address(ctx context.Context, field graphql.CollectedField, obj *OnCallDirectoryContact) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_OnCallDirectoryContact_address(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.Address, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v string) graphql.Marshaler {
+			return ec.marshalNString2string(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_OnCallDirectoryContact_address(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("OnCallDirectoryContact", field, false, false, errors.New("field of type String does not have child fields"))
+}
+
+func (ec *executionContext) _OnCallDirectoryInterval_start(ctx context.Context, field graphql.CollectedField, obj *OnCallDirectoryInterval) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_OnCallDirectoryInterval_start(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.Start, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v string) graphql.Marshaler {
+			return ec.marshalNString2string(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_OnCallDirectoryInterval_start(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("OnCallDirectoryInterval", field, false, false, errors.New("field of type String does not have child fields"))
+}
+
+func (ec *executionContext) _OnCallDirectoryInterval_end(ctx context.Context, field graphql.CollectedField, obj *OnCallDirectoryInterval) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_OnCallDirectoryInterval_end(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.End, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v *string) graphql.Marshaler {
+			return ec.marshalOString2ᚖstring(ctx, selections, v)
+		},
+		true,
+		false,
+	)
+}
+func (ec *executionContext) fieldContext_OnCallDirectoryInterval_end(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("OnCallDirectoryInterval", field, false, false, errors.New("field of type String does not have child fields"))
+}
+
+func (ec *executionContext) _OnCallDirectoryInterval_startConfirmed(ctx context.Context, field graphql.CollectedField, obj *OnCallDirectoryInterval) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_OnCallDirectoryInterval_startConfirmed(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.StartConfirmed, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v bool) graphql.Marshaler {
+			return ec.marshalNBoolean2bool(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_OnCallDirectoryInterval_startConfirmed(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("OnCallDirectoryInterval", field, false, false, errors.New("field of type Boolean does not have child fields"))
+}
+
+func (ec *executionContext) _OnCallDirectoryInterval_onCallNow(ctx context.Context, field graphql.CollectedField, obj *OnCallDirectoryInterval) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_OnCallDirectoryInterval_onCallNow(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.OnCallNow, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v bool) graphql.Marshaler {
+			return ec.marshalNBoolean2bool(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_OnCallDirectoryInterval_onCallNow(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("OnCallDirectoryInterval", field, false, false, errors.New("field of type Boolean does not have child fields"))
+}
+
+func (ec *executionContext) _OnCallDirectoryOrganization_locator(ctx context.Context, field graphql.CollectedField, obj *OnCallDirectoryOrganization) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_OnCallDirectoryOrganization_locator(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.Locator, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v string) graphql.Marshaler {
+			return ec.marshalNID2string(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_OnCallDirectoryOrganization_locator(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("OnCallDirectoryOrganization", field, false, false, errors.New("field of type ID does not have child fields"))
+}
+
+func (ec *executionContext) _OnCallDirectoryOrganization_displayName(ctx context.Context, field graphql.CollectedField, obj *OnCallDirectoryOrganization) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_OnCallDirectoryOrganization_displayName(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.DisplayName, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v string) graphql.Marshaler {
+			return ec.marshalNString2string(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_OnCallDirectoryOrganization_displayName(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("OnCallDirectoryOrganization", field, false, false, errors.New("field of type String does not have child fields"))
+}
+
+func (ec *executionContext) _OnCallDirectoryOrganizationSettings_platformEnabled(ctx context.Context, field graphql.CollectedField, obj *OnCallDirectoryOrganizationSettings) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_OnCallDirectoryOrganizationSettings_platformEnabled(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.PlatformEnabled, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v bool) graphql.Marshaler {
+			return ec.marshalNBoolean2bool(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_OnCallDirectoryOrganizationSettings_platformEnabled(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("OnCallDirectoryOrganizationSettings", field, false, false, errors.New("field of type Boolean does not have child fields"))
+}
+
+func (ec *executionContext) _OnCallDirectoryOrganizationSettings_enabled(ctx context.Context, field graphql.CollectedField, obj *OnCallDirectoryOrganizationSettings) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_OnCallDirectoryOrganizationSettings_enabled(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.Enabled, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v bool) graphql.Marshaler {
+			return ec.marshalNBoolean2bool(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_OnCallDirectoryOrganizationSettings_enabled(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("OnCallDirectoryOrganizationSettings", field, false, false, errors.New("field of type Boolean does not have child fields"))
+}
+
+func (ec *executionContext) _OnCallDirectoryOrganizationSettings_schedules(ctx context.Context, field graphql.CollectedField, obj *OnCallDirectoryOrganizationSettings) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_OnCallDirectoryOrganizationSettings_schedules(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.Schedules, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v []OnCallDirectoryScheduleSelection) graphql.Marshaler {
+			return ec.marshalNOnCallDirectoryScheduleSelection2ᚕgithubᚗcomᚋtargetᚋgoalertᚋgraphql2ᚐOnCallDirectoryScheduleSelectionᚄ(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_OnCallDirectoryOrganizationSettings_schedules(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "OnCallDirectoryOrganizationSettings",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.childFields_OnCallDirectoryScheduleSelection(ctx, field)
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _OnCallDirectoryOrganizations_organizations(ctx context.Context, field graphql.CollectedField, obj *OnCallDirectoryOrganizations) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_OnCallDirectoryOrganizations_organizations(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.Organizations, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v []OnCallDirectoryOrganization) graphql.Marshaler {
+			return ec.marshalNOnCallDirectoryOrganization2ᚕgithubᚗcomᚋtargetᚋgoalertᚋgraphql2ᚐOnCallDirectoryOrganizationᚄ(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_OnCallDirectoryOrganizations_organizations(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "OnCallDirectoryOrganizations",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.childFields_OnCallDirectoryOrganization(ctx, field)
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _OnCallDirectoryOrganizations_nextCursor(ctx context.Context, field graphql.CollectedField, obj *OnCallDirectoryOrganizations) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_OnCallDirectoryOrganizations_nextCursor(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.NextCursor, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v *string) graphql.Marshaler {
+			return ec.marshalOString2ᚖstring(ctx, selections, v)
+		},
+		true,
+		false,
+	)
+}
+func (ec *executionContext) fieldContext_OnCallDirectoryOrganizations_nextCursor(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("OnCallDirectoryOrganizations", field, false, false, errors.New("field of type String does not have child fields"))
+}
+
+func (ec *executionContext) _OnCallDirectoryPerson_displayKey(ctx context.Context, field graphql.CollectedField, obj *OnCallDirectoryPerson) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_OnCallDirectoryPerson_displayKey(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.DisplayKey, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v string) graphql.Marshaler {
+			return ec.marshalNID2string(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_OnCallDirectoryPerson_displayKey(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("OnCallDirectoryPerson", field, false, false, errors.New("field of type ID does not have child fields"))
+}
+
+func (ec *executionContext) _OnCallDirectoryPerson_displayName(ctx context.Context, field graphql.CollectedField, obj *OnCallDirectoryPerson) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_OnCallDirectoryPerson_displayName(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.DisplayName, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v string) graphql.Marshaler {
+			return ec.marshalNString2string(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_OnCallDirectoryPerson_displayName(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("OnCallDirectoryPerson", field, false, false, errors.New("field of type String does not have child fields"))
+}
+
+func (ec *executionContext) _OnCallDirectoryPerson_onCallNow(ctx context.Context, field graphql.CollectedField, obj *OnCallDirectoryPerson) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_OnCallDirectoryPerson_onCallNow(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.OnCallNow, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v bool) graphql.Marshaler {
+			return ec.marshalNBoolean2bool(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_OnCallDirectoryPerson_onCallNow(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("OnCallDirectoryPerson", field, false, false, errors.New("field of type Boolean does not have child fields"))
+}
+
+func (ec *executionContext) _OnCallDirectoryPerson_intervals(ctx context.Context, field graphql.CollectedField, obj *OnCallDirectoryPerson) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_OnCallDirectoryPerson_intervals(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.Intervals, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v []OnCallDirectoryInterval) graphql.Marshaler {
+			return ec.marshalNOnCallDirectoryInterval2ᚕgithubᚗcomᚋtargetᚋgoalertᚋgraphql2ᚐOnCallDirectoryIntervalᚄ(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_OnCallDirectoryPerson_intervals(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "OnCallDirectoryPerson",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.childFields_OnCallDirectoryInterval(ctx, field)
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _OnCallDirectoryPerson_contacts(ctx context.Context, field graphql.CollectedField, obj *OnCallDirectoryPerson) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_OnCallDirectoryPerson_contacts(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.Contacts, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v []OnCallDirectoryContact) graphql.Marshaler {
+			return ec.marshalNOnCallDirectoryContact2ᚕgithubᚗcomᚋtargetᚋgoalertᚋgraphql2ᚐOnCallDirectoryContactᚄ(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_OnCallDirectoryPerson_contacts(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "OnCallDirectoryPerson",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.childFields_OnCallDirectoryContact(ctx, field)
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _OnCallDirectoryPlatformSettings_enabled(ctx context.Context, field graphql.CollectedField, obj *OnCallDirectoryPlatformSettings) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_OnCallDirectoryPlatformSettings_enabled(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.Enabled, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v bool) graphql.Marshaler {
+			return ec.marshalNBoolean2bool(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_OnCallDirectoryPlatformSettings_enabled(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("OnCallDirectoryPlatformSettings", field, false, false, errors.New("field of type Boolean does not have child fields"))
+}
+
+func (ec *executionContext) _OnCallDirectoryPlatformSettings_allowedWorkDomains(ctx context.Context, field graphql.CollectedField, obj *OnCallDirectoryPlatformSettings) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_OnCallDirectoryPlatformSettings_allowedWorkDomains(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.AllowedWorkDomains, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v []string) graphql.Marshaler {
+			return ec.marshalNString2ᚕstringᚄ(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_OnCallDirectoryPlatformSettings_allowedWorkDomains(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("OnCallDirectoryPlatformSettings", field, false, false, errors.New("field of type String does not have child fields"))
+}
+
+func (ec *executionContext) _OnCallDirectoryPlatformSettings_revision(ctx context.Context, field graphql.CollectedField, obj *OnCallDirectoryPlatformSettings) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_OnCallDirectoryPlatformSettings_revision(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.Revision, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v int) graphql.Marshaler {
+			return ec.marshalNInt2int(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_OnCallDirectoryPlatformSettings_revision(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("OnCallDirectoryPlatformSettings", field, false, false, errors.New("field of type Int does not have child fields"))
+}
+
+func (ec *executionContext) _OnCallDirectoryScheduleSelection_id(ctx context.Context, field graphql.CollectedField, obj *OnCallDirectoryScheduleSelection) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_OnCallDirectoryScheduleSelection_id(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.ID, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v string) graphql.Marshaler {
+			return ec.marshalNID2string(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_OnCallDirectoryScheduleSelection_id(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("OnCallDirectoryScheduleSelection", field, false, false, errors.New("field of type ID does not have child fields"))
+}
+
+func (ec *executionContext) _OnCallDirectoryScheduleSelection_name(ctx context.Context, field graphql.CollectedField, obj *OnCallDirectoryScheduleSelection) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_OnCallDirectoryScheduleSelection_name(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.Name, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v string) graphql.Marshaler {
+			return ec.marshalNString2string(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_OnCallDirectoryScheduleSelection_name(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("OnCallDirectoryScheduleSelection", field, false, false, errors.New("field of type String does not have child fields"))
+}
+
+func (ec *executionContext) _OnCallDirectoryScheduleSelection_published(ctx context.Context, field graphql.CollectedField, obj *OnCallDirectoryScheduleSelection) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_OnCallDirectoryScheduleSelection_published(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.Published, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v bool) graphql.Marshaler {
+			return ec.marshalNBoolean2bool(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_OnCallDirectoryScheduleSelection_published(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("OnCallDirectoryScheduleSelection", field, false, false, errors.New("field of type Boolean does not have child fields"))
 }
 
 func (ec *executionContext) _OnCallJSONEffect_ruleID(ctx context.Context, field graphql.CollectedField, obj *OnCallJSONEffect) (ret graphql.Marshaler) {
@@ -23460,6 +25355,222 @@ func (ec *executionContext) fieldContext_Query_integrationKeyExpiryRecipients(ct
 	if fc.Args, err = ec.field_Query_integrationKeyExpiryRecipients_args(ctx, field.ArgumentMap(ec.Variables)); err != nil {
 		ec.Error(ctx, err)
 		return fc, err
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _Query_onCallDirectoryAccess(ctx context.Context, field graphql.CollectedField) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_Query_onCallDirectoryAccess(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return ec.Resolvers.Query().OnCallDirectoryAccess(ctx)
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v *OnCallDirectoryAccess) graphql.Marshaler {
+			return ec.marshalNOnCallDirectoryAccess2ᚖgithubᚗcomᚋtargetᚋgoalertᚋgraphql2ᚐOnCallDirectoryAccess(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_Query_onCallDirectoryAccess(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "Query",
+		Field:      field,
+		IsMethod:   true,
+		IsResolver: true,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.childFields_OnCallDirectoryAccess(ctx, field)
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _Query_onCallDirectoryOrganizations(ctx context.Context, field graphql.CollectedField) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_Query_onCallDirectoryOrganizations(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			fc := graphql.GetFieldContext(ctx)
+			return ec.Resolvers.Query().OnCallDirectoryOrganizations(ctx, fc.Args["search"].(string), fc.Args["first"].(*int), fc.Args["after"].(*string))
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v *OnCallDirectoryOrganizations) graphql.Marshaler {
+			return ec.marshalNOnCallDirectoryOrganizations2ᚖgithubᚗcomᚋtargetᚋgoalertᚋgraphql2ᚐOnCallDirectoryOrganizations(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_Query_onCallDirectoryOrganizations(ctx context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "Query",
+		Field:      field,
+		IsMethod:   true,
+		IsResolver: true,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.childFields_OnCallDirectoryOrganizations(ctx, field)
+		},
+	}
+	defer func() {
+		if r := recover(); r != nil {
+			err = ec.Recover(ctx, r)
+			ec.Error(ctx, err)
+		}
+	}()
+	ctx = graphql.WithFieldContext(ctx, fc)
+	if fc.Args, err = ec.field_Query_onCallDirectoryOrganizations_args(ctx, field.ArgumentMap(ec.Variables)); err != nil {
+		ec.Error(ctx, err)
+		return fc, err
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _Query_onCallDirectory(ctx context.Context, field graphql.CollectedField) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_Query_onCallDirectory(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			fc := graphql.GetFieldContext(ctx)
+			return ec.Resolvers.Query().OnCallDirectory(ctx, fc.Args["locator"].(string), fc.Args["first"].(*int), fc.Args["after"].(*string))
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v *OnCallDirectory) graphql.Marshaler {
+			return ec.marshalNOnCallDirectory2ᚖgithubᚗcomᚋtargetᚋgoalertᚋgraphql2ᚐOnCallDirectory(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_Query_onCallDirectory(ctx context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "Query",
+		Field:      field,
+		IsMethod:   true,
+		IsResolver: true,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.childFields_OnCallDirectory(ctx, field)
+		},
+	}
+	defer func() {
+		if r := recover(); r != nil {
+			err = ec.Recover(ctx, r)
+			ec.Error(ctx, err)
+		}
+	}()
+	ctx = graphql.WithFieldContext(ctx, fc)
+	if fc.Args, err = ec.field_Query_onCallDirectory_args(ctx, field.ArgumentMap(ec.Variables)); err != nil {
+		ec.Error(ctx, err)
+		return fc, err
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _Query_onCallDirectoryPlatformSettings(ctx context.Context, field graphql.CollectedField) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_Query_onCallDirectoryPlatformSettings(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return ec.Resolvers.Query().OnCallDirectoryPlatformSettings(ctx)
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v *OnCallDirectoryPlatformSettings) graphql.Marshaler {
+			return ec.marshalNOnCallDirectoryPlatformSettings2ᚖgithubᚗcomᚋtargetᚋgoalertᚋgraphql2ᚐOnCallDirectoryPlatformSettings(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_Query_onCallDirectoryPlatformSettings(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "Query",
+		Field:      field,
+		IsMethod:   true,
+		IsResolver: true,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.childFields_OnCallDirectoryPlatformSettings(ctx, field)
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _Query_onCallDirectoryOrganizationSettings(ctx context.Context, field graphql.CollectedField) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_Query_onCallDirectoryOrganizationSettings(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return ec.Resolvers.Query().OnCallDirectoryOrganizationSettings(ctx)
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v *OnCallDirectoryOrganizationSettings) graphql.Marshaler {
+			return ec.marshalNOnCallDirectoryOrganizationSettings2ᚖgithubᚗcomᚋtargetᚋgoalertᚋgraphql2ᚐOnCallDirectoryOrganizationSettings(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_Query_onCallDirectoryOrganizationSettings(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "Query",
+		Field:      field,
+		IsMethod:   true,
+		IsResolver: true,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.childFields_OnCallDirectoryOrganizationSettings(ctx, field)
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _Query_myContactDirectoryPublications(ctx context.Context, field graphql.CollectedField) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_Query_myContactDirectoryPublications(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return ec.Resolvers.Query().MyContactDirectoryPublications(ctx)
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v []ContactDirectoryPublication) graphql.Marshaler {
+			return ec.marshalNContactDirectoryPublication2ᚕgithubᚗcomᚋtargetᚋgoalertᚋgraphql2ᚐContactDirectoryPublicationᚄ(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_Query_myContactDirectoryPublications(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "Query",
+		Field:      field,
+		IsMethod:   true,
+		IsResolver: true,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.childFields_ContactDirectoryPublication(ctx, field)
+		},
 	}
 	return fc, nil
 }
@@ -36593,6 +38704,65 @@ func (ec *executionContext) _ConfigValue(ctx context.Context, sel ast.SelectionS
 	return out
 }
 
+var contactDirectoryPublicationImplementors = []string{"ContactDirectoryPublication"}
+
+func (ec *executionContext) _ContactDirectoryPublication(ctx context.Context, sel ast.SelectionSet, obj *ContactDirectoryPublication) graphql.Marshaler {
+	fields := graphql.CollectFields(ec.OperationContext, sel, contactDirectoryPublicationImplementors)
+
+	out := graphql.NewFieldSet(fields)
+	deferred := make(map[string]*graphql.FieldSet)
+	for i, field := range fields {
+		switch field.Name {
+		case "__typename":
+			out.Values[i] = graphql.MarshalString("ContactDirectoryPublication")
+		case "contactMethodID":
+			out.Values[i] = ec._ContactDirectoryPublication_contactMethodID(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "purpose":
+			out.Values[i] = ec._ContactDirectoryPublication_purpose(ctx, field, obj)
+			if out.Values[i] == graphql.RequiredNull {
+				out.Invalids++
+			}
+		case "availablePurposes":
+			out.Values[i] = ec._ContactDirectoryPublication_availablePurposes(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "state":
+			out.Values[i] = ec._ContactDirectoryPublication_state(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "reason":
+			out.Values[i] = ec._ContactDirectoryPublication_reason(ctx, field, obj)
+			if out.Values[i] == graphql.RequiredNull {
+				out.Invalids++
+			}
+		default:
+			panic("unknown field " + strconv.Quote(field.Name))
+		}
+	}
+	out.Dispatch(ctx)
+	if out.Invalids > 0 {
+		return graphql.Null
+	}
+
+	atomic.AddInt32(&ec.Deferred, int32(min(len(deferred), math.MaxInt32)))
+
+	for label, dfs := range deferred {
+		ec.ProcessDeferredGroup(graphql.DeferredGroup{
+			Label:    label,
+			Path:     graphql.GetPath(ctx),
+			FieldSet: dfs,
+			Context:  ctx,
+		})
+	}
+
+	return out
+}
+
 var createdGQLAPIKeyImplementors = []string{"CreatedGQLAPIKey"}
 
 func (ec *executionContext) _CreatedGQLAPIKey(ctx context.Context, sel ast.SelectionSet, obj *CreatedGQLAPIKey) graphql.Marshaler {
@@ -40320,6 +42490,34 @@ func (ec *executionContext) _Mutation(ctx context.Context, sel ast.SelectionSet)
 			if out.Values[i] == graphql.Null {
 				out.Invalids++
 			}
+		case "setOnCallDirectoryPlatformSettings":
+			out.Values[i] = ec.OperationContext.RootResolverMiddleware(innerCtx, func(ctx context.Context) (res graphql.Marshaler) {
+				return ec._Mutation_setOnCallDirectoryPlatformSettings(ctx, field)
+			})
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "setOnCallDirectoryOrganizationEnabled":
+			out.Values[i] = ec.OperationContext.RootResolverMiddleware(innerCtx, func(ctx context.Context) (res graphql.Marshaler) {
+				return ec._Mutation_setOnCallDirectoryOrganizationEnabled(ctx, field)
+			})
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "setOnCallDirectorySchedules":
+			out.Values[i] = ec.OperationContext.RootResolverMiddleware(innerCtx, func(ctx context.Context) (res graphql.Marshaler) {
+				return ec._Mutation_setOnCallDirectorySchedules(ctx, field)
+			})
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "setMyContactDirectoryPublication":
+			out.Values[i] = ec.OperationContext.RootResolverMiddleware(innerCtx, func(ctx context.Context) (res graphql.Marshaler) {
+				return ec._Mutation_setMyContactDirectoryPublication(ctx, field)
+			})
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
 		case "createPersonalKey":
 			out.Values[i] = ec.OperationContext.RootResolverMiddleware(innerCtx, func(ctx context.Context) (res graphql.Marshaler) {
 				return ec._Mutation_createPersonalKey(ctx, field)
@@ -40464,6 +42662,526 @@ func (ec *executionContext) _NotificationState(ctx context.Context, sel ast.Sele
 			}
 		case "formattedSrcValue":
 			out.Values[i] = ec._NotificationState_formattedSrcValue(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		default:
+			panic("unknown field " + strconv.Quote(field.Name))
+		}
+	}
+	out.Dispatch(ctx)
+	if out.Invalids > 0 {
+		return graphql.Null
+	}
+
+	atomic.AddInt32(&ec.Deferred, int32(min(len(deferred), math.MaxInt32)))
+
+	for label, dfs := range deferred {
+		ec.ProcessDeferredGroup(graphql.DeferredGroup{
+			Label:    label,
+			Path:     graphql.GetPath(ctx),
+			FieldSet: dfs,
+			Context:  ctx,
+		})
+	}
+
+	return out
+}
+
+var onCallDirectoryImplementors = []string{"OnCallDirectory"}
+
+func (ec *executionContext) _OnCallDirectory(ctx context.Context, sel ast.SelectionSet, obj *OnCallDirectory) graphql.Marshaler {
+	fields := graphql.CollectFields(ec.OperationContext, sel, onCallDirectoryImplementors)
+
+	out := graphql.NewFieldSet(fields)
+	deferred := make(map[string]*graphql.FieldSet)
+	for i, field := range fields {
+		switch field.Name {
+		case "__typename":
+			out.Values[i] = graphql.MarshalString("OnCallDirectory")
+		case "organization":
+			out.Values[i] = ec._OnCallDirectory_organization(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "timeZone":
+			out.Values[i] = ec._OnCallDirectory_timeZone(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "localDate":
+			out.Values[i] = ec._OnCallDirectory_localDate(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "asOf":
+			out.Values[i] = ec._OnCallDirectory_asOf(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "nextDay":
+			out.Values[i] = ec._OnCallDirectory_nextDay(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "people":
+			out.Values[i] = ec._OnCallDirectory_people(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "nextCursor":
+			out.Values[i] = ec._OnCallDirectory_nextCursor(ctx, field, obj)
+			if out.Values[i] == graphql.RequiredNull {
+				out.Invalids++
+			}
+		default:
+			panic("unknown field " + strconv.Quote(field.Name))
+		}
+	}
+	out.Dispatch(ctx)
+	if out.Invalids > 0 {
+		return graphql.Null
+	}
+
+	atomic.AddInt32(&ec.Deferred, int32(min(len(deferred), math.MaxInt32)))
+
+	for label, dfs := range deferred {
+		ec.ProcessDeferredGroup(graphql.DeferredGroup{
+			Label:    label,
+			Path:     graphql.GetPath(ctx),
+			FieldSet: dfs,
+			Context:  ctx,
+		})
+	}
+
+	return out
+}
+
+var onCallDirectoryAccessImplementors = []string{"OnCallDirectoryAccess"}
+
+func (ec *executionContext) _OnCallDirectoryAccess(ctx context.Context, sel ast.SelectionSet, obj *OnCallDirectoryAccess) graphql.Marshaler {
+	fields := graphql.CollectFields(ec.OperationContext, sel, onCallDirectoryAccessImplementors)
+
+	out := graphql.NewFieldSet(fields)
+	deferred := make(map[string]*graphql.FieldSet)
+	for i, field := range fields {
+		switch field.Name {
+		case "__typename":
+			out.Values[i] = graphql.MarshalString("OnCallDirectoryAccess")
+		case "enabled":
+			out.Values[i] = ec._OnCallDirectoryAccess_enabled(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "managePlatform":
+			out.Values[i] = ec._OnCallDirectoryAccess_managePlatform(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "manageHome":
+			out.Values[i] = ec._OnCallDirectoryAccess_manageHome(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "manageContacts":
+			out.Values[i] = ec._OnCallDirectoryAccess_manageContacts(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		default:
+			panic("unknown field " + strconv.Quote(field.Name))
+		}
+	}
+	out.Dispatch(ctx)
+	if out.Invalids > 0 {
+		return graphql.Null
+	}
+
+	atomic.AddInt32(&ec.Deferred, int32(min(len(deferred), math.MaxInt32)))
+
+	for label, dfs := range deferred {
+		ec.ProcessDeferredGroup(graphql.DeferredGroup{
+			Label:    label,
+			Path:     graphql.GetPath(ctx),
+			FieldSet: dfs,
+			Context:  ctx,
+		})
+	}
+
+	return out
+}
+
+var onCallDirectoryContactImplementors = []string{"OnCallDirectoryContact"}
+
+func (ec *executionContext) _OnCallDirectoryContact(ctx context.Context, sel ast.SelectionSet, obj *OnCallDirectoryContact) graphql.Marshaler {
+	fields := graphql.CollectFields(ec.OperationContext, sel, onCallDirectoryContactImplementors)
+
+	out := graphql.NewFieldSet(fields)
+	deferred := make(map[string]*graphql.FieldSet)
+	for i, field := range fields {
+		switch field.Name {
+		case "__typename":
+			out.Values[i] = graphql.MarshalString("OnCallDirectoryContact")
+		case "purpose":
+			out.Values[i] = ec._OnCallDirectoryContact_purpose(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "label":
+			out.Values[i] = ec._OnCallDirectoryContact_label(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "address":
+			out.Values[i] = ec._OnCallDirectoryContact_address(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		default:
+			panic("unknown field " + strconv.Quote(field.Name))
+		}
+	}
+	out.Dispatch(ctx)
+	if out.Invalids > 0 {
+		return graphql.Null
+	}
+
+	atomic.AddInt32(&ec.Deferred, int32(min(len(deferred), math.MaxInt32)))
+
+	for label, dfs := range deferred {
+		ec.ProcessDeferredGroup(graphql.DeferredGroup{
+			Label:    label,
+			Path:     graphql.GetPath(ctx),
+			FieldSet: dfs,
+			Context:  ctx,
+		})
+	}
+
+	return out
+}
+
+var onCallDirectoryIntervalImplementors = []string{"OnCallDirectoryInterval"}
+
+func (ec *executionContext) _OnCallDirectoryInterval(ctx context.Context, sel ast.SelectionSet, obj *OnCallDirectoryInterval) graphql.Marshaler {
+	fields := graphql.CollectFields(ec.OperationContext, sel, onCallDirectoryIntervalImplementors)
+
+	out := graphql.NewFieldSet(fields)
+	deferred := make(map[string]*graphql.FieldSet)
+	for i, field := range fields {
+		switch field.Name {
+		case "__typename":
+			out.Values[i] = graphql.MarshalString("OnCallDirectoryInterval")
+		case "start":
+			out.Values[i] = ec._OnCallDirectoryInterval_start(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "end":
+			out.Values[i] = ec._OnCallDirectoryInterval_end(ctx, field, obj)
+			if out.Values[i] == graphql.RequiredNull {
+				out.Invalids++
+			}
+		case "startConfirmed":
+			out.Values[i] = ec._OnCallDirectoryInterval_startConfirmed(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "onCallNow":
+			out.Values[i] = ec._OnCallDirectoryInterval_onCallNow(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		default:
+			panic("unknown field " + strconv.Quote(field.Name))
+		}
+	}
+	out.Dispatch(ctx)
+	if out.Invalids > 0 {
+		return graphql.Null
+	}
+
+	atomic.AddInt32(&ec.Deferred, int32(min(len(deferred), math.MaxInt32)))
+
+	for label, dfs := range deferred {
+		ec.ProcessDeferredGroup(graphql.DeferredGroup{
+			Label:    label,
+			Path:     graphql.GetPath(ctx),
+			FieldSet: dfs,
+			Context:  ctx,
+		})
+	}
+
+	return out
+}
+
+var onCallDirectoryOrganizationImplementors = []string{"OnCallDirectoryOrganization"}
+
+func (ec *executionContext) _OnCallDirectoryOrganization(ctx context.Context, sel ast.SelectionSet, obj *OnCallDirectoryOrganization) graphql.Marshaler {
+	fields := graphql.CollectFields(ec.OperationContext, sel, onCallDirectoryOrganizationImplementors)
+
+	out := graphql.NewFieldSet(fields)
+	deferred := make(map[string]*graphql.FieldSet)
+	for i, field := range fields {
+		switch field.Name {
+		case "__typename":
+			out.Values[i] = graphql.MarshalString("OnCallDirectoryOrganization")
+		case "locator":
+			out.Values[i] = ec._OnCallDirectoryOrganization_locator(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "displayName":
+			out.Values[i] = ec._OnCallDirectoryOrganization_displayName(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		default:
+			panic("unknown field " + strconv.Quote(field.Name))
+		}
+	}
+	out.Dispatch(ctx)
+	if out.Invalids > 0 {
+		return graphql.Null
+	}
+
+	atomic.AddInt32(&ec.Deferred, int32(min(len(deferred), math.MaxInt32)))
+
+	for label, dfs := range deferred {
+		ec.ProcessDeferredGroup(graphql.DeferredGroup{
+			Label:    label,
+			Path:     graphql.GetPath(ctx),
+			FieldSet: dfs,
+			Context:  ctx,
+		})
+	}
+
+	return out
+}
+
+var onCallDirectoryOrganizationSettingsImplementors = []string{"OnCallDirectoryOrganizationSettings"}
+
+func (ec *executionContext) _OnCallDirectoryOrganizationSettings(ctx context.Context, sel ast.SelectionSet, obj *OnCallDirectoryOrganizationSettings) graphql.Marshaler {
+	fields := graphql.CollectFields(ec.OperationContext, sel, onCallDirectoryOrganizationSettingsImplementors)
+
+	out := graphql.NewFieldSet(fields)
+	deferred := make(map[string]*graphql.FieldSet)
+	for i, field := range fields {
+		switch field.Name {
+		case "__typename":
+			out.Values[i] = graphql.MarshalString("OnCallDirectoryOrganizationSettings")
+		case "platformEnabled":
+			out.Values[i] = ec._OnCallDirectoryOrganizationSettings_platformEnabled(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "enabled":
+			out.Values[i] = ec._OnCallDirectoryOrganizationSettings_enabled(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "schedules":
+			out.Values[i] = ec._OnCallDirectoryOrganizationSettings_schedules(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		default:
+			panic("unknown field " + strconv.Quote(field.Name))
+		}
+	}
+	out.Dispatch(ctx)
+	if out.Invalids > 0 {
+		return graphql.Null
+	}
+
+	atomic.AddInt32(&ec.Deferred, int32(min(len(deferred), math.MaxInt32)))
+
+	for label, dfs := range deferred {
+		ec.ProcessDeferredGroup(graphql.DeferredGroup{
+			Label:    label,
+			Path:     graphql.GetPath(ctx),
+			FieldSet: dfs,
+			Context:  ctx,
+		})
+	}
+
+	return out
+}
+
+var onCallDirectoryOrganizationsImplementors = []string{"OnCallDirectoryOrganizations"}
+
+func (ec *executionContext) _OnCallDirectoryOrganizations(ctx context.Context, sel ast.SelectionSet, obj *OnCallDirectoryOrganizations) graphql.Marshaler {
+	fields := graphql.CollectFields(ec.OperationContext, sel, onCallDirectoryOrganizationsImplementors)
+
+	out := graphql.NewFieldSet(fields)
+	deferred := make(map[string]*graphql.FieldSet)
+	for i, field := range fields {
+		switch field.Name {
+		case "__typename":
+			out.Values[i] = graphql.MarshalString("OnCallDirectoryOrganizations")
+		case "organizations":
+			out.Values[i] = ec._OnCallDirectoryOrganizations_organizations(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "nextCursor":
+			out.Values[i] = ec._OnCallDirectoryOrganizations_nextCursor(ctx, field, obj)
+			if out.Values[i] == graphql.RequiredNull {
+				out.Invalids++
+			}
+		default:
+			panic("unknown field " + strconv.Quote(field.Name))
+		}
+	}
+	out.Dispatch(ctx)
+	if out.Invalids > 0 {
+		return graphql.Null
+	}
+
+	atomic.AddInt32(&ec.Deferred, int32(min(len(deferred), math.MaxInt32)))
+
+	for label, dfs := range deferred {
+		ec.ProcessDeferredGroup(graphql.DeferredGroup{
+			Label:    label,
+			Path:     graphql.GetPath(ctx),
+			FieldSet: dfs,
+			Context:  ctx,
+		})
+	}
+
+	return out
+}
+
+var onCallDirectoryPersonImplementors = []string{"OnCallDirectoryPerson"}
+
+func (ec *executionContext) _OnCallDirectoryPerson(ctx context.Context, sel ast.SelectionSet, obj *OnCallDirectoryPerson) graphql.Marshaler {
+	fields := graphql.CollectFields(ec.OperationContext, sel, onCallDirectoryPersonImplementors)
+
+	out := graphql.NewFieldSet(fields)
+	deferred := make(map[string]*graphql.FieldSet)
+	for i, field := range fields {
+		switch field.Name {
+		case "__typename":
+			out.Values[i] = graphql.MarshalString("OnCallDirectoryPerson")
+		case "displayKey":
+			out.Values[i] = ec._OnCallDirectoryPerson_displayKey(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "displayName":
+			out.Values[i] = ec._OnCallDirectoryPerson_displayName(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "onCallNow":
+			out.Values[i] = ec._OnCallDirectoryPerson_onCallNow(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "intervals":
+			out.Values[i] = ec._OnCallDirectoryPerson_intervals(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "contacts":
+			out.Values[i] = ec._OnCallDirectoryPerson_contacts(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		default:
+			panic("unknown field " + strconv.Quote(field.Name))
+		}
+	}
+	out.Dispatch(ctx)
+	if out.Invalids > 0 {
+		return graphql.Null
+	}
+
+	atomic.AddInt32(&ec.Deferred, int32(min(len(deferred), math.MaxInt32)))
+
+	for label, dfs := range deferred {
+		ec.ProcessDeferredGroup(graphql.DeferredGroup{
+			Label:    label,
+			Path:     graphql.GetPath(ctx),
+			FieldSet: dfs,
+			Context:  ctx,
+		})
+	}
+
+	return out
+}
+
+var onCallDirectoryPlatformSettingsImplementors = []string{"OnCallDirectoryPlatformSettings"}
+
+func (ec *executionContext) _OnCallDirectoryPlatformSettings(ctx context.Context, sel ast.SelectionSet, obj *OnCallDirectoryPlatformSettings) graphql.Marshaler {
+	fields := graphql.CollectFields(ec.OperationContext, sel, onCallDirectoryPlatformSettingsImplementors)
+
+	out := graphql.NewFieldSet(fields)
+	deferred := make(map[string]*graphql.FieldSet)
+	for i, field := range fields {
+		switch field.Name {
+		case "__typename":
+			out.Values[i] = graphql.MarshalString("OnCallDirectoryPlatformSettings")
+		case "enabled":
+			out.Values[i] = ec._OnCallDirectoryPlatformSettings_enabled(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "allowedWorkDomains":
+			out.Values[i] = ec._OnCallDirectoryPlatformSettings_allowedWorkDomains(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "revision":
+			out.Values[i] = ec._OnCallDirectoryPlatformSettings_revision(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		default:
+			panic("unknown field " + strconv.Quote(field.Name))
+		}
+	}
+	out.Dispatch(ctx)
+	if out.Invalids > 0 {
+		return graphql.Null
+	}
+
+	atomic.AddInt32(&ec.Deferred, int32(min(len(deferred), math.MaxInt32)))
+
+	for label, dfs := range deferred {
+		ec.ProcessDeferredGroup(graphql.DeferredGroup{
+			Label:    label,
+			Path:     graphql.GetPath(ctx),
+			FieldSet: dfs,
+			Context:  ctx,
+		})
+	}
+
+	return out
+}
+
+var onCallDirectoryScheduleSelectionImplementors = []string{"OnCallDirectoryScheduleSelection"}
+
+func (ec *executionContext) _OnCallDirectoryScheduleSelection(ctx context.Context, sel ast.SelectionSet, obj *OnCallDirectoryScheduleSelection) graphql.Marshaler {
+	fields := graphql.CollectFields(ec.OperationContext, sel, onCallDirectoryScheduleSelectionImplementors)
+
+	out := graphql.NewFieldSet(fields)
+	deferred := make(map[string]*graphql.FieldSet)
+	for i, field := range fields {
+		switch field.Name {
+		case "__typename":
+			out.Values[i] = graphql.MarshalString("OnCallDirectoryScheduleSelection")
+		case "id":
+			out.Values[i] = ec._OnCallDirectoryScheduleSelection_id(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "name":
+			out.Values[i] = ec._OnCallDirectoryScheduleSelection_name(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "published":
+			out.Values[i] = ec._OnCallDirectoryScheduleSelection_published(ctx, field, obj)
 			if out.Values[i] == graphql.Null {
 				out.Invalids++
 			}
@@ -42448,6 +45166,138 @@ func (ec *executionContext) _Query(ctx context.Context, sel ast.SelectionSet) gr
 					}
 				}()
 				res = ec._Query_integrationKeyExpiryRecipients(ctx, field)
+				if res == graphql.Null {
+					atomic.AddUint32(&fs.Invalids, 1)
+				}
+				return res
+			}
+
+			rrm := func(ctx context.Context) graphql.Marshaler {
+				return ec.OperationContext.RootResolverMiddleware(ctx,
+					func(ctx context.Context) graphql.Marshaler { return innerFunc(ctx, out) })
+			}
+
+			out.Concurrently(i, func(ctx context.Context) graphql.Marshaler { return rrm(innerCtx) })
+		case "onCallDirectoryAccess":
+			field := field
+
+			innerFunc := func(ctx context.Context, fs *graphql.FieldSet) (res graphql.Marshaler) {
+				defer func() {
+					if r := recover(); r != nil {
+						ec.Error(ctx, ec.Recover(ctx, r))
+					}
+				}()
+				res = ec._Query_onCallDirectoryAccess(ctx, field)
+				if res == graphql.Null {
+					atomic.AddUint32(&fs.Invalids, 1)
+				}
+				return res
+			}
+
+			rrm := func(ctx context.Context) graphql.Marshaler {
+				return ec.OperationContext.RootResolverMiddleware(ctx,
+					func(ctx context.Context) graphql.Marshaler { return innerFunc(ctx, out) })
+			}
+
+			out.Concurrently(i, func(ctx context.Context) graphql.Marshaler { return rrm(innerCtx) })
+		case "onCallDirectoryOrganizations":
+			field := field
+
+			innerFunc := func(ctx context.Context, fs *graphql.FieldSet) (res graphql.Marshaler) {
+				defer func() {
+					if r := recover(); r != nil {
+						ec.Error(ctx, ec.Recover(ctx, r))
+					}
+				}()
+				res = ec._Query_onCallDirectoryOrganizations(ctx, field)
+				if res == graphql.Null {
+					atomic.AddUint32(&fs.Invalids, 1)
+				}
+				return res
+			}
+
+			rrm := func(ctx context.Context) graphql.Marshaler {
+				return ec.OperationContext.RootResolverMiddleware(ctx,
+					func(ctx context.Context) graphql.Marshaler { return innerFunc(ctx, out) })
+			}
+
+			out.Concurrently(i, func(ctx context.Context) graphql.Marshaler { return rrm(innerCtx) })
+		case "onCallDirectory":
+			field := field
+
+			innerFunc := func(ctx context.Context, fs *graphql.FieldSet) (res graphql.Marshaler) {
+				defer func() {
+					if r := recover(); r != nil {
+						ec.Error(ctx, ec.Recover(ctx, r))
+					}
+				}()
+				res = ec._Query_onCallDirectory(ctx, field)
+				if res == graphql.Null {
+					atomic.AddUint32(&fs.Invalids, 1)
+				}
+				return res
+			}
+
+			rrm := func(ctx context.Context) graphql.Marshaler {
+				return ec.OperationContext.RootResolverMiddleware(ctx,
+					func(ctx context.Context) graphql.Marshaler { return innerFunc(ctx, out) })
+			}
+
+			out.Concurrently(i, func(ctx context.Context) graphql.Marshaler { return rrm(innerCtx) })
+		case "onCallDirectoryPlatformSettings":
+			field := field
+
+			innerFunc := func(ctx context.Context, fs *graphql.FieldSet) (res graphql.Marshaler) {
+				defer func() {
+					if r := recover(); r != nil {
+						ec.Error(ctx, ec.Recover(ctx, r))
+					}
+				}()
+				res = ec._Query_onCallDirectoryPlatformSettings(ctx, field)
+				if res == graphql.Null {
+					atomic.AddUint32(&fs.Invalids, 1)
+				}
+				return res
+			}
+
+			rrm := func(ctx context.Context) graphql.Marshaler {
+				return ec.OperationContext.RootResolverMiddleware(ctx,
+					func(ctx context.Context) graphql.Marshaler { return innerFunc(ctx, out) })
+			}
+
+			out.Concurrently(i, func(ctx context.Context) graphql.Marshaler { return rrm(innerCtx) })
+		case "onCallDirectoryOrganizationSettings":
+			field := field
+
+			innerFunc := func(ctx context.Context, fs *graphql.FieldSet) (res graphql.Marshaler) {
+				defer func() {
+					if r := recover(); r != nil {
+						ec.Error(ctx, ec.Recover(ctx, r))
+					}
+				}()
+				res = ec._Query_onCallDirectoryOrganizationSettings(ctx, field)
+				if res == graphql.Null {
+					atomic.AddUint32(&fs.Invalids, 1)
+				}
+				return res
+			}
+
+			rrm := func(ctx context.Context) graphql.Marshaler {
+				return ec.OperationContext.RootResolverMiddleware(ctx,
+					func(ctx context.Context) graphql.Marshaler { return innerFunc(ctx, out) })
+			}
+
+			out.Concurrently(i, func(ctx context.Context) graphql.Marshaler { return rrm(innerCtx) })
+		case "myContactDirectoryPublications":
+			field := field
+
+			innerFunc := func(ctx context.Context, fs *graphql.FieldSet) (res graphql.Marshaler) {
+				defer func() {
+					if r := recover(); r != nil {
+						ec.Error(ctx, ec.Recover(ctx, r))
+					}
+				}()
+				res = ec._Query_myContactDirectoryPublications(ctx, field)
 				if res == graphql.Null {
 					atomic.AddUint32(&fs.Invalids, 1)
 				}
@@ -47464,6 +50314,87 @@ func (ec *executionContext) unmarshalNConfigValueInput2githubᚗcomᚋtargetᚋg
 	return res, graphql.ErrorOnPath(ctx, err)
 }
 
+func (ec *executionContext) marshalNContactDirectoryPublication2githubᚗcomᚋtargetᚋgoalertᚋgraphql2ᚐContactDirectoryPublication(ctx context.Context, sel ast.SelectionSet, v ContactDirectoryPublication) graphql.Marshaler {
+	return ec._ContactDirectoryPublication(ctx, sel, &v)
+}
+
+func (ec *executionContext) marshalNContactDirectoryPublication2ᚕgithubᚗcomᚋtargetᚋgoalertᚋgraphql2ᚐContactDirectoryPublicationᚄ(ctx context.Context, sel ast.SelectionSet, v []ContactDirectoryPublication) graphql.Marshaler {
+	ret := graphql.MarshalSliceConcurrently(ctx, len(v), 0, false, func(ctx context.Context, i int) graphql.Marshaler {
+		fc := graphql.GetFieldContext(ctx)
+		fc.Result = &v[i]
+		return ec.marshalNContactDirectoryPublication2githubᚗcomᚋtargetᚋgoalertᚋgraphql2ᚐContactDirectoryPublication(ctx, sel, v[i])
+	})
+
+	for _, e := range ret {
+		if e == graphql.Null {
+			return graphql.Null
+		}
+	}
+
+	return ret
+}
+
+func (ec *executionContext) marshalNContactDirectoryPublication2ᚖgithubᚗcomᚋtargetᚋgoalertᚋgraphql2ᚐContactDirectoryPublication(ctx context.Context, sel ast.SelectionSet, v *ContactDirectoryPublication) graphql.Marshaler {
+	if v == nil {
+		if !graphql.HasFieldError(ctx, graphql.GetFieldContext(ctx)) {
+			graphql.AddErrorf(ctx, "the requested element is null which the schema does not allow")
+		}
+		return graphql.Null
+	}
+	return ec._ContactDirectoryPublication(ctx, sel, v)
+}
+
+func (ec *executionContext) unmarshalNContactDirectoryPurpose2githubᚗcomᚋtargetᚋgoalertᚋgraphql2ᚐContactDirectoryPurpose(ctx context.Context, v any) (ContactDirectoryPurpose, error) {
+	var res ContactDirectoryPurpose
+	err := res.UnmarshalGQL(v)
+	return res, graphql.ErrorOnPath(ctx, err)
+}
+
+func (ec *executionContext) marshalNContactDirectoryPurpose2githubᚗcomᚋtargetᚋgoalertᚋgraphql2ᚐContactDirectoryPurpose(ctx context.Context, sel ast.SelectionSet, v ContactDirectoryPurpose) graphql.Marshaler {
+	return v
+}
+
+func (ec *executionContext) unmarshalNContactDirectoryPurpose2ᚕgithubᚗcomᚋtargetᚋgoalertᚋgraphql2ᚐContactDirectoryPurposeᚄ(ctx context.Context, v any) ([]ContactDirectoryPurpose, error) {
+	var vSlice []any
+	vSlice = graphql.CoerceList(v)
+	var err error
+	res := make([]ContactDirectoryPurpose, len(vSlice))
+	for i := range vSlice {
+		ctx := graphql.WithPathContext(ctx, graphql.NewPathWithIndex(i))
+		res[i], err = ec.unmarshalNContactDirectoryPurpose2githubᚗcomᚋtargetᚋgoalertᚋgraphql2ᚐContactDirectoryPurpose(ctx, vSlice[i])
+		if err != nil {
+			return nil, err
+		}
+	}
+	return res, nil
+}
+
+func (ec *executionContext) marshalNContactDirectoryPurpose2ᚕgithubᚗcomᚋtargetᚋgoalertᚋgraphql2ᚐContactDirectoryPurposeᚄ(ctx context.Context, sel ast.SelectionSet, v []ContactDirectoryPurpose) graphql.Marshaler {
+	ret := graphql.MarshalSliceConcurrently(ctx, len(v), 0, false, func(ctx context.Context, i int) graphql.Marshaler {
+		fc := graphql.GetFieldContext(ctx)
+		fc.Result = &v[i]
+		return ec.marshalNContactDirectoryPurpose2githubᚗcomᚋtargetᚋgoalertᚋgraphql2ᚐContactDirectoryPurpose(ctx, sel, v[i])
+	})
+
+	for _, e := range ret {
+		if e == graphql.Null {
+			return graphql.Null
+		}
+	}
+
+	return ret
+}
+
+func (ec *executionContext) unmarshalNContactDirectoryState2githubᚗcomᚋtargetᚋgoalertᚋgraphql2ᚐContactDirectoryState(ctx context.Context, v any) (ContactDirectoryState, error) {
+	var res ContactDirectoryState
+	err := res.UnmarshalGQL(v)
+	return res, graphql.ErrorOnPath(ctx, err)
+}
+
+func (ec *executionContext) marshalNContactDirectoryState2githubᚗcomᚋtargetᚋgoalertᚋgraphql2ᚐContactDirectoryState(ctx context.Context, sel ast.SelectionSet, v ContactDirectoryState) graphql.Marshaler {
+	return v
+}
+
 func (ec *executionContext) unmarshalNCreateAlertInput2githubᚗcomᚋtargetᚋgoalertᚋgraphql2ᚐCreateAlertInput(ctx context.Context, v any) (CreateAlertInput, error) {
 	res, err := ec.unmarshalInputCreateAlertInput(ctx, v)
 	return res, graphql.ErrorOnPath(ctx, err)
@@ -48770,6 +51701,186 @@ func (ec *executionContext) marshalNNotificationState2ᚖgithubᚗcomᚋtarget�
 		return graphql.Null
 	}
 	return ec._NotificationState(ctx, sel, v)
+}
+
+func (ec *executionContext) marshalNOnCallDirectory2githubᚗcomᚋtargetᚋgoalertᚋgraphql2ᚐOnCallDirectory(ctx context.Context, sel ast.SelectionSet, v OnCallDirectory) graphql.Marshaler {
+	return ec._OnCallDirectory(ctx, sel, &v)
+}
+
+func (ec *executionContext) marshalNOnCallDirectory2ᚖgithubᚗcomᚋtargetᚋgoalertᚋgraphql2ᚐOnCallDirectory(ctx context.Context, sel ast.SelectionSet, v *OnCallDirectory) graphql.Marshaler {
+	if v == nil {
+		if !graphql.HasFieldError(ctx, graphql.GetFieldContext(ctx)) {
+			graphql.AddErrorf(ctx, "the requested element is null which the schema does not allow")
+		}
+		return graphql.Null
+	}
+	return ec._OnCallDirectory(ctx, sel, v)
+}
+
+func (ec *executionContext) marshalNOnCallDirectoryAccess2githubᚗcomᚋtargetᚋgoalertᚋgraphql2ᚐOnCallDirectoryAccess(ctx context.Context, sel ast.SelectionSet, v OnCallDirectoryAccess) graphql.Marshaler {
+	return ec._OnCallDirectoryAccess(ctx, sel, &v)
+}
+
+func (ec *executionContext) marshalNOnCallDirectoryAccess2ᚖgithubᚗcomᚋtargetᚋgoalertᚋgraphql2ᚐOnCallDirectoryAccess(ctx context.Context, sel ast.SelectionSet, v *OnCallDirectoryAccess) graphql.Marshaler {
+	if v == nil {
+		if !graphql.HasFieldError(ctx, graphql.GetFieldContext(ctx)) {
+			graphql.AddErrorf(ctx, "the requested element is null which the schema does not allow")
+		}
+		return graphql.Null
+	}
+	return ec._OnCallDirectoryAccess(ctx, sel, v)
+}
+
+func (ec *executionContext) marshalNOnCallDirectoryContact2githubᚗcomᚋtargetᚋgoalertᚋgraphql2ᚐOnCallDirectoryContact(ctx context.Context, sel ast.SelectionSet, v OnCallDirectoryContact) graphql.Marshaler {
+	return ec._OnCallDirectoryContact(ctx, sel, &v)
+}
+
+func (ec *executionContext) marshalNOnCallDirectoryContact2ᚕgithubᚗcomᚋtargetᚋgoalertᚋgraphql2ᚐOnCallDirectoryContactᚄ(ctx context.Context, sel ast.SelectionSet, v []OnCallDirectoryContact) graphql.Marshaler {
+	ret := graphql.MarshalSliceConcurrently(ctx, len(v), 0, false, func(ctx context.Context, i int) graphql.Marshaler {
+		fc := graphql.GetFieldContext(ctx)
+		fc.Result = &v[i]
+		return ec.marshalNOnCallDirectoryContact2githubᚗcomᚋtargetᚋgoalertᚋgraphql2ᚐOnCallDirectoryContact(ctx, sel, v[i])
+	})
+
+	for _, e := range ret {
+		if e == graphql.Null {
+			return graphql.Null
+		}
+	}
+
+	return ret
+}
+
+func (ec *executionContext) marshalNOnCallDirectoryInterval2githubᚗcomᚋtargetᚋgoalertᚋgraphql2ᚐOnCallDirectoryInterval(ctx context.Context, sel ast.SelectionSet, v OnCallDirectoryInterval) graphql.Marshaler {
+	return ec._OnCallDirectoryInterval(ctx, sel, &v)
+}
+
+func (ec *executionContext) marshalNOnCallDirectoryInterval2ᚕgithubᚗcomᚋtargetᚋgoalertᚋgraphql2ᚐOnCallDirectoryIntervalᚄ(ctx context.Context, sel ast.SelectionSet, v []OnCallDirectoryInterval) graphql.Marshaler {
+	ret := graphql.MarshalSliceConcurrently(ctx, len(v), 0, false, func(ctx context.Context, i int) graphql.Marshaler {
+		fc := graphql.GetFieldContext(ctx)
+		fc.Result = &v[i]
+		return ec.marshalNOnCallDirectoryInterval2githubᚗcomᚋtargetᚋgoalertᚋgraphql2ᚐOnCallDirectoryInterval(ctx, sel, v[i])
+	})
+
+	for _, e := range ret {
+		if e == graphql.Null {
+			return graphql.Null
+		}
+	}
+
+	return ret
+}
+
+func (ec *executionContext) marshalNOnCallDirectoryOrganization2githubᚗcomᚋtargetᚋgoalertᚋgraphql2ᚐOnCallDirectoryOrganization(ctx context.Context, sel ast.SelectionSet, v OnCallDirectoryOrganization) graphql.Marshaler {
+	return ec._OnCallDirectoryOrganization(ctx, sel, &v)
+}
+
+func (ec *executionContext) marshalNOnCallDirectoryOrganization2ᚕgithubᚗcomᚋtargetᚋgoalertᚋgraphql2ᚐOnCallDirectoryOrganizationᚄ(ctx context.Context, sel ast.SelectionSet, v []OnCallDirectoryOrganization) graphql.Marshaler {
+	ret := graphql.MarshalSliceConcurrently(ctx, len(v), 0, false, func(ctx context.Context, i int) graphql.Marshaler {
+		fc := graphql.GetFieldContext(ctx)
+		fc.Result = &v[i]
+		return ec.marshalNOnCallDirectoryOrganization2githubᚗcomᚋtargetᚋgoalertᚋgraphql2ᚐOnCallDirectoryOrganization(ctx, sel, v[i])
+	})
+
+	for _, e := range ret {
+		if e == graphql.Null {
+			return graphql.Null
+		}
+	}
+
+	return ret
+}
+
+func (ec *executionContext) marshalNOnCallDirectoryOrganization2ᚖgithubᚗcomᚋtargetᚋgoalertᚋgraphql2ᚐOnCallDirectoryOrganization(ctx context.Context, sel ast.SelectionSet, v *OnCallDirectoryOrganization) graphql.Marshaler {
+	if v == nil {
+		if !graphql.HasFieldError(ctx, graphql.GetFieldContext(ctx)) {
+			graphql.AddErrorf(ctx, "the requested element is null which the schema does not allow")
+		}
+		return graphql.Null
+	}
+	return ec._OnCallDirectoryOrganization(ctx, sel, v)
+}
+
+func (ec *executionContext) marshalNOnCallDirectoryOrganizationSettings2githubᚗcomᚋtargetᚋgoalertᚋgraphql2ᚐOnCallDirectoryOrganizationSettings(ctx context.Context, sel ast.SelectionSet, v OnCallDirectoryOrganizationSettings) graphql.Marshaler {
+	return ec._OnCallDirectoryOrganizationSettings(ctx, sel, &v)
+}
+
+func (ec *executionContext) marshalNOnCallDirectoryOrganizationSettings2ᚖgithubᚗcomᚋtargetᚋgoalertᚋgraphql2ᚐOnCallDirectoryOrganizationSettings(ctx context.Context, sel ast.SelectionSet, v *OnCallDirectoryOrganizationSettings) graphql.Marshaler {
+	if v == nil {
+		if !graphql.HasFieldError(ctx, graphql.GetFieldContext(ctx)) {
+			graphql.AddErrorf(ctx, "the requested element is null which the schema does not allow")
+		}
+		return graphql.Null
+	}
+	return ec._OnCallDirectoryOrganizationSettings(ctx, sel, v)
+}
+
+func (ec *executionContext) marshalNOnCallDirectoryOrganizations2githubᚗcomᚋtargetᚋgoalertᚋgraphql2ᚐOnCallDirectoryOrganizations(ctx context.Context, sel ast.SelectionSet, v OnCallDirectoryOrganizations) graphql.Marshaler {
+	return ec._OnCallDirectoryOrganizations(ctx, sel, &v)
+}
+
+func (ec *executionContext) marshalNOnCallDirectoryOrganizations2ᚖgithubᚗcomᚋtargetᚋgoalertᚋgraphql2ᚐOnCallDirectoryOrganizations(ctx context.Context, sel ast.SelectionSet, v *OnCallDirectoryOrganizations) graphql.Marshaler {
+	if v == nil {
+		if !graphql.HasFieldError(ctx, graphql.GetFieldContext(ctx)) {
+			graphql.AddErrorf(ctx, "the requested element is null which the schema does not allow")
+		}
+		return graphql.Null
+	}
+	return ec._OnCallDirectoryOrganizations(ctx, sel, v)
+}
+
+func (ec *executionContext) marshalNOnCallDirectoryPerson2githubᚗcomᚋtargetᚋgoalertᚋgraphql2ᚐOnCallDirectoryPerson(ctx context.Context, sel ast.SelectionSet, v OnCallDirectoryPerson) graphql.Marshaler {
+	return ec._OnCallDirectoryPerson(ctx, sel, &v)
+}
+
+func (ec *executionContext) marshalNOnCallDirectoryPerson2ᚕgithubᚗcomᚋtargetᚋgoalertᚋgraphql2ᚐOnCallDirectoryPersonᚄ(ctx context.Context, sel ast.SelectionSet, v []OnCallDirectoryPerson) graphql.Marshaler {
+	ret := graphql.MarshalSliceConcurrently(ctx, len(v), 0, false, func(ctx context.Context, i int) graphql.Marshaler {
+		fc := graphql.GetFieldContext(ctx)
+		fc.Result = &v[i]
+		return ec.marshalNOnCallDirectoryPerson2githubᚗcomᚋtargetᚋgoalertᚋgraphql2ᚐOnCallDirectoryPerson(ctx, sel, v[i])
+	})
+
+	for _, e := range ret {
+		if e == graphql.Null {
+			return graphql.Null
+		}
+	}
+
+	return ret
+}
+
+func (ec *executionContext) marshalNOnCallDirectoryPlatformSettings2githubᚗcomᚋtargetᚋgoalertᚋgraphql2ᚐOnCallDirectoryPlatformSettings(ctx context.Context, sel ast.SelectionSet, v OnCallDirectoryPlatformSettings) graphql.Marshaler {
+	return ec._OnCallDirectoryPlatformSettings(ctx, sel, &v)
+}
+
+func (ec *executionContext) marshalNOnCallDirectoryPlatformSettings2ᚖgithubᚗcomᚋtargetᚋgoalertᚋgraphql2ᚐOnCallDirectoryPlatformSettings(ctx context.Context, sel ast.SelectionSet, v *OnCallDirectoryPlatformSettings) graphql.Marshaler {
+	if v == nil {
+		if !graphql.HasFieldError(ctx, graphql.GetFieldContext(ctx)) {
+			graphql.AddErrorf(ctx, "the requested element is null which the schema does not allow")
+		}
+		return graphql.Null
+	}
+	return ec._OnCallDirectoryPlatformSettings(ctx, sel, v)
+}
+
+func (ec *executionContext) marshalNOnCallDirectoryScheduleSelection2githubᚗcomᚋtargetᚋgoalertᚋgraphql2ᚐOnCallDirectoryScheduleSelection(ctx context.Context, sel ast.SelectionSet, v OnCallDirectoryScheduleSelection) graphql.Marshaler {
+	return ec._OnCallDirectoryScheduleSelection(ctx, sel, &v)
+}
+
+func (ec *executionContext) marshalNOnCallDirectoryScheduleSelection2ᚕgithubᚗcomᚋtargetᚋgoalertᚋgraphql2ᚐOnCallDirectoryScheduleSelectionᚄ(ctx context.Context, sel ast.SelectionSet, v []OnCallDirectoryScheduleSelection) graphql.Marshaler {
+	ret := graphql.MarshalSliceConcurrently(ctx, len(v), 0, false, func(ctx context.Context, i int) graphql.Marshaler {
+		fc := graphql.GetFieldContext(ctx)
+		fc.Result = &v[i]
+		return ec.marshalNOnCallDirectoryScheduleSelection2githubᚗcomᚋtargetᚋgoalertᚋgraphql2ᚐOnCallDirectoryScheduleSelection(ctx, sel, v[i])
+	})
+
+	for _, e := range ret {
+		if e == graphql.Null {
+			return graphql.Null
+		}
+	}
+
+	return ret
 }
 
 func (ec *executionContext) marshalNOnCallJSONEffect2githubᚗcomᚋtargetᚋgoalertᚋgraphql2ᚐOnCallJSONEffect(ctx context.Context, sel ast.SelectionSet, v OnCallJSONEffect) graphql.Marshaler {
@@ -50383,6 +53494,22 @@ func (ec *executionContext) unmarshalOConfigValueInput2ᚕgithubᚗcomᚋtarget�
 		}
 	}
 	return res, nil
+}
+
+func (ec *executionContext) unmarshalOContactDirectoryPurpose2ᚖgithubᚗcomᚋtargetᚋgoalertᚋgraphql2ᚐContactDirectoryPurpose(ctx context.Context, v any) (*ContactDirectoryPurpose, error) {
+	if v == nil {
+		return nil, nil
+	}
+	var res = new(ContactDirectoryPurpose)
+	err := res.UnmarshalGQL(v)
+	return res, graphql.ErrorOnPath(ctx, err)
+}
+
+func (ec *executionContext) marshalOContactDirectoryPurpose2ᚖgithubᚗcomᚋtargetᚋgoalertᚋgraphql2ᚐContactDirectoryPurpose(ctx context.Context, sel ast.SelectionSet, v *ContactDirectoryPurpose) graphql.Marshaler {
+	if v == nil {
+		return graphql.Null
+	}
+	return v
 }
 
 func (ec *executionContext) unmarshalOContactMethodType2ᚖgithubᚗcomᚋtargetᚋgoalertᚋgraphql2ᚐContactMethodType(ctx context.Context, v any) (*ContactMethodType, error) {

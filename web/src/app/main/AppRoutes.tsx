@@ -6,6 +6,11 @@ import AdminMessageLogsLayout from '../admin/admin-message-logs/AdminMessageLogs
 import AdminAlertCounts from '../admin/admin-alert-counts/AdminAlertCounts'
 import AdminServiceMetrics from '../admin/admin-service-metrics/AdminServiceMetrics'
 import AdminConfig from '../admin/AdminConfig'
+import DirectoryPage from '../directory/DirectoryPage'
+import {
+  DirectoryOrganizationSettings,
+  DirectoryPlatformSettings,
+} from '../directory/DirectorySettings'
 import AdminLimits from '../admin/AdminLimits'
 import AdminToolbox from '../admin/AdminToolbox'
 import AdminSwitchover from '../admin/switchover/AdminSwitchover'
@@ -85,6 +90,10 @@ export const routes: Record<string, JSXElementConstructor<any>> = {
 
   '/rotations': RotationList,
   '/rotations/:rotationID': RotationDetails,
+
+  '/on-call-directory': DirectoryPage,
+  '/on-call-directory/publication': DirectoryOrganizationSettings,
+  '/on-call-directory/platform': DirectoryPlatformSettings,
 
   '/schedules': ScheduleList,
   '/schedules/:scheduleID': ScheduleDetails,
