@@ -1,6 +1,7 @@
 package genericapi
 
 import (
+	"context"
 	"database/sql"
 	"encoding/json"
 	"io"
@@ -12,8 +13,11 @@ import (
 	"github.com/pkg/errors"
 	"github.com/target/goalert/alert"
 	"github.com/target/goalert/auth"
+	"github.com/target/goalert/executioncontext"
+	"github.com/target/goalert/organization"
 	"github.com/target/goalert/permission"
 	"github.com/target/goalert/retry"
+	"github.com/target/goalert/user"
 	"github.com/target/goalert/util/errutil"
 	"github.com/target/goalert/validation"
 	"github.com/target/goalert/validation/validate"
@@ -31,8 +35,17 @@ func NewHandler(c Config) *Handler {
 
 // ServeUserAvatar will serve a redirect for a users avatar image.
 func (h *Handler) ServeUserAvatar(w http.ResponseWriter, req *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
 	ctx := req.Context()
-	u, err := h.c.UserStore.FindOne(ctx, req.PathValue("userID"))
+	if errutil.HTTPError(ctx, w, permission.LimitCheckAny(ctx, permission.User)) {
+		return
+	}
+	authority, err := executioncontext.CheckHumanAuthority(ctx)
+	if errutil.HTTPError(ctx, w, err) {
+		return
+	}
+
+	u, err := h.avatarUser(ctx, authority, req.PathValue("userID"))
 	if errors.Is(err, sql.ErrNoRows) {
 		http.NotFound(w, req)
 		return
@@ -43,6 +56,26 @@ func (h *Handler) ServeUserAvatar(w http.ResponseWriter, req *http.Request) {
 
 	fullSize := req.FormValue("size") == "large"
 	http.Redirect(w, req, u.ResolveAvatarURL(fullSize), http.StatusFound)
+}
+
+// avatarUser uses the same User Profile scope before computing or redirecting
+// to a user-specific image. Foreign and absent profiles produce the same 404.
+func (h *Handler) avatarUser(ctx context.Context, authority *executioncontext.ExecutionContext, id string) (*user.User, error) {
+	if authority.Privileges().PlatformAdmin() {
+		return h.c.UserStore.FindOne(ctx, id)
+	}
+	home, _ := authority.HomeOrganizationID()
+	if home.String() == organization.DefaultOrganizationID {
+		return nil, sql.ErrNoRows
+	}
+	profiles, err := h.c.UserStore.FindManyInOrganization(ctx, []string{id}, home)
+	if err != nil {
+		return nil, err
+	}
+	if len(profiles) == 0 {
+		return nil, sql.ErrNoRows
+	}
+	return &profiles[0], nil
 }
 
 // ServeHeartbeatCheck serves the heartbeat check-in endpoint.

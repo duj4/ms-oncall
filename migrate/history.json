@@ -2455,6 +2455,35 @@
           "sha256": "8b68d3a60efd2991b4f1d05dc972738e1c0c14fa44188e8072b3042590295782"
         }
       ]
+    },
+    {
+      "id": "ms-oncall-webhook-contact-method-private",
+      "first_position": 317,
+      "provenance": "MS_ONCALL",
+      "source": {
+        "kind": "MS_ONCALL_CHECKPOINT_BASE",
+        "repository": "https://github.com/duj4/ms-oncall",
+        "checkpoint": "CONTACT-METHOD-SECURITY-PROJECTION",
+        "base_commit": "6e620811f2f9523eb3ceca175c3f45e74c9f4027",
+        "base_tree": "04dc9d0a39ba8203c8863d8ce28614cec04aa008",
+        "authorization_repository": "https://github.com/duj4/ms-oncall-project",
+        "authorization_commit": "b72234ad69ad78207b3db8e579bc232c2dcaf428",
+        "authorization_tree": "bbf1c6936d2ae5c3e908dce3abbbe96ea865b4d8"
+      },
+      "depends_on": {
+        "bundle_id": "ms-oncall-cross-organization-oncall-directory",
+        "migration_id": "20261207111137-cross-organization-oncall-directory.sql",
+        "sha256": "8b68d3a60efd2991b4f1d05dc972738e1c0c14fa44188e8072b3042590295782",
+        "evidence": "DIRECT_OWNER_WEBHOOK_PRIVACY_APPEND_AFTER_EXACT_POSITION_316"
+      },
+      "adaptation_evidence": "OWNER_APPROVED_MANDATORY_PRIVATE_WEBHOOK_CONTACT_METHODS",
+      "entries": [
+        {
+          "id": "20261208184731-webhook-contact-method-private.sql",
+          "original_id": "20261208184731-webhook-contact-method-private.sql",
+          "sha256": "a8b34e39e6d3f46ecff6df53b215842cd0629eb86f049959367bc871089c74bf"
+        }
+      ]
     }
   ]
 }

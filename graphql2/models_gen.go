@@ -1260,6 +1260,23 @@ type UserConnection struct {
 	PageInfo *PageInfo   `json:"pageInfo"`
 }
 
+type UserContactMethodHealth struct {
+	Type         string                             `json:"type"`
+	Disabled     bool                               `json:"disabled"`
+	Pending      bool                               `json:"pending"`
+	Verification ContactMethodVerificationHealth    `json:"verification"`
+	Provider     ContactMethodProviderConfiguration `json:"provider"`
+	HasRule      bool                               `json:"hasRule"`
+}
+
+type UserNotificationHealth struct {
+	Applicable           bool                      `json:"applicable"`
+	ContactMethods       []UserContactMethodHealth `json:"contactMethods"`
+	HasNotificationRules bool                      `json:"hasNotificationRules"`
+	// At least one rule references an enabled, non-pending method with an enabled provider configuration.
+	HasConfiguredRoute bool `json:"hasConfiguredRoute"`
+}
+
 type UserOverrideConnection struct {
 	Nodes    []override.UserOverride `json:"nodes"`
 	PageInfo *PageInfo               `json:"pageInfo"`
@@ -1604,6 +1621,63 @@ func (e ContactDirectoryState) MarshalJSON() ([]byte, error) {
 	return buf.Bytes(), nil
 }
 
+type ContactMethodProviderConfiguration string
+
+const (
+	ContactMethodProviderConfigurationEnabled  ContactMethodProviderConfiguration = "ENABLED"
+	ContactMethodProviderConfigurationDisabled ContactMethodProviderConfiguration = "DISABLED"
+	ContactMethodProviderConfigurationUnknown  ContactMethodProviderConfiguration = "UNKNOWN"
+)
+
+var AllContactMethodProviderConfiguration = []ContactMethodProviderConfiguration{
+	ContactMethodProviderConfigurationEnabled,
+	ContactMethodProviderConfigurationDisabled,
+	ContactMethodProviderConfigurationUnknown,
+}
+
+func (e ContactMethodProviderConfiguration) IsValid() bool {
+	switch e {
+	case ContactMethodProviderConfigurationEnabled, ContactMethodProviderConfigurationDisabled, ContactMethodProviderConfigurationUnknown:
+		return true
+	}
+	return false
+}
+
+func (e ContactMethodProviderConfiguration) String() string {
+	return string(e)
+}
+
+func (e *ContactMethodProviderConfiguration) UnmarshalGQL(v any) error {
+	str, ok := v.(string)
+	if !ok {
+		return fmt.Errorf("enums must be strings")
+	}
+
+	*e = ContactMethodProviderConfiguration(str)
+	if !e.IsValid() {
+		return fmt.Errorf("%s is not a valid ContactMethodProviderConfiguration", str)
+	}
+	return nil
+}
+
+func (e ContactMethodProviderConfiguration) MarshalGQL(w io.Writer) {
+	fmt.Fprint(w, strconv.Quote(e.String()))
+}
+
+func (e *ContactMethodProviderConfiguration) UnmarshalJSON(b []byte) error {
+	s, err := strconv.Unquote(string(b))
+	if err != nil {
+		return err
+	}
+	return e.UnmarshalGQL(s)
+}
+
+func (e ContactMethodProviderConfiguration) MarshalJSON() ([]byte, error) {
+	var buf bytes.Buffer
+	e.MarshalGQL(&buf)
+	return buf.Bytes(), nil
+}
+
 type ContactMethodType string
 
 const (
@@ -1660,6 +1734,61 @@ func (e *ContactMethodType) UnmarshalJSON(b []byte) error {
 }
 
 func (e ContactMethodType) MarshalJSON() ([]byte, error) {
+	var buf bytes.Buffer
+	e.MarshalGQL(&buf)
+	return buf.Bytes(), nil
+}
+
+type ContactMethodVerificationHealth string
+
+const (
+	ContactMethodVerificationHealthPending ContactMethodVerificationHealth = "PENDING"
+	ContactMethodVerificationHealthUnknown ContactMethodVerificationHealth = "UNKNOWN"
+)
+
+var AllContactMethodVerificationHealth = []ContactMethodVerificationHealth{
+	ContactMethodVerificationHealthPending,
+	ContactMethodVerificationHealthUnknown,
+}
+
+func (e ContactMethodVerificationHealth) IsValid() bool {
+	switch e {
+	case ContactMethodVerificationHealthPending, ContactMethodVerificationHealthUnknown:
+		return true
+	}
+	return false
+}
+
+func (e ContactMethodVerificationHealth) String() string {
+	return string(e)
+}
+
+func (e *ContactMethodVerificationHealth) UnmarshalGQL(v any) error {
+	str, ok := v.(string)
+	if !ok {
+		return fmt.Errorf("enums must be strings")
+	}
+
+	*e = ContactMethodVerificationHealth(str)
+	if !e.IsValid() {
+		return fmt.Errorf("%s is not a valid ContactMethodVerificationHealth", str)
+	}
+	return nil
+}
+
+func (e ContactMethodVerificationHealth) MarshalGQL(w io.Writer) {
+	fmt.Fprint(w, strconv.Quote(e.String()))
+}
+
+func (e *ContactMethodVerificationHealth) UnmarshalJSON(b []byte) error {
+	s, err := strconv.Unquote(string(b))
+	if err != nil {
+		return err
+	}
+	return e.UnmarshalGQL(s)
+}
+
+func (e ContactMethodVerificationHealth) MarshalJSON() ([]byte, error) {
 	var buf bytes.Buffer
 	e.MarshalGQL(&buf)
 	return buf.Bytes(), nil

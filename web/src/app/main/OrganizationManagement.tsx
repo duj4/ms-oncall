@@ -30,6 +30,7 @@ import {
 } from '../util/rootCreatePolicy'
 import { pathPrefix } from '../env'
 import Spinner from '../loading/components/Spinner'
+import UserList from '../users/UserList'
 
 type Org = { id: string; displayName: string }
 type DirectoryData = {
@@ -349,11 +350,19 @@ export default function OrganizationManagement({
     '/on-call-directory/platform',
     '/on-call-directory/publication',
   ].includes(path)
+  const notificationHealthRoute =
+    path === '/users/notification-health' &&
+    defaultLanding &&
+    identity?.isPlatformAdmin &&
+    !identityResult.error &&
+    !identityResult.fetching &&
+    !identityResult.stale
   const scopedTarget = directoryRoute ? identity?.homeOrganization : target
   const scoped =
     identity &&
     scopedTarget &&
     !minimalDefault &&
+    !notificationHealthRoute &&
     (directoryRoute || (!error && !defaultLanding))
   const controls = (
     <Box
@@ -401,32 +410,54 @@ export default function OrganizationManagement({
           Your Home is Default. Ordinary business access is unavailable.
         </Alert>
       )}
-      {identity?.isPlatformAdmin && !targetID && !error && (
-        <Alert severity='info'>Select a Normal organization to manage.</Alert>
-      )}
+      {identity?.isPlatformAdmin &&
+        !targetID &&
+        !error &&
+        !notificationHealthRoute && (
+          <Alert severity='info'>Select a Normal organization to manage.</Alert>
+        )}
       {rootID && !targetID && !error && <Spinner />}
-      {defaultLanding && target && !error && !directoryRoute && (
-        <Box>
-          {Object.keys(roots).map((group) => (
-            <Button
-              key={group}
-              onClick={() =>
-                navigate('/' + group + '?org=' + encodeURIComponent(target.id))
-              }
-            >
-              {group}
+      {defaultLanding &&
+        target &&
+        !error &&
+        !directoryRoute &&
+        !notificationHealthRoute && (
+          <Box>
+            {Object.keys(roots).map((group) => (
+              <Button
+                key={group}
+                onClick={() =>
+                  navigate(
+                    '/' + group + '?org=' + encodeURIComponent(target.id),
+                  )
+                }
+              >
+                {group}
+              </Button>
+            ))}
+          </Box>
+        )}
+      {defaultLanding &&
+        !directoryRoute &&
+        !notificationHealthRoute &&
+        identity?.isPlatformAdmin && (
+          <Box>
+            <Button onClick={() => navigate('/users/notification-health')}>
+              User notification health
             </Button>
-          ))}
-        </Box>
-      )}
-      {defaultLanding && !directoryRoute && identity?.isPlatformAdmin && (
-        <Box>
-          <Button onClick={() => navigate('/on-call-directory')}>
-            On-Call Directory
-          </Button>
-          <Button onClick={() => navigate('/on-call-directory/platform')}>
-            Directory platform settings
-          </Button>
+            <Button onClick={() => navigate('/on-call-directory')}>
+              On-Call Directory
+            </Button>
+            <Button onClick={() => navigate('/on-call-directory/platform')}>
+              Directory platform settings
+            </Button>
+          </Box>
+        )}
+      {notificationHealthRoute && (
+        <Box component='main' sx={{ p: 2 }}>
+          <Button onClick={() => navigate('/')}>Back</Button>
+          <Typography variant='h5'>User notification health</Typography>
+          <UserList notificationHealthActorID={identity.userID} />
         </Box>
       )}
       {scoped && (

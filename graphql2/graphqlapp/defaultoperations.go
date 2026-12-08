@@ -101,6 +101,8 @@ func defaultHumanOperation(ctx context.Context, object, field string, args map[s
 		switch field {
 		case "onCallDirectoryAccess", "onCallDirectoryOrganizations", "onCallDirectory", "onCallDirectoryPlatformSettings":
 			return nil // Dedicated Human Directory roots revalidate the precise capability.
+		case "userNotificationHealth":
+			return nil // The resolver checks current administrator authority and target.
 		case "personalKeys", "personalKey":
 			return nil // owner-only Personal Key management revalidates the real Human
 		case "integrationKeyExpiryRecipients":

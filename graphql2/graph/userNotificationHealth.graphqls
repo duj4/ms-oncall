@@ -1,0 +1,36 @@
+extend type Query {
+  """
+  Configuration health for a User in an administrator's authorized scope.
+  """
+  userNotificationHealth(userID: ID!): UserNotificationHealth
+}
+
+type UserNotificationHealth {
+  applicable: Boolean!
+  contactMethods: [UserContactMethodHealth!]!
+  hasNotificationRules: Boolean!
+  """
+  At least one rule references an enabled, non-pending method with an enabled provider configuration.
+  """
+  hasConfiguredRoute: Boolean!
+}
+
+type UserContactMethodHealth {
+  type: String!
+  disabled: Boolean!
+  pending: Boolean!
+  verification: ContactMethodVerificationHealth!
+  provider: ContactMethodProviderConfiguration!
+  hasRule: Boolean!
+}
+
+enum ContactMethodVerificationHealth {
+  PENDING
+  UNKNOWN
+}
+
+enum ContactMethodProviderConfiguration {
+  ENABLED
+  DISABLED
+  UNKNOWN
+}

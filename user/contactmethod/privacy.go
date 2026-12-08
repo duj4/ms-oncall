@@ -7,17 +7,21 @@ import (
 	"github.com/lib/pq"
 	"github.com/target/goalert/executioncontext"
 	"github.com/target/goalert/gadb"
+	"github.com/target/goalert/notification/webhook"
 	"github.com/target/goalert/permission"
 )
 
 // RawVisible is independent of human administrative roles. System execution
 // retains its existing internal delivery authority.
 func (c ContactMethod) RawVisible(ctx context.Context) bool {
+	if !c.Private && c.Dest.Type != webhook.DestTypeWebhook {
+		return true
+	}
 	if permission.IsPersonalKey(ctx) {
 		owner, ok := permission.PersonalKeyOwner(ctx)
-		return !c.Private || (ok && c.UserID == owner.String())
+		return ok && c.UserID == owner.String()
 	}
-	return !c.Private || permission.System(ctx) || c.UserID == permission.UserID(ctx)
+	return permission.System(ctx) || c.UserID == permission.UserID(ctx)
 }
 
 func (c ContactMethod) forViewer(ctx context.Context) *ContactMethod {
@@ -75,8 +79,9 @@ func (s *Store) read(ctx context.Context, db gadb.DBTX, ids []uuid.UUID, userID 
 	}
 	// Ordinary reads project arguments in SQL before materializing a Contact
 	// Method. Human administrative roles never grant raw-private visibility.
-	query := `SELECT cm.id,cm.name,CASE WHEN $4 OR NOT cm.private OR cm.user_id=$5 THEN cm.dest ELSE jsonb_build_object('Type',cm.dest->>'Type','Args','{}'::jsonb) END,cm.disabled,cm.user_id,cm.pending,cm.private,cm.enable_status_updates,cm.last_test_verify_at
+	query := `SELECT cm.id,cm.name,CASE WHEN $4 OR NOT visibility.effective_private OR cm.user_id=$5 THEN cm.dest ELSE jsonb_build_object('Type',cm.dest->>'Type','Args','{}'::jsonb) END,cm.disabled,cm.user_id,cm.pending,visibility.effective_private,cm.enable_status_updates,cm.last_test_verify_at
 FROM user_contact_methods cm
+CROSS JOIN LATERAL (SELECT cm.private OR cm.type='WEBHOOK' OR cm.dest->>'Type' IS NOT DISTINCT FROM 'builtin-webhook' AS effective_private) visibility
 WHERE (cm.id=ANY($1::uuid[]) OR cm.user_id=$2)
 AND ($3::uuid IS NULL OR EXISTS(SELECT 1 FROM user_organization_assignments a JOIN normal_organizations n ON n.organization_id=a.effective_normal_organization_id WHERE a.user_id=cm.user_id AND a.effective_organization_id=$3 AND a.effective_normal_organization_id=$3))`
 	rows, err := db.QueryContext(ctx, query, pq.Array(ids), userID, org, permission.System(ctx), permission.UserNullUUID(ctx))
@@ -117,6 +122,7 @@ FOR UPDATE OF cm`, id, org, scopedBusinessAdmin(ctx, scope), permission.UserNull
 		if err != nil {
 			return nil, err
 		}
+		cm.Private = cm.Private || cm.Dest.Type == webhook.DestTypeWebhook
 		return &cm, nil
 	}
 	// Preserve the pre-existing non-human compatibility query, including its
@@ -130,6 +136,7 @@ FOR UPDATE OF cm`, id, org, scopedBusinessAdmin(ctx, scope), permission.UserNull
 	if err := permission.LimitCheckAny(ctx, permission.Admin, permission.MatchUser(cm.UserID)); err != nil {
 		return nil, err
 	}
+	cm.Private = cm.Private || cm.Dest.Type == webhook.DestTypeWebhook
 	return cm, nil
 }
 
