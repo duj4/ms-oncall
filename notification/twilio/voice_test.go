@@ -1,13 +1,129 @@
 package twilio
 
 import (
+	"context"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	"github.com/target/goalert/config"
 	"github.com/target/goalert/notification"
 	"github.com/target/goalert/notification/nfymsg"
 )
+
+func voiceMenuRequest(callType CallType, bundle, digits string) *http.Request {
+	direction := "outbound-api"
+	if callType == "" {
+		direction = "inbound"
+	}
+	form := url.Values{
+		"Direction": {direction},
+		"CallSid":   {"CA" + strings.Repeat("0", 32)},
+		"From":      {"+12025550101"},
+		"To":        {"+12025550102"},
+		"Digits":    {digits},
+	}
+	query := url.Values{
+		"type":         {string(callType)},
+		msgParamID:     {"synthetic-message"},
+		msgParamSubID:  {"1"},
+		msgParamBody:   {b64enc.EncodeToString([]byte("Synthetic voice message"))},
+		msgParamBundle: {bundle},
+	}
+	req := httptest.NewRequest(http.MethodPost, "/api/v2/twilio/call?"+query.Encode(), strings.NewReader(form.Encode()))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	var cfg config.Config
+	cfg.Twilio.Enable = true
+	cfg.General.PublicURL = "https://example.invalid"
+	return req.WithContext(cfg.Context(req.Context()))
+}
+
+func TestVoiceMenus(t *testing.T) {
+	voice := &Voice{}
+	for _, tc := range []struct {
+		name     string
+		callType CallType
+		bundle   string
+		options  []string
+	}{
+		{"alert", CallTypeAlert, "", []string{"acknowledge, press 4", "escalate, press 5", "close, press 6"}},
+		{"alert bundle", CallTypeAlert, "1", []string{"acknowledge all, press 4", "close all, press 6"}},
+		{"alert status", CallTypeAlertStatus, "", nil},
+		{"test", CallTypeTest, "", nil},
+		{"inbound", "", "", []string{"use the application dashboard"}},
+		{"verification", CallTypeVerify, "", nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			for _, digits := range []string{"", "*", "1", "3"} {
+				rec := httptest.NewRecorder()
+				voice.ServeCall(rec, voiceMenuRequest(tc.callType, tc.bundle, digits))
+				require.Equal(t, http.StatusOK, rec.Code)
+				body := rec.Body.String()
+				require.Contains(t, body, "<Gather ")
+				require.Contains(t, body, "repeat this message, press star")
+				require.NotContains(t, body, "disable voice notifications")
+				require.NotContains(t, body, "unenroll")
+				require.NotContains(t, body, "<Redirect>")
+				if tc.callType != "" {
+					require.Contains(t, body, "Synthetic voice message")
+				}
+				for _, option := range tc.options {
+					require.Contains(t, body, option)
+				}
+				if digits == "1" || digits == "3" {
+					require.Contains(t, body, "understand that")
+				}
+			}
+		})
+	}
+}
+
+type voiceResultReceiver struct {
+	notification.Receiver
+	messageID string
+	results   chan notification.Result
+}
+
+func (r *voiceResultReceiver) Receive(_ context.Context, messageID string, result notification.Result) error {
+	r.messageID = messageID
+	r.results <- result
+	return nil
+}
+
+func TestVoiceAlertActions(t *testing.T) {
+	for _, tc := range []struct {
+		digit, bundle, response string
+		result                  notification.Result
+	}{
+		{"4", "", "Acknowledged", notification.ResultAcknowledge},
+		{"5", "", "Escalation requested", notification.ResultEscalate},
+		{"6", "", "Closed", notification.ResultResolve},
+		{"4", "1", "Acknowledged all alerts.", notification.ResultAcknowledge},
+		{"6", "1", "Closed all alerts.", notification.ResultResolve},
+	} {
+		t.Run(tc.response, func(t *testing.T) {
+			receiver := &voiceResultReceiver{results: make(chan notification.Result, 1)}
+			voice := &Voice{r: receiver}
+			rec := httptest.NewRecorder()
+			voice.ServeCall(rec, voiceMenuRequest(CallTypeAlert, tc.bundle, tc.digit))
+			require.Equal(t, http.StatusOK, rec.Code)
+			require.Contains(t, rec.Body.String(), tc.response)
+			require.Contains(t, rec.Body.String(), "<Hangup>")
+			select {
+			case result := <-receiver.results:
+				require.Equal(t, tc.result, result)
+				require.Equal(t, "synthetic-message", receiver.messageID)
+			default:
+				t.Fatal("voice action was not delivered to the receiver")
+			}
+		})
+	}
+}
 
 func TestSpellNumber(t *testing.T) {
 	// Test the spell number function

@@ -5,7 +5,9 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"strconv"
 	"strings"
@@ -16,6 +18,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"github.com/target/goalert/devtools/pgtest"
 	"github.com/target/goalert/migrate"
+	"github.com/target/goalert/notification/twilio"
 	"github.com/target/goalert/schedule"
 	"github.com/target/goalert/test/smoke/harness"
 )
@@ -41,6 +44,21 @@ INSERT INTO schedule_rules(schedule_id,tgt_user_id) VALUES
  ({{uuid "directory-schedule"}},{{uuid "user-a"}}),
  ({{uuid "directory-second"}},{{uuid "directory-no-contact"}});
 `
+
+func postSignedTwilioForm(t *testing.T, h *harness.Harness, path string, form url.Values) (int, string) {
+	t.Helper()
+	callback := h.URL() + path
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, callback, strings.NewReader(form.Encode()))
+	require.NoError(t, err)
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.Header.Set("X-Twilio-Signature", string(twilio.Signature(h.Config().Twilio.AuthToken, callback, form)))
+	resp, err := http.DefaultClient.Do(req)
+	require.NoError(t, err)
+	defer func() { require.NoError(t, resp.Body.Close()) }()
+	body, err := io.ReadAll(resp.Body)
+	require.NoError(t, err)
+	return resp.StatusCode, string(body)
+}
 
 func TestCrossOrganizationDirectoryPublication(t *testing.T) {
 	h := harness.NewHarness(t, directoryFixture, "")
@@ -201,23 +219,74 @@ func TestCrossOrganizationDirectoryPublication(t *testing.T) {
 	h.Twilio(t).Device(voice[1]).RejectVoice("test")
 	require.Contains(t, string(exec(other, detail)), voice[1])
 
-	// A confirmed provider STOP is different from a delivery failure. Exercise
-	// the real test-call menu and confirm STOP removes the verification proof.
+	// Retired Voice STOP inputs leave the verified contact and its publication intact.
 	exec(owner, publish(voiceIDs[0], "on_call_phone"))
-	_, err = db.ExecContext(t.Context(), "UPDATE user_contact_methods SET last_test_verify_at=NULL WHERE id=$1", voiceIDs[0])
-	require.NoError(t, err)
+	type voiceState struct {
+		disabled         bool
+		version, purpose string
+		proof            time.Time
+	}
+	readVoice := func() voiceState {
+		t.Helper()
+		var state voiceState
+		require.NoError(t, db.QueryRowContext(t.Context(), `
+			SELECT disabled, directory_target_version, directory_purpose, directory_verified_at
+			FROM user_contact_methods WHERE id=$1`, voiceIDs[0]).
+			Scan(&state.disabled, &state.version, &state.purpose, &state.proof))
+		return state
+	}
+	before := readVoice()
+	require.False(t, before.disabled)
+	require.Equal(t, "on_call_phone", before.purpose)
+	h.FastForward(time.Minute + time.Second)
 	exec(owner, fmt.Sprintf(`mutation{testContactMethod(id:%q)}`, voiceIDs[0]))
-	h.Twilio(t).Device(voice[0]).ExpectVoice("test").
-		ThenPress("1").ThenExpect("unenrollment").
-		ThenPress("3").ThenExpect("unenrolled")
-	var stopped bool
-	require.NoError(t, db.QueryRowContext(t.Context(), `
-		SELECT disabled AND directory_verified_at IS NULL AND directory_purpose = 'on_call_phone'
-		FROM user_contact_methods WHERE id=$1`, voiceIDs[0]).Scan(&stopped))
-	require.True(t, stopped)
-	require.NotContains(t, string(exec(other, detail)), voice[0])
-	deny(owner, publish(voiceIDs[0], "on_call_phone"))
+	call := h.Twilio(t).Device(voice[0]).ExpectVoice("test")
+	require.NotContains(t, call.Body(), "disable voice notifications")
+	call.ThenPress("1").ThenExpect("understand that", "test").
+		ThenPress("3").ThenExpect("understand that", "test").Hangup()
+
+	inbound := url.Values{
+		"Direction": {"inbound"},
+		"CallSid":   {"CA" + strings.Repeat("0", 32)},
+		"From":      {voice[0]},
+		"To":        {h.Config().Twilio.FromNumber},
+		"Digits":    {"1"},
+	}
+	for _, path := range []string{"/v1/twilio/voice/stop", "/api/v2/twilio/call?type=stop", "/api/v2/twilio/call?type=unknown"} {
+		for _, digits := range []string{"", "3"} {
+			inbound.Set("Digits", digits)
+			status, _ := postSignedTwilioForm(t, h, path, inbound)
+			require.Equal(t, http.StatusNotFound, status, "%s", path)
+		}
+	}
+	inbound.Set("Digits", "1")
+	status, menu := postSignedTwilioForm(t, h, "/api/v2/twilio/call", inbound)
+	require.Equal(t, http.StatusOK, status)
+	require.Contains(t, menu, "use the application dashboard")
+	require.NotContains(t, menu, "disable voice notifications")
+	require.ErrorContains(t, h.App().Engine.Stop(t.Context(), twilio.NewVoiceDest(voice[0])), "does not support notification opt-out")
+	require.Equal(t, before, readVoice())
+	require.Contains(t, string(exec(other, detail)), voice[0])
+
+	// The same number can still opt out and back in using the SMS channel.
+	smsID := create("SMS at the same number", "SMS", voice[0])
+	smsDisabled := func() bool {
+		t.Helper()
+		var disabled bool
+		require.NoError(t, db.QueryRowContext(t.Context(), "SELECT disabled FROM user_contact_methods WHERE id=$1", smsID).Scan(&disabled))
+		return disabled
+	}
+	rcs := h.Twilio(t).Device("rcs:" + voice[0])
+	for _, command := range []struct {
+		body     string
+		disabled bool
+	}{{"START", false}, {"STOP", true}, {"UNSTOP", false}} {
+		rcs.SendSMS(command.body)
+		require.Equal(t, command.disabled, smsDisabled(), "%s", command.body)
+		require.Equal(t, before, readVoice())
+	}
 	exec(owner, fmt.Sprintf(`mutation{setMyContactDirectoryPublication(contactMethodID:%q){state}}`, voiceIDs[0]))
+	require.NotContains(t, string(exec(other, detail)), voice[0])
 
 	// An audit append fault rolls back the publication in the actual transaction.
 	_, err = db.ExecContext(t.Context(), `

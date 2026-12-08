@@ -39,11 +39,6 @@ func newTwiMLResponse(ctx context.Context, w http.ResponseWriter) *twiMLResponse
 	}
 }
 
-func (t *twiMLResponse) Redirect(url string) {
-	t.redirectURL = url
-	t.sendResponse()
-}
-
 func (t *twiMLResponse) RedirectPauseSec(url string, seconds int) {
 	t.redirectURL = url
 	t.redirectPauseSec = seconds
@@ -54,14 +49,11 @@ type menuOption int
 
 const (
 	optionUnknown menuOption = iota
-	optionCancel
-	optionConfirmStop
 	optionAck
 	optionEscalate
 	optionClose
 	optionAckAll
 	optionCloseAll
-	optionStop
 	optionRepeat
 )
 
@@ -69,14 +61,6 @@ func (t *twiMLResponse) AddOptions(options ...menuOption) {
 	t.hasOptions = true
 	for _, opt := range options {
 		switch opt {
-		case optionConfirmStop:
-			t.expectResponse = true
-			t.Sayf("To confirm unenrollment of this number, press %s.", digitConfirm)
-		case optionCancel:
-			t.expectResponse = true
-			t.Sayf("To go back to the previous menu, press %s.", digitGoBack)
-		case optionStop:
-			t.Sayf("To disable voice notifications to this number, press %s.", digitStop)
 		case optionRepeat:
 			t.Sayf("To repeat this message, press %s.", sayRepeat)
 		case optionAck:
