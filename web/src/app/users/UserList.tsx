@@ -1,25 +1,65 @@
 import React, { Suspense, useState } from 'react'
-import { useQuery } from 'urql'
+import { gql, useQuery } from 'urql'
+import { IconButton, Stack, TextField, Tooltip } from '@mui/material'
+import MonitorHeartIcon from '@mui/icons-material/MonitorHeart'
 import { UserAvatar } from '../util/avatars'
 import UserPhoneNumberFilterContainer from './UserPhoneNumberFilterContainer'
 import UserCreateDialog from './UserCreateDialog'
 import { useSessionInfo } from '../util/RequireConfig'
 import ListPageControls from '../lists/ListPageControls'
 import Search from '../util/Search'
-import { UserConnection } from '../../schema'
+import { CurrentOrganizationContext, UserConnection } from '../../schema'
 import { useURLParam } from '../actions'
 import { FavoriteIcon } from '../util/SetFavoriteButton'
-import { CompListItemNav } from '../lists/CompListItems'
+import { CompListItemNav, CompListItemText } from '../lists/CompListItems'
+import AppLink from '../util/AppLink'
+import UserNotificationHealthDialog from './UserNotificationHealthDialog'
 import CompList from '../lists/CompList'
 
 import { userListQuery as query } from './userListQuery'
 
 const context = { suspense: false }
 
-function UserList(): JSX.Element {
-  const { isAdmin } = useSessionInfo()
+const authorityQuery = gql`
+  query UserListNotificationHealthAuthority {
+    currentOrganizationContext {
+      userID
+      homeClassification
+      homeOrgRole
+      isPlatformAdmin
+    }
+  }
+`
+
+function UserList({
+  notificationHealthActorID,
+}: {
+  notificationHealthActorID?: string
+}): JSX.Element {
+  const { isAdmin, userID } = useSessionInfo()
+  const notificationHealthOnly = !!notificationHealthActorID
+  const [healthTarget, setHealthTarget] = useState<{
+    id: string
+    name: string
+  } | null>(null)
+  const [authority] = useQuery<{
+    currentOrganizationContext: Pick<
+      CurrentOrganizationContext,
+      'userID' | 'homeClassification' | 'homeOrgRole' | 'isPlatformAdmin'
+    >
+  }>({ query: authorityQuery, requestPolicy: 'network-only', context })
+  const actor = authority.data?.currentOrganizationContext
+  const showHealth =
+    !authority.error &&
+    !authority.fetching &&
+    !authority.stale &&
+    actor?.userID === (notificationHealthActorID || userID) &&
+    (actor.isPlatformAdmin ||
+      (actor.homeClassification === 'NORMAL' &&
+        actor.homeOrgRole === 'ORG_ADMIN'))
+
   const [create, setCreate] = useState(false)
-  const [search] = useURLParam<string>('search', '')
+  const [search, setSearch] = useURLParam<string>('search', '')
   const [cursor, setCursor] = useState('')
 
   const inputVars = {
@@ -28,7 +68,7 @@ function UserList(): JSX.Element {
     CMValue: '',
     after: cursor,
   }
-  if (search.startsWith('phone=')) {
+  if (!notificationHealthOnly && search.startsWith('phone=')) {
     inputVars.CMValue = search.replace(/^phone=/, '')
     inputVars.search = ''
   }
@@ -54,26 +94,84 @@ function UserList(): JSX.Element {
       <Suspense>
         {create && <UserCreateDialog onClose={() => setCreate(false)} />}
       </Suspense>
+      {showHealth && healthTarget && (
+        <UserNotificationHealthDialog
+          key={healthTarget.id}
+          userID={healthTarget.id}
+          name={healthTarget.name}
+          onClose={() => setHealthTarget(null)}
+        />
+      )}
       <ListPageControls
         createLabel='User'
         nextCursor={nextCursor}
         onCursorChange={setCursor}
         loading={q.fetching}
-        onCreateClick={isAdmin ? () => setCreate(true) : undefined}
+        onCreateClick={
+          isAdmin && !notificationHealthOnly ? () => setCreate(true) : undefined
+        }
         slots={{
-          search: <Search endAdornment={<UserPhoneNumberFilterContainer />} />,
+          search: notificationHealthOnly ? (
+            <TextField
+              label='Search users'
+              value={search}
+              onChange={(event) => setSearch(event.target.value)}
+              size='small'
+            />
+          ) : (
+            <Search endAdornment={<UserPhoneNumberFilterContainer />} />
+          ),
           list: (
             <CompList emptyMessage='No results'>
-              {q.data?.users.nodes.map((u) => (
-                <CompListItemNav
-                  key={u.id}
-                  title={u.name}
-                  subText={u.email}
-                  url={u.id}
-                  action={u.isFavorite ? <FavoriteIcon /> : undefined}
-                  icon={<UserAvatar userID={u.id} />}
-                />
-              ))}
+              {q.data?.users.nodes.map((u) => {
+                const item = {
+                  subText: u.email,
+                  icon: notificationHealthOnly ? undefined : (
+                    <UserAvatar userID={u.id} />
+                  ),
+                }
+                if (showHealth || notificationHealthOnly) {
+                  return (
+                    <CompListItemText
+                      key={u.id}
+                      {...item}
+                      title={
+                        notificationHealthOnly ? (
+                          u.name
+                        ) : (
+                          <AppLink to={u.id}>{u.name}</AppLink>
+                        )
+                      }
+                      action={
+                        showHealth && (
+                          <Stack direction='row' alignItems='center'>
+                            {u.isFavorite && <FavoriteIcon />}
+                            <Tooltip title='Notification Health'>
+                              <IconButton
+                                aria-label={`Notification Health for ${u.name}`}
+                                onClick={() =>
+                                  setHealthTarget({ id: u.id, name: u.name })
+                                }
+                              >
+                                <MonitorHeartIcon />
+                              </IconButton>
+                            </Tooltip>
+                          </Stack>
+                        )
+                      }
+                    />
+                  )
+                }
+                return (
+                  <CompListItemNav
+                    key={u.id}
+                    {...item}
+                    title={u.name}
+                    url={u.id}
+                    action={u.isFavorite ? <FavoriteIcon /> : undefined}
+                  />
+                )
+              })}
             </CompList>
           ),
         }}

@@ -238,12 +238,19 @@ export type ContactDirectoryState =
   | 'reconfirmation_required'
   | 'temporarily_hidden'
 
+export type ContactMethodProviderConfiguration =
+  | 'DISABLED'
+  | 'ENABLED'
+  | 'UNKNOWN'
+
 export type ContactMethodType =
   | 'EMAIL'
   | 'SLACK_DM'
   | 'SMS'
   | 'VOICE'
   | 'WEBHOOK'
+
+export type ContactMethodVerificationHealth = 'PENDING' | 'UNKNOWN'
 
 export interface CreateAlertInput {
   dedup?: null | string
@@ -1267,6 +1274,7 @@ export interface Query {
   user?: null | User
   userCalendarSubscription?: null | UserCalendarSubscription
   userContactMethod?: null | UserContactMethod
+  userNotificationHealth?: null | UserNotificationHealth
   userOverride?: null | UserOverride
   userOverrides: UserOverrideConnection
   users: UserConnection
@@ -1848,6 +1856,22 @@ export interface UserContactMethod {
   statusUpdates: StatusUpdateState
   type?: null | ContactMethodType
   value: string
+}
+
+export interface UserContactMethodHealth {
+  disabled: boolean
+  hasRule: boolean
+  pending: boolean
+  provider: ContactMethodProviderConfiguration
+  type: string
+  verification: ContactMethodVerificationHealth
+}
+
+export interface UserNotificationHealth {
+  applicable: boolean
+  contactMethods: UserContactMethodHealth[]
+  hasConfiguredRoute: boolean
+  hasNotificationRules: boolean
 }
 
 export interface UserNotificationRule {

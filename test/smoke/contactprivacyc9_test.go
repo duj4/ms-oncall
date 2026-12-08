@@ -57,15 +57,20 @@ func TestC9ContactPrivacyMatrix(t *testing.T) {
 	for _, dst := range []struct{ typ, field, raw string }{
 		{"builtin-smtp-email", "email_address", "c9-private-leak@example.invalid"},
 		{"builtin-twilio-sms", "phone_number", "+15551234567"},
+		{"builtin-twilio-voice", "phone_number", "+15551234569"},
 		{"builtin-webhook", "webhook_url", "https://example.invalid/private/c9-super-secret-token"},
 	} {
-		for _, private := range []bool{false, true} {
+		privacy := []bool{false, true}
+		if dst.typ == "builtin-webhook" {
+			privacy = []bool{true}
+		}
+		for _, private := range privacy {
 			raw := fmt.Sprint("c9-", private, "-") + dst.raw
 			switch dst.field {
 			case "phone_number":
 				raw = dst.raw
 				if private {
-					raw = "+15551234568"
+					raw = map[string]string{"builtin-twilio-sms": "+15551234568", "builtin-twilio-voice": "+15551234570"}[dst.typ]
 				}
 			case "webhook_url":
 				raw = dst.raw + fmt.Sprint(private)
@@ -78,7 +83,7 @@ func TestC9ContactPrivacyMatrix(t *testing.T) {
 					t.Run(fmt.Sprintf("%s/%t/%s/%s", dst.typ, private, role, actor), func(t *testing.T) {
 						for _, query := range []string{
 							fmt.Sprintf(`{userContactMethod(id:%q){%s}}`, id, c9CMFields),
-							fmt.Sprintf(`{user(id:%q){contactMethods{%s} notificationRules{contactMethodID contactMethod{%s}}}}`, h.UUID("user-a"), c9CMFields, c9CMFields),
+							fmt.Sprintf(`{user(id:%q){contactMethods{%s} notificationRules{id delayMinutes contactMethodID contactMethod{%s}}}}`, h.UUID("user-a"), c9CMFields, c9CMFields),
 						} {
 							resp := c9Query(t, h, actor, query)
 							encoded, err := json.Marshal(resp)
@@ -98,7 +103,7 @@ func TestC9ContactPrivacyMatrix(t *testing.T) {
 								require.Contains(t, string(resp.Data), id, "safe administrative metadata remains available")
 							}
 						}
-						compat := map[string]string{"builtin-smtp-email": "EMAIL", "builtin-twilio-sms": "SMS", "builtin-webhook": "WEBHOOK"}[dst.typ]
+						compat := map[string]string{"builtin-smtp-email": "EMAIL", "builtin-twilio-sms": "SMS", "builtin-twilio-voice": "VOICE", "builtin-webhook": "WEBHOOK"}[dst.typ]
 						predicates := []string{
 							fmt.Sprintf(`dest:{type:%q,args:{%s:%q}}`, dst.typ, dst.field, raw),
 							fmt.Sprintf(`CMType:%s,CMValue:%q`, compat, raw),

@@ -867,6 +867,7 @@ type ComplexityRoot struct {
 		User                                      func(childComplexity int, id *string) int
 		UserCalendarSubscription                  func(childComplexity int, id string) int
 		UserContactMethod                         func(childComplexity int, id string) int
+		UserNotificationHealth                    func(childComplexity int, userID string) int
 		UserOverride                              func(childComplexity int, id string) int
 		UserOverrides                             func(childComplexity int, input *UserOverrideSearchOptions) int
 		Users                                     func(childComplexity int, input *UserSearchOptions, first *int, after *string, search *string) int
@@ -1138,6 +1139,22 @@ type ComplexityRoot struct {
 		Value                  func(childComplexity int) int
 	}
 
+	UserContactMethodHealth struct {
+		Disabled     func(childComplexity int) int
+		HasRule      func(childComplexity int) int
+		Pending      func(childComplexity int) int
+		Provider     func(childComplexity int) int
+		Type         func(childComplexity int) int
+		Verification func(childComplexity int) int
+	}
+
+	UserNotificationHealth struct {
+		Applicable           func(childComplexity int) int
+		ContactMethods       func(childComplexity int) int
+		HasConfiguredRoute   func(childComplexity int) int
+		HasNotificationRules func(childComplexity int) int
+	}
+
 	UserNotificationRule struct {
 		ContactMethod   func(childComplexity int) int
 		ContactMethodID func(childComplexity int) int
@@ -1394,6 +1411,7 @@ type QueryResolver interface {
 	PreviewSetTemporarySchedule(ctx context.Context, input SetTemporaryScheduleInput) (*UpdateDeletionPreview, error)
 	PreviewClearTemporarySchedules(ctx context.Context, input ClearTemporarySchedulesInput) (*UpdateDeletionPreview, error)
 	PreviewSetScheduleOnCallNotificationRules(ctx context.Context, input SetScheduleOnCallNotificationRulesInput) (*UpdateDeletionPreview, error)
+	UserNotificationHealth(ctx context.Context, userID string) (*UserNotificationHealth, error)
 }
 type RotationResolver interface {
 	Organization(ctx context.Context, obj *rotation.Rotation) (*OrganizationSummary, error)
@@ -5265,6 +5283,17 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 		}
 
 		return e.ComplexityRoot.Query.UserContactMethod(childComplexity, args["id"].(string)), true
+	case "Query.userNotificationHealth":
+		if e.ComplexityRoot.Query.UserNotificationHealth == nil {
+			break
+		}
+
+		args, err := ec.field_Query_userNotificationHealth_args(ctx, rawArgs)
+		if err != nil {
+			return 0, false
+		}
+
+		return e.ComplexityRoot.Query.UserNotificationHealth(childComplexity, args["userID"].(string)), true
 	case "Query.userOverride":
 		if e.ComplexityRoot.Query.UserOverride == nil {
 			break
@@ -6376,6 +6405,68 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 
 		return e.ComplexityRoot.UserContactMethod.Value(childComplexity), true
 
+	case "UserContactMethodHealth.disabled":
+		if e.ComplexityRoot.UserContactMethodHealth.Disabled == nil {
+			break
+		}
+
+		return e.ComplexityRoot.UserContactMethodHealth.Disabled(childComplexity), true
+	case "UserContactMethodHealth.hasRule":
+		if e.ComplexityRoot.UserContactMethodHealth.HasRule == nil {
+			break
+		}
+
+		return e.ComplexityRoot.UserContactMethodHealth.HasRule(childComplexity), true
+	case "UserContactMethodHealth.pending":
+		if e.ComplexityRoot.UserContactMethodHealth.Pending == nil {
+			break
+		}
+
+		return e.ComplexityRoot.UserContactMethodHealth.Pending(childComplexity), true
+	case "UserContactMethodHealth.provider":
+		if e.ComplexityRoot.UserContactMethodHealth.Provider == nil {
+			break
+		}
+
+		return e.ComplexityRoot.UserContactMethodHealth.Provider(childComplexity), true
+	case "UserContactMethodHealth.type":
+		if e.ComplexityRoot.UserContactMethodHealth.Type == nil {
+			break
+		}
+
+		return e.ComplexityRoot.UserContactMethodHealth.Type(childComplexity), true
+	case "UserContactMethodHealth.verification":
+		if e.ComplexityRoot.UserContactMethodHealth.Verification == nil {
+			break
+		}
+
+		return e.ComplexityRoot.UserContactMethodHealth.Verification(childComplexity), true
+
+	case "UserNotificationHealth.applicable":
+		if e.ComplexityRoot.UserNotificationHealth.Applicable == nil {
+			break
+		}
+
+		return e.ComplexityRoot.UserNotificationHealth.Applicable(childComplexity), true
+	case "UserNotificationHealth.contactMethods":
+		if e.ComplexityRoot.UserNotificationHealth.ContactMethods == nil {
+			break
+		}
+
+		return e.ComplexityRoot.UserNotificationHealth.ContactMethods(childComplexity), true
+	case "UserNotificationHealth.hasConfiguredRoute":
+		if e.ComplexityRoot.UserNotificationHealth.HasConfiguredRoute == nil {
+			break
+		}
+
+		return e.ComplexityRoot.UserNotificationHealth.HasConfiguredRoute(childComplexity), true
+	case "UserNotificationHealth.hasNotificationRules":
+		if e.ComplexityRoot.UserNotificationHealth.HasNotificationRules == nil {
+			break
+		}
+
+		return e.ComplexityRoot.UserNotificationHealth.HasNotificationRules(childComplexity), true
+
 	case "UserNotificationRule.contactMethod":
 		if e.ComplexityRoot.UserNotificationRule.ContactMethod == nil {
 			break
@@ -6664,7 +6755,7 @@ func newExecutionContext(
 	}
 }
 
-//go:embed "schema.graphql" "graph/_Mutation.graphqls" "graph/_Query.graphqls" "graph/_directives.graphqls" "graph/alerts.graphqls" "graph/deletionpreview.graphqls" "graph/destinations.graphqls" "graph/errorcodes.graphqls" "graph/escalationpolicy.graphqls" "graph/expr.graphqls" "graph/gqlapikeys.graphqls" "graph/integrationKeyExpiry.graphqls" "graph/integrationKeyLifecycle.graphqls" "graph/onCallDirectory.graphqls" "graph/personalKey.graphqls" "graph/service.graphqls" "graph/signals.graphqls" "graph/univkeys.graphqls" "graph/updatepreview.graphqls"
+//go:embed "schema.graphql" "graph/_Mutation.graphqls" "graph/_Query.graphqls" "graph/_directives.graphqls" "graph/alerts.graphqls" "graph/deletionpreview.graphqls" "graph/destinations.graphqls" "graph/errorcodes.graphqls" "graph/escalationpolicy.graphqls" "graph/expr.graphqls" "graph/gqlapikeys.graphqls" "graph/integrationKeyExpiry.graphqls" "graph/integrationKeyLifecycle.graphqls" "graph/onCallDirectory.graphqls" "graph/personalKey.graphqls" "graph/service.graphqls" "graph/signals.graphqls" "graph/univkeys.graphqls" "graph/updatepreview.graphqls" "graph/userNotificationHealth.graphqls"
 var sourcesFS embed.FS
 
 func sourceData(filename string) string {
@@ -6695,6 +6786,7 @@ var sources = []*ast.Source{
 	{Name: "graph/signals.graphqls", Input: sourceData("graph/signals.graphqls"), BuiltIn: false},
 	{Name: "graph/univkeys.graphqls", Input: sourceData("graph/univkeys.graphqls"), BuiltIn: false},
 	{Name: "graph/updatepreview.graphqls", Input: sourceData("graph/updatepreview.graphqls"), BuiltIn: false},
+	{Name: "graph/userNotificationHealth.graphqls", Input: sourceData("graph/userNotificationHealth.graphqls"), BuiltIn: false},
 }
 var parsedSchema = gqlparser.MustLoadSchema(sources...)
 
@@ -8480,6 +8572,38 @@ func (ec *executionContext) childFields_UserContactMethod(ctx context.Context, f
 		return ec.fieldContext_UserContactMethod_private(ctx, field)
 	}
 	return nil, fmt.Errorf("no field named %q was found under type UserContactMethod", field.Name)
+}
+
+func (ec *executionContext) childFields_UserContactMethodHealth(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+	switch field.Name {
+	case "type":
+		return ec.fieldContext_UserContactMethodHealth_type(ctx, field)
+	case "disabled":
+		return ec.fieldContext_UserContactMethodHealth_disabled(ctx, field)
+	case "pending":
+		return ec.fieldContext_UserContactMethodHealth_pending(ctx, field)
+	case "verification":
+		return ec.fieldContext_UserContactMethodHealth_verification(ctx, field)
+	case "provider":
+		return ec.fieldContext_UserContactMethodHealth_provider(ctx, field)
+	case "hasRule":
+		return ec.fieldContext_UserContactMethodHealth_hasRule(ctx, field)
+	}
+	return nil, fmt.Errorf("no field named %q was found under type UserContactMethodHealth", field.Name)
+}
+
+func (ec *executionContext) childFields_UserNotificationHealth(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+	switch field.Name {
+	case "applicable":
+		return ec.fieldContext_UserNotificationHealth_applicable(ctx, field)
+	case "contactMethods":
+		return ec.fieldContext_UserNotificationHealth_contactMethods(ctx, field)
+	case "hasNotificationRules":
+		return ec.fieldContext_UserNotificationHealth_hasNotificationRules(ctx, field)
+	case "hasConfiguredRoute":
+		return ec.fieldContext_UserNotificationHealth_hasConfiguredRoute(ctx, field)
+	}
+	return nil, fmt.Errorf("no field named %q was found under type UserNotificationHealth", field.Name)
 }
 
 func (ec *executionContext) childFields_UserNotificationRule(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
@@ -10543,6 +10667,20 @@ func (ec *executionContext) field_Query_userContactMethod_args(ctx context.Conte
 		return nil, err
 	}
 	args["id"] = arg0
+	return args, nil
+}
+
+func (ec *executionContext) field_Query_userNotificationHealth_args(ctx context.Context, rawArgs map[string]any) (map[string]any, error) {
+	var err error
+	args := map[string]any{}
+	arg0, err := graphql.ProcessArgField(ctx, rawArgs, "userID",
+		func(ctx context.Context, v any) (string, error) {
+			return ec.unmarshalNID2string(ctx, v)
+		})
+	if err != nil {
+		return nil, err
+	}
+	args["userID"] = arg0
 	return args, nil
 }
 
@@ -26109,6 +26247,50 @@ func (ec *executionContext) fieldContext_Query_previewSetScheduleOnCallNotificat
 	return fc, nil
 }
 
+func (ec *executionContext) _Query_userNotificationHealth(ctx context.Context, field graphql.CollectedField) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_Query_userNotificationHealth(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			fc := graphql.GetFieldContext(ctx)
+			return ec.Resolvers.Query().UserNotificationHealth(ctx, fc.Args["userID"].(string))
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v *UserNotificationHealth) graphql.Marshaler {
+			return ec.marshalOUserNotificationHealth2ᚖgithubᚗcomᚋtargetᚋgoalertᚋgraphql2ᚐUserNotificationHealth(ctx, selections, v)
+		},
+		true,
+		false,
+	)
+}
+func (ec *executionContext) fieldContext_Query_userNotificationHealth(ctx context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "Query",
+		Field:      field,
+		IsMethod:   true,
+		IsResolver: true,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.childFields_UserNotificationHealth(ctx, field)
+		},
+	}
+	defer func() {
+		if r := recover(); r != nil {
+			err = ec.Recover(ctx, r)
+			ec.Error(ctx, err)
+		}
+	}()
+	ctx = graphql.WithFieldContext(ctx, fc)
+	if fc.Args, err = ec.field_Query_userNotificationHealth_args(ctx, field.ArgumentMap(ec.Variables)); err != nil {
+		ec.Error(ctx, err)
+		return fc, err
+	}
+	return fc, nil
+}
+
 func (ec *executionContext) _Query___type(ctx context.Context, field graphql.CollectedField) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
@@ -30729,6 +30911,245 @@ func (ec *executionContext) _UserContactMethod_private(ctx context.Context, fiel
 }
 func (ec *executionContext) fieldContext_UserContactMethod_private(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
 	return graphql.NewScalarFieldContext("UserContactMethod", field, false, false, errors.New("field of type Boolean does not have child fields"))
+}
+
+func (ec *executionContext) _UserContactMethodHealth_type(ctx context.Context, field graphql.CollectedField, obj *UserContactMethodHealth) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_UserContactMethodHealth_type(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.Type, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v string) graphql.Marshaler {
+			return ec.marshalNString2string(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_UserContactMethodHealth_type(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("UserContactMethodHealth", field, false, false, errors.New("field of type String does not have child fields"))
+}
+
+func (ec *executionContext) _UserContactMethodHealth_disabled(ctx context.Context, field graphql.CollectedField, obj *UserContactMethodHealth) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_UserContactMethodHealth_disabled(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.Disabled, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v bool) graphql.Marshaler {
+			return ec.marshalNBoolean2bool(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_UserContactMethodHealth_disabled(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("UserContactMethodHealth", field, false, false, errors.New("field of type Boolean does not have child fields"))
+}
+
+func (ec *executionContext) _UserContactMethodHealth_pending(ctx context.Context, field graphql.CollectedField, obj *UserContactMethodHealth) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_UserContactMethodHealth_pending(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.Pending, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v bool) graphql.Marshaler {
+			return ec.marshalNBoolean2bool(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_UserContactMethodHealth_pending(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("UserContactMethodHealth", field, false, false, errors.New("field of type Boolean does not have child fields"))
+}
+
+func (ec *executionContext) _UserContactMethodHealth_verification(ctx context.Context, field graphql.CollectedField, obj *UserContactMethodHealth) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_UserContactMethodHealth_verification(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.Verification, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v ContactMethodVerificationHealth) graphql.Marshaler {
+			return ec.marshalNContactMethodVerificationHealth2githubᚗcomᚋtargetᚋgoalertᚋgraphql2ᚐContactMethodVerificationHealth(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_UserContactMethodHealth_verification(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("UserContactMethodHealth", field, false, false, errors.New("field of type ContactMethodVerificationHealth does not have child fields"))
+}
+
+func (ec *executionContext) _UserContactMethodHealth_provider(ctx context.Context, field graphql.CollectedField, obj *UserContactMethodHealth) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_UserContactMethodHealth_provider(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.Provider, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v ContactMethodProviderConfiguration) graphql.Marshaler {
+			return ec.marshalNContactMethodProviderConfiguration2githubᚗcomᚋtargetᚋgoalertᚋgraphql2ᚐContactMethodProviderConfiguration(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_UserContactMethodHealth_provider(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("UserContactMethodHealth", field, false, false, errors.New("field of type ContactMethodProviderConfiguration does not have child fields"))
+}
+
+func (ec *executionContext) _UserContactMethodHealth_hasRule(ctx context.Context, field graphql.CollectedField, obj *UserContactMethodHealth) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_UserContactMethodHealth_hasRule(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.HasRule, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v bool) graphql.Marshaler {
+			return ec.marshalNBoolean2bool(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_UserContactMethodHealth_hasRule(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("UserContactMethodHealth", field, false, false, errors.New("field of type Boolean does not have child fields"))
+}
+
+func (ec *executionContext) _UserNotificationHealth_applicable(ctx context.Context, field graphql.CollectedField, obj *UserNotificationHealth) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_UserNotificationHealth_applicable(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.Applicable, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v bool) graphql.Marshaler {
+			return ec.marshalNBoolean2bool(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_UserNotificationHealth_applicable(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("UserNotificationHealth", field, false, false, errors.New("field of type Boolean does not have child fields"))
+}
+
+func (ec *executionContext) _UserNotificationHealth_contactMethods(ctx context.Context, field graphql.CollectedField, obj *UserNotificationHealth) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_UserNotificationHealth_contactMethods(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.ContactMethods, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v []UserContactMethodHealth) graphql.Marshaler {
+			return ec.marshalNUserContactMethodHealth2ᚕgithubᚗcomᚋtargetᚋgoalertᚋgraphql2ᚐUserContactMethodHealthᚄ(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_UserNotificationHealth_contactMethods(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "UserNotificationHealth",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.childFields_UserContactMethodHealth(ctx, field)
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _UserNotificationHealth_hasNotificationRules(ctx context.Context, field graphql.CollectedField, obj *UserNotificationHealth) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_UserNotificationHealth_hasNotificationRules(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.HasNotificationRules, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v bool) graphql.Marshaler {
+			return ec.marshalNBoolean2bool(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_UserNotificationHealth_hasNotificationRules(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("UserNotificationHealth", field, false, false, errors.New("field of type Boolean does not have child fields"))
+}
+
+func (ec *executionContext) _UserNotificationHealth_hasConfiguredRoute(ctx context.Context, field graphql.CollectedField, obj *UserNotificationHealth) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_UserNotificationHealth_hasConfiguredRoute(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.HasConfiguredRoute, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v bool) graphql.Marshaler {
+			return ec.marshalNBoolean2bool(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_UserNotificationHealth_hasConfiguredRoute(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("UserNotificationHealth", field, false, false, errors.New("field of type Boolean does not have child fields"))
 }
 
 func (ec *executionContext) _UserNotificationRule_id(ctx context.Context, field graphql.CollectedField, obj *notificationrule.NotificationRule) (ret graphql.Marshaler) {
@@ -45574,6 +45995,28 @@ func (ec *executionContext) _Query(ctx context.Context, sel ast.SelectionSet) gr
 			}
 
 			out.Concurrently(i, func(ctx context.Context) graphql.Marshaler { return rrm(innerCtx) })
+		case "userNotificationHealth":
+			field := field
+
+			innerFunc := func(ctx context.Context, fs *graphql.FieldSet) (res graphql.Marshaler) {
+				defer func() {
+					if r := recover(); r != nil {
+						ec.Error(ctx, ec.Recover(ctx, r))
+					}
+				}()
+				res = ec._Query_userNotificationHealth(ctx, field)
+				if res == graphql.RequiredNull {
+					atomic.AddUint32(&fs.Invalids, 1)
+				}
+				return res
+			}
+
+			rrm := func(ctx context.Context) graphql.Marshaler {
+				return ec.OperationContext.RootResolverMiddleware(ctx,
+					func(ctx context.Context) graphql.Marshaler { return innerFunc(ctx, out) })
+			}
+
+			out.Concurrently(i, func(ctx context.Context) graphql.Marshaler { return rrm(innerCtx) })
 		case "__type":
 			out.Values[i] = ec.OperationContext.RootResolverMiddleware(innerCtx, func(ctx context.Context) (res graphql.Marshaler) {
 				return ec._Query___type(ctx, field)
@@ -49192,6 +49635,124 @@ func (ec *executionContext) _UserContactMethod(ctx context.Context, sel ast.Sele
 	return out
 }
 
+var userContactMethodHealthImplementors = []string{"UserContactMethodHealth"}
+
+func (ec *executionContext) _UserContactMethodHealth(ctx context.Context, sel ast.SelectionSet, obj *UserContactMethodHealth) graphql.Marshaler {
+	fields := graphql.CollectFields(ec.OperationContext, sel, userContactMethodHealthImplementors)
+
+	out := graphql.NewFieldSet(fields)
+	deferred := make(map[string]*graphql.FieldSet)
+	for i, field := range fields {
+		switch field.Name {
+		case "__typename":
+			out.Values[i] = graphql.MarshalString("UserContactMethodHealth")
+		case "type":
+			out.Values[i] = ec._UserContactMethodHealth_type(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "disabled":
+			out.Values[i] = ec._UserContactMethodHealth_disabled(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "pending":
+			out.Values[i] = ec._UserContactMethodHealth_pending(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "verification":
+			out.Values[i] = ec._UserContactMethodHealth_verification(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "provider":
+			out.Values[i] = ec._UserContactMethodHealth_provider(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "hasRule":
+			out.Values[i] = ec._UserContactMethodHealth_hasRule(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		default:
+			panic("unknown field " + strconv.Quote(field.Name))
+		}
+	}
+	out.Dispatch(ctx)
+	if out.Invalids > 0 {
+		return graphql.Null
+	}
+
+	atomic.AddInt32(&ec.Deferred, int32(min(len(deferred), math.MaxInt32)))
+
+	for label, dfs := range deferred {
+		ec.ProcessDeferredGroup(graphql.DeferredGroup{
+			Label:    label,
+			Path:     graphql.GetPath(ctx),
+			FieldSet: dfs,
+			Context:  ctx,
+		})
+	}
+
+	return out
+}
+
+var userNotificationHealthImplementors = []string{"UserNotificationHealth"}
+
+func (ec *executionContext) _UserNotificationHealth(ctx context.Context, sel ast.SelectionSet, obj *UserNotificationHealth) graphql.Marshaler {
+	fields := graphql.CollectFields(ec.OperationContext, sel, userNotificationHealthImplementors)
+
+	out := graphql.NewFieldSet(fields)
+	deferred := make(map[string]*graphql.FieldSet)
+	for i, field := range fields {
+		switch field.Name {
+		case "__typename":
+			out.Values[i] = graphql.MarshalString("UserNotificationHealth")
+		case "applicable":
+			out.Values[i] = ec._UserNotificationHealth_applicable(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "contactMethods":
+			out.Values[i] = ec._UserNotificationHealth_contactMethods(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "hasNotificationRules":
+			out.Values[i] = ec._UserNotificationHealth_hasNotificationRules(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "hasConfiguredRoute":
+			out.Values[i] = ec._UserNotificationHealth_hasConfiguredRoute(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		default:
+			panic("unknown field " + strconv.Quote(field.Name))
+		}
+	}
+	out.Dispatch(ctx)
+	if out.Invalids > 0 {
+		return graphql.Null
+	}
+
+	atomic.AddInt32(&ec.Deferred, int32(min(len(deferred), math.MaxInt32)))
+
+	for label, dfs := range deferred {
+		ec.ProcessDeferredGroup(graphql.DeferredGroup{
+			Label:    label,
+			Path:     graphql.GetPath(ctx),
+			FieldSet: dfs,
+			Context:  ctx,
+		})
+	}
+
+	return out
+}
+
 var userNotificationRuleImplementors = []string{"UserNotificationRule"}
 
 func (ec *executionContext) _UserNotificationRule(ctx context.Context, sel ast.SelectionSet, obj *notificationrule.NotificationRule) graphql.Marshaler {
@@ -50392,6 +50953,26 @@ func (ec *executionContext) unmarshalNContactDirectoryState2githubᚗcomᚋtarge
 }
 
 func (ec *executionContext) marshalNContactDirectoryState2githubᚗcomᚋtargetᚋgoalertᚋgraphql2ᚐContactDirectoryState(ctx context.Context, sel ast.SelectionSet, v ContactDirectoryState) graphql.Marshaler {
+	return v
+}
+
+func (ec *executionContext) unmarshalNContactMethodProviderConfiguration2githubᚗcomᚋtargetᚋgoalertᚋgraphql2ᚐContactMethodProviderConfiguration(ctx context.Context, v any) (ContactMethodProviderConfiguration, error) {
+	var res ContactMethodProviderConfiguration
+	err := res.UnmarshalGQL(v)
+	return res, graphql.ErrorOnPath(ctx, err)
+}
+
+func (ec *executionContext) marshalNContactMethodProviderConfiguration2githubᚗcomᚋtargetᚋgoalertᚋgraphql2ᚐContactMethodProviderConfiguration(ctx context.Context, sel ast.SelectionSet, v ContactMethodProviderConfiguration) graphql.Marshaler {
+	return v
+}
+
+func (ec *executionContext) unmarshalNContactMethodVerificationHealth2githubᚗcomᚋtargetᚋgoalertᚋgraphql2ᚐContactMethodVerificationHealth(ctx context.Context, v any) (ContactMethodVerificationHealth, error) {
+	var res ContactMethodVerificationHealth
+	err := res.UnmarshalGQL(v)
+	return res, graphql.ErrorOnPath(ctx, err)
+}
+
+func (ec *executionContext) marshalNContactMethodVerificationHealth2githubᚗcomᚋtargetᚋgoalertᚋgraphql2ᚐContactMethodVerificationHealth(ctx context.Context, sel ast.SelectionSet, v ContactMethodVerificationHealth) graphql.Marshaler {
 	return v
 }
 
@@ -53004,6 +53585,26 @@ func (ec *executionContext) marshalNUserContactMethod2ᚕgithubᚗcomᚋtarget�
 	return ret
 }
 
+func (ec *executionContext) marshalNUserContactMethodHealth2githubᚗcomᚋtargetᚋgoalertᚋgraphql2ᚐUserContactMethodHealth(ctx context.Context, sel ast.SelectionSet, v UserContactMethodHealth) graphql.Marshaler {
+	return ec._UserContactMethodHealth(ctx, sel, &v)
+}
+
+func (ec *executionContext) marshalNUserContactMethodHealth2ᚕgithubᚗcomᚋtargetᚋgoalertᚋgraphql2ᚐUserContactMethodHealthᚄ(ctx context.Context, sel ast.SelectionSet, v []UserContactMethodHealth) graphql.Marshaler {
+	ret := graphql.MarshalSliceConcurrently(ctx, len(v), 0, false, func(ctx context.Context, i int) graphql.Marshaler {
+		fc := graphql.GetFieldContext(ctx)
+		fc.Result = &v[i]
+		return ec.marshalNUserContactMethodHealth2githubᚗcomᚋtargetᚋgoalertᚋgraphql2ᚐUserContactMethodHealth(ctx, sel, v[i])
+	})
+
+	for _, e := range ret {
+		if e == graphql.Null {
+			return graphql.Null
+		}
+	}
+
+	return ret
+}
+
 func (ec *executionContext) marshalNUserNotificationRule2githubᚗcomᚋtargetᚋgoalertᚋuserᚋnotificationruleᚐNotificationRule(ctx context.Context, sel ast.SelectionSet, v notificationrule.NotificationRule) graphql.Marshaler {
 	return ec._UserNotificationRule(ctx, sel, &v)
 }
@@ -54401,6 +55002,13 @@ func (ec *executionContext) marshalOUserContactMethod2ᚖgithubᚗcomᚋtarget�
 		return graphql.Null
 	}
 	return ec._UserContactMethod(ctx, sel, v)
+}
+
+func (ec *executionContext) marshalOUserNotificationHealth2ᚖgithubᚗcomᚋtargetᚋgoalertᚋgraphql2ᚐUserNotificationHealth(ctx context.Context, sel ast.SelectionSet, v *UserNotificationHealth) graphql.Marshaler {
+	if v == nil {
+		return graphql.Null
+	}
+	return ec._UserNotificationHealth(ctx, sel, v)
 }
 
 func (ec *executionContext) marshalOUserNotificationRule2ᚖgithubᚗcomᚋtargetᚋgoalertᚋuserᚋnotificationruleᚐNotificationRule(ctx context.Context, sel ast.SelectionSet, v *notificationrule.NotificationRule) graphql.Marshaler {

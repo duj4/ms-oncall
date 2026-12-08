@@ -40,6 +40,8 @@ export default function UserContactMethodForm(
 
   if (!currentType) throw new Error('invalid destination type')
 
+  const webhook = value.dest.type === 'builtin-webhook'
+
   let statusLabel = 'Send alert status updates'
   let statusUpdateChecked = value.statusUpdates
   if (currentType.statusUpdatesRequired) {
@@ -171,13 +173,17 @@ export default function UserContactMethodForm(
         </Grid>
         <Grid item xs={12}>
           <FormControlLabel
-            label='This is a private contact method'
-            title='Private contact methods are not visible to other users.'
+            label={
+              webhook
+                ? 'Private (required for Webhooks)'
+                : 'This is a private contact method'
+            }
+            title='Only the owner can see a private contact method address.'
             control={
               <Checkbox
                 name='private'
-                disabled={props.disabled}
-                checked={value.private}
+                disabled={props.disabled || webhook}
+                checked={webhook || value.private}
                 onChange={(v) =>
                   props.onChange &&
                   props.onChange({

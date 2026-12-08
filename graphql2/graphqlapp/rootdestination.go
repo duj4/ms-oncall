@@ -12,10 +12,12 @@ import (
 	"github.com/target/goalert/config"
 	"github.com/target/goalert/gadb"
 	"github.com/target/goalert/notification/nfydest"
+	"github.com/target/goalert/permission"
 	"github.com/target/goalert/schedule"
 	"github.com/target/goalert/schedule/rotation"
 	"github.com/target/goalert/user"
 	"github.com/target/goalert/validation"
+	"github.com/target/goalert/validation/validate"
 )
 
 type selectorTargetKey struct{}
@@ -27,11 +29,54 @@ func selectorRootScope(ctx context.Context) (*uuid.UUID, error) {
 	return rootStoreOrganizationID(ctx)
 }
 
+// User destination operations share Profile authority. Internal System callers
+// retain the existing global lookup and non-Human credentials cannot acquire
+// an unscoped User lookup through the Registry.
+func userDestinationScope(ctx context.Context) (*uuid.UUID, bool, error) {
+	home, platformAdmin, err := userProfileScope(ctx)
+	if err != nil {
+		return nil, false, err
+	}
+	if home == nil && !permission.System(ctx) {
+		return nil, false, permission.NewAccessDenied("User authority is required")
+	}
+	return home, platformAdmin, nil
+}
+
+func (a *App) findDestinationUser(ctx context.Context, fieldID, value string) (*user.User, error) {
+	if fieldID != user.FieldUserID {
+		return nil, validation.NewGenericError("unknown field ID")
+	}
+	if _, _, err := userDestinationScope(ctx); err != nil {
+		return nil, err
+	}
+	id, err := validate.ParseUUID("UserID", value)
+	if err != nil {
+		return nil, err
+	}
+	// Use the Profile read directly. An invalid ID in a sibling User field
+	// must not make an otherwise valid destination lookup fail.
+	profiles, err := a.findManyUserProfiles(ctx, []string{id.String()})
+	if err != nil {
+		return nil, err
+	}
+	if len(profiles) == 0 {
+		return nil, validation.NewGenericError("does not exist")
+	}
+	return &profiles[0], nil
+}
+
 // destinationDisplayInfo applies GraphQL request organization scope to root
 // resources represented as destinations. Other destination types continue to
 // use the shared registry unchanged.
 func (a *App) destinationDisplayInfo(ctx context.Context, dest gadb.DestV1) (*nfydest.DisplayInfo, error) {
 	switch dest.Type {
+	case user.DestTypeUser:
+		u, err := a.findDestinationUser(ctx, user.FieldUserID, dest.Arg(user.FieldUserID))
+		if err != nil {
+			return nil, err
+		}
+		return u.DestinationDisplayInfo(ctx), nil
 	case schedule.DestTypeSchedule:
 		organizationID, err := a.rootReadScope(ctx, assignment.TargetTypeSchedule, dest.Args[schedule.FieldScheduleID])
 		if err != nil {
@@ -71,6 +116,9 @@ func (a *App) destinationDisplayInfo(ctx context.Context, dest gadb.DestV1) (*nf
 
 func (a *App) destinationValidateField(ctx context.Context, typeID, fieldID, value string) error {
 	switch typeID {
+	case user.DestTypeUser:
+		_, err := a.findDestinationUser(ctx, fieldID, value)
+		return err
 	case schedule.DestTypeSchedule:
 		organizationID, err := a.rootReadScope(ctx, assignment.TargetTypeSchedule, value)
 		if err != nil {
@@ -98,6 +146,12 @@ func (a *App) destinationValidateField(ctx context.Context, typeID, fieldID, val
 
 func (a *App) destinationFieldLabel(ctx context.Context, typeID, fieldID, value string) (string, error) {
 	switch typeID {
+	case user.DestTypeUser:
+		u, err := a.findDestinationUser(ctx, fieldID, value)
+		if err != nil {
+			return "", err
+		}
+		return u.Name, nil
 	case schedule.DestTypeSchedule:
 		organizationID, err := a.rootReadScope(ctx, assignment.TargetTypeSchedule, value)
 		if err != nil {
@@ -132,7 +186,7 @@ func (a *App) destinationFieldLabel(ctx context.Context, typeID, fieldID, value 
 func (a *App) destinationSearchField(ctx context.Context, typeID, fieldID string, options nfydest.SearchOptions) (*nfydest.SearchResult, error) {
 	switch typeID {
 	case user.DestTypeUser:
-		home, pa, err := userProfileScope(ctx)
+		home, pa, err := userDestinationScope(ctx)
 		if err != nil {
 			return nil, err
 		}
@@ -182,7 +236,7 @@ func (a *App) destinationSearchField(ctx context.Context, typeID, fieldID string
 }
 
 func (a *App) validateDestination(ctx context.Context, dest gadb.DestV1) error {
-	if dest.Type != schedule.DestTypeSchedule && dest.Type != rotation.DestTypeRotation {
+	if dest.Type != schedule.DestTypeSchedule && dest.Type != rotation.DestTypeRotation && dest.Type != user.DestTypeUser {
 		return a.DestReg.ValidateDest(ctx, dest)
 	}
 

@@ -10,7 +10,7 @@ func allowPersonalOperation(object, field string) error {
 	case "Query":
 		switch field {
 		case "currentOrganizationContext", "manageableOrganizations",
-			"user", "users", "userContactMethod", "userOverride", "userOverrides",
+			"user", "users", "userNotificationHealth", "userContactMethod", "userOverride", "userOverrides",
 			"alert", "alerts", "service", "services", "schedule", "schedules",
 			"rotation", "rotations", "escalationPolicy", "escalationPolicies",
 			"calcRotationHandoffTimes", "timeZones", "integrationKeyTypes",

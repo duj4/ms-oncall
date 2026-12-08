@@ -114,7 +114,8 @@ export default function UserContactMethodCreateDialog(props: {
               dest: CMValue.dest,
               enableStatusUpdates: CMValue.statusUpdates,
               userID: props.userID,
-              private: CMValue.private,
+              private:
+                CMValue.dest.type === 'builtin-webhook' || CMValue.private,
               newUserNotificationRule: {
                 delayMinutes: 0,
               },

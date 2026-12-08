@@ -9,6 +9,7 @@ import (
 	"github.com/target/goalert/executioncontext"
 	"github.com/target/goalert/gadb"
 	"github.com/target/goalert/notification/nfydest"
+	"github.com/target/goalert/notification/webhook"
 	"github.com/target/goalert/permission"
 	"github.com/target/goalert/util/log"
 	"github.com/target/goalert/validation"
@@ -139,6 +140,11 @@ func (s *Store) Create(ctx context.Context, dbtx gadb.DBTX, c *ContactMethod, sc
 		return nil, err
 	}
 
+	// Both the typed and compatibility inputs converge here.
+	if n.Dest.Type == webhook.DestTypeWebhook {
+		n.Private = true
+	}
+
 	err = gadb.New(dbtx).ContactMethodAdd(ctx, gadb.ContactMethodAddParams{
 		ID:                  n.ID,
 		Name:                n.Name,
@@ -212,6 +218,10 @@ func (s *Store) Update(ctx context.Context, dbtx gadb.DBTX, c *ContactMethod, sc
 	}
 	if n.UserID != cm.UserID {
 		return validation.NewFieldError("UserID", "cannot update owner of contact method")
+	}
+
+	if cm.Dest.Type == webhook.DestTypeWebhook && !n.Private {
+		return validation.NewFieldError("Private", "Webhook contact methods must be private")
 	}
 
 	if n.Private != cm.Private && !permission.System(ctx) && cm.UserID != permission.UserID(ctx) {

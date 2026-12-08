@@ -45,19 +45,23 @@ func (s *Store) TypeInfo(ctx context.Context) (*nfydest.TypeInfo, error) {
 }
 
 func (s *Store) DisplayInfo(ctx context.Context, args map[string]string) (*nfydest.DisplayInfo, error) {
-	cfg := config.FromContext(ctx)
-
 	u, err := s.FindOne(ctx, args[FieldUserID])
 	if err != nil {
 		return nil, err
 	}
 
+	return u.DestinationDisplayInfo(ctx), nil
+}
+
+// DestinationDisplayInfo formats an already authorized User.
+func (u User) DestinationDisplayInfo(ctx context.Context) *nfydest.DisplayInfo {
+	cfg := config.FromContext(ctx)
 	return &nfydest.DisplayInfo{
 		IconURL:     cfg.CallbackURL("/api/v2/user-avatar/" + u.ID),
 		IconAltText: "User",
 		LinkURL:     cfg.CallbackURL("/users/" + u.ID),
 		Text:        u.Name,
-	}, nil
+	}
 }
 
 func (s *Store) ValidateField(ctx context.Context, fieldID, value string) error {

@@ -91,7 +91,8 @@ export default function UserContactMethodEditDialog(props: {
               id: props.contactMethodID,
               name: CMValue.name,
               enableStatusUpdates: Boolean(CMValue.statusUpdates),
-              private: CMValue.private,
+              private:
+                CMValue.dest.type === 'builtin-webhook' || CMValue.private,
             },
           },
           { additionalTypenames: ['UserContactMethod'] },

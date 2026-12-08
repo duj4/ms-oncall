@@ -165,12 +165,12 @@ func TestC9CreateDefaultsAndOwnerVerificationDelivery(t *testing.T) {
 		id := result.CreateUserContactMethod.ID
 		var stored bool
 		require.NoError(t, h.App().DB().QueryRow(`SELECT private FROM user_contact_methods WHERE id=$1`, id).Scan(&stored))
-		require.Equal(t, flag == "private:true,", stored)
+		require.True(t, stored)
 		require.Equal(t, stored, result.CreateUserContactMethod.Private)
 		// Existing owner consent gates apply to tests and verification for both
 		// flags, with no outgoing row or privacy mutation on denial.
 		for _, actor := range []string{"c9-peer", harness.DefaultGraphQLAdminUserID, "user-other"} {
-			for _, operation := range []string{fmt.Sprintf(`testContactMethod(id:%q)`, id), fmt.Sprintf(`sendContactMethodVerification(input:{contactMethodID:%q})`, id), fmt.Sprintf(`verifyContactMethod(input:{contactMethodID:%q,code:123456})`, id)} {
+			for _, operation := range []string{fmt.Sprintf(`updateUserContactMethod(input:{id:%q,name:"Rejected",private:false})`, id), fmt.Sprintf(`testContactMethod(id:%q)`, id), fmt.Sprintf(`sendContactMethodVerification(input:{contactMethodID:%q})`, id), fmt.Sprintf(`verifyContactMethod(input:{contactMethodID:%q,code:123456})`, id)} {
 				// Existing Admin verification authority is retained. Send Test
 				// remains owner-only, and arbitrary verification codes still fail.
 				if actor == harness.DefaultGraphQLAdminUserID && strings.HasPrefix(operation, "sendContactMethodVerification") {
@@ -181,6 +181,10 @@ func TestC9CreateDefaultsAndOwnerVerificationDelivery(t *testing.T) {
 				require.NotContains(t, fmt.Sprint(resp), "c9-owner-secret-token")
 			}
 		}
+		require.NotEmpty(t, c9Query(t, h, "user-a", fmt.Sprintf(`mutation{updateUserContactMethod(input:{id:%q,name:"Rejected",private:false})}`, id)).Errors)
+		var preserved bool
+		require.NoError(t, h.App().DB().QueryRow(`SELECT private AND name=$2 FROM user_contact_methods WHERE id=$1`, id, name).Scan(&preserved))
+		require.True(t, preserved)
 		var before int
 		require.NoError(t, h.App().DB().QueryRow(`SELECT count(*) FROM outgoing_messages WHERE contact_method_id=$1`, id).Scan(&before))
 		require.Zero(t, before)

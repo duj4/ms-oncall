@@ -75,7 +75,7 @@ var searchTemplate = template.Must(template.New("search").Funcs(search.Helpers()
 			AND {{if .FavoritesUserID}} fav.user_id = :favUserID{{else}}false{{end}}
 	WHERE true
  {{ if or .DestType (gt (len .DestArgs) 0) }}
-  {{if not .Internal}} AND (NOT ucm.private OR ucm.user_id = :PrivateOwnerID) {{end}}
+  {{if not .Internal}} AND ((NOT ucm.private AND ucm.type <> 'WEBHOOK' AND ucm.dest->>'Type' IS DISTINCT FROM 'builtin-webhook') OR ucm.user_id = :PrivateOwnerID) {{end}}
  {{end}}
  {{if .HasOrganization}} AND EXISTS(SELECT 1 FROM user_organization_assignments a JOIN normal_organizations n ON n.organization_id=a.effective_normal_organization_id WHERE a.user_id=usr.id AND a.effective_organization_id=:OrganizationID AND a.effective_normal_organization_id=:OrganizationID) {{end}}
 	{{if .Omit}}
