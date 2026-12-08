@@ -81,6 +81,11 @@ func (c *contactMethodUpdateTestConn) QueryContext(context.Context, string, []dr
 	}
 	return &contactMethodUpdateTestRows{values: []driver.Value{
 		destination,
+		nil,                     // directory_authority_version
+		nil,                     // directory_grant_home
+		nil,                     // directory_purpose
+		testOnlyContactMethodID, // directory_target_version
+		nil,                     // directory_verified_at
 		false,
 		true,
 		testOnlyContactMethodID,
@@ -107,8 +112,8 @@ type contactMethodUpdateTestRows struct {
 	done   bool
 }
 
-func (*contactMethodUpdateTestRows) Columns() []string { return make([]string, 12) }
-func (*contactMethodUpdateTestRows) Close() error      { return nil }
+func (r *contactMethodUpdateTestRows) Columns() []string { return make([]string, len(r.values)) }
+func (*contactMethodUpdateTestRows) Close() error        { return nil }
 
 func (r *contactMethodUpdateTestRows) Next(values []driver.Value) error {
 	if r.done {

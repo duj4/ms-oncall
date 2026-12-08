@@ -22,7 +22,7 @@ func TestIterator(t *testing.T) {
 			<prosody rate="slow">To close, press 6.</prosody>
 		</Say>
 		<Say>
-			<prosody rate="slow">To disable voice notifications to this number, press 1.</prosody>
+			<prosody rate="slow">To escalate, press 5.</prosody>
 		</Say>
 		<Say>
 			<prosody rate="slow">To repeat this message, press star.</prosody>
@@ -44,7 +44,7 @@ func TestIterator(t *testing.T) {
 	assert.Equal(t, &Say{Content: "\n\t\t\t<prosody rate=\"slow\">To close, press 6.</prosody>\n\t\t"}, i.Verb())
 
 	assert.True(t, i.Next())
-	assert.Equal(t, &Say{Content: "\n\t\t\t<prosody rate=\"slow\">To disable voice notifications to this number, press 1.</prosody>\n\t\t"}, i.Verb())
+	assert.Equal(t, &Say{Content: "\n\t\t\t<prosody rate=\"slow\">To escalate, press 5.</prosody>\n\t\t"}, i.Verb())
 
 	assert.True(t, i.Next())
 	assert.Equal(t, &Say{Content: "\n\t\t\t<prosody rate=\"slow\">To repeat this message, press star.</prosody>\n\t\t"}, i.Verb())

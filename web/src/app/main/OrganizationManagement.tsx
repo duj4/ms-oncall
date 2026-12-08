@@ -344,8 +344,17 @@ export default function OrganizationManagement({
     identity?.homeClassification === 'DEFAULT' && !identity.isPlatformAdmin
   const defaultLanding =
     identity?.homeClassification === 'DEFAULT' && !rootField
+  const directoryRoute = [
+    '/on-call-directory',
+    '/on-call-directory/platform',
+    '/on-call-directory/publication',
+  ].includes(path)
+  const scopedTarget = directoryRoute ? identity?.homeOrganization : target
   const scoped =
-    identity && target && !error && !minimalDefault && !defaultLanding
+    identity &&
+    scopedTarget &&
+    !minimalDefault &&
+    (directoryRoute || (!error && !defaultLanding))
   const controls = (
     <Box
       sx={{
@@ -396,7 +405,7 @@ export default function OrganizationManagement({
         <Alert severity='info'>Select a Normal organization to manage.</Alert>
       )}
       {rootID && !targetID && !error && <Spinner />}
-      {defaultLanding && target && !error && (
+      {defaultLanding && target && !error && !directoryRoute && (
         <Box>
           {Object.keys(roots).map((group) => (
             <Button
@@ -410,13 +419,23 @@ export default function OrganizationManagement({
           ))}
         </Box>
       )}
+      {defaultLanding && !directoryRoute && identity?.isPlatformAdmin && (
+        <Box>
+          <Button onClick={() => navigate('/on-call-directory')}>
+            On-Call Directory
+          </Button>
+          <Button onClick={() => navigate('/on-call-directory/platform')}>
+            Directory platform settings
+          </Button>
+        </Box>
+      )}
       {scoped && (
         <ScopedClients
-          key={authorityKey + ':' + target.id}
+          key={authorityKey + ':' + scopedTarget.id}
           scope={{
             identity,
-            target,
-            foreign: identity.homeOrganization.id !== target.id,
+            target: scopedTarget,
+            foreign: identity.homeOrganization.id !== scopedTarget.id,
             canCreate: identity.isPlatformAdmin
               ? identity.canCreateGlobalRoots
               : identity.homeOrgRole === 'ORG_ADMIN',

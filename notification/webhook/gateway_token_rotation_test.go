@@ -2005,6 +2005,11 @@ func (conn *gatewayRotationStoreTestConn) QueryContext(
 	}
 	return &gatewayRotationStoreTestRows{values: []driver.Value{
 		append([]byte(nil), conn.destJSON...),
+		nil, // directory_authority_version
+		nil, // directory_grant_home
+		nil, // directory_purpose
+		testOnlyGatewayCASContactMethodID.String(), // directory_target_version
+		nil, // directory_verified_at
 		false,
 		true,
 		testOnlyGatewayCASContactMethodID.String(),
@@ -2087,7 +2092,9 @@ type gatewayRotationStoreTestRows struct {
 
 func (*gatewayRotationStoreTestRows) Columns() []string {
 	return []string{
-		"dest", "disabled", "enable_status_updates", "id", "last_test_verify_at", "metadata",
+		"dest", "directory_authority_version", "directory_grant_home", "directory_purpose",
+		"directory_target_version", "directory_verified_at",
+		"disabled", "enable_status_updates", "id", "last_test_verify_at", "metadata",
 		"name", "pending", "private", "type", "user_id", "value",
 	}
 }

@@ -255,7 +255,13 @@ func (m *Mutation) UpdateUserContactMethod(ctx context.Context, input graphql2.U
 			}
 			cm.Name = *input.Name
 		}
+		var directoryWithdrawn bool
 		if input.Private != nil {
+			if *input.Private && !cm.Private {
+				if err := tx.QueryRowContext(ctx, "SELECT directory_purpose IS NOT NULL FROM user_contact_methods WHERE id=$1", cm.ID).Scan(&directoryWithdrawn); err != nil {
+					return err
+				}
+			}
 			cm.Private = *input.Private
 		}
 
@@ -265,6 +271,9 @@ func (m *Mutation) UpdateUserContactMethod(ctx context.Context, input graphql2.U
 
 		if err := m.CMStore.Update(ctx, tx, cm, org); err != nil {
 			return err
+		}
+		if directoryWithdrawn {
+			return productaudit.Committed(ctx, tx, productaudit.DirectoryContactPrivate, productaudit.CorrelationFor(ctx), identity)
 		}
 		return nil
 	})

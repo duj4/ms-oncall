@@ -217,6 +217,27 @@ export interface ConfigValueInput {
   value: string
 }
 
+export interface ContactDirectoryPublication {
+  availablePurposes: ContactDirectoryPurpose[]
+  contactMethodID: string
+  purpose?: null | ContactDirectoryPurpose
+  reason?: null | string
+  state: ContactDirectoryState
+}
+
+export type ContactDirectoryPurpose =
+  | 'office_phone'
+  | 'on_call_phone'
+  | 'work_email'
+  | 'work_mobile'
+
+export type ContactDirectoryState =
+  | 'ineligible'
+  | 'not_published'
+  | 'published'
+  | 'reconfirmation_required'
+  | 'temporarily_hidden'
+
 export type ContactMethodType =
   | 'EMAIL'
   | 'SLACK_DM'
@@ -961,6 +982,10 @@ export interface Mutation {
   setFavorite: boolean
   setIntegrationKeyExpiryRecipients: IntegrationKeyExpiryRecipients
   setLabel: boolean
+  setMyContactDirectoryPublication: ContactDirectoryPublication
+  setOnCallDirectoryOrganizationEnabled: boolean
+  setOnCallDirectoryPlatformSettings: OnCallDirectoryPlatformSettings
+  setOnCallDirectorySchedules: boolean
   setScheduleOnCallNotificationRules: boolean
   setSystemLimits: boolean
   setTemporarySchedule: boolean
@@ -1000,6 +1025,72 @@ export interface NotificationState {
 }
 
 export type NotificationStatus = 'ERROR' | 'OK' | 'WARN'
+
+export interface OnCallDirectory {
+  asOf: string
+  localDate: string
+  nextCursor?: null | string
+  nextDay: string
+  organization: OnCallDirectoryOrganization
+  people: OnCallDirectoryPerson[]
+  timeZone: string
+}
+
+export interface OnCallDirectoryAccess {
+  enabled: boolean
+  manageContacts: boolean
+  manageHome: boolean
+  managePlatform: boolean
+}
+
+export interface OnCallDirectoryContact {
+  address: string
+  label: string
+  purpose: ContactDirectoryPurpose
+}
+
+export interface OnCallDirectoryInterval {
+  end?: null | string
+  onCallNow: boolean
+  start: string
+  startConfirmed: boolean
+}
+
+export interface OnCallDirectoryOrganization {
+  displayName: string
+  locator: string
+}
+
+export interface OnCallDirectoryOrganizationSettings {
+  enabled: boolean
+  platformEnabled: boolean
+  schedules: OnCallDirectoryScheduleSelection[]
+}
+
+export interface OnCallDirectoryOrganizations {
+  nextCursor?: null | string
+  organizations: OnCallDirectoryOrganization[]
+}
+
+export interface OnCallDirectoryPerson {
+  contacts: OnCallDirectoryContact[]
+  displayKey: string
+  displayName: string
+  intervals: OnCallDirectoryInterval[]
+  onCallNow: boolean
+}
+
+export interface OnCallDirectoryPlatformSettings {
+  allowedWorkDomains: string[]
+  enabled: boolean
+  revision: number
+}
+
+export interface OnCallDirectoryScheduleSelection {
+  id: string
+  name: string
+  published: boolean
+}
 
 export interface OnCallJSONEffect {
   change: string
@@ -1143,6 +1234,12 @@ export interface Query {
   memberPersonalKeys: MemberPersonalKey[]
   messageLogs: MessageLogConnection
   messageStatusHistory: MessageStatusHistory[]
+  myContactDirectoryPublications: ContactDirectoryPublication[]
+  onCallDirectory: OnCallDirectory
+  onCallDirectoryAccess: OnCallDirectoryAccess
+  onCallDirectoryOrganizationSettings: OnCallDirectoryOrganizationSettings
+  onCallDirectoryOrganizations: OnCallDirectoryOrganizations
+  onCallDirectoryPlatformSettings: OnCallDirectoryPlatformSettings
   personalKey?: null | PersonalKey
   personalKeys: PersonalKey[]
   phoneNumberInfo?: null | PhoneNumberInfo

@@ -1,0 +1,104 @@
+extend type Query {
+  onCallDirectoryAccess: OnCallDirectoryAccess!
+  onCallDirectoryOrganizations(search: String!, first: Int = 25, after: String): OnCallDirectoryOrganizations!
+  onCallDirectory(locator: ID!, first: Int = 25, after: String): OnCallDirectory!
+  onCallDirectoryPlatformSettings: OnCallDirectoryPlatformSettings!
+  onCallDirectoryOrganizationSettings: OnCallDirectoryOrganizationSettings!
+  myContactDirectoryPublications: [ContactDirectoryPublication!]!
+}
+
+extend type Mutation {
+  setOnCallDirectoryPlatformSettings(enabled: Boolean!, allowedWorkDomains: [String!]!): OnCallDirectoryPlatformSettings!
+  setOnCallDirectoryOrganizationEnabled(enabled: Boolean!): Boolean!
+  setOnCallDirectorySchedules(scheduleIDs: [ID!]!): Boolean!
+  setMyContactDirectoryPublication(contactMethodID: ID!, purpose: ContactDirectoryPurpose): ContactDirectoryPublication!
+}
+
+enum ContactDirectoryPurpose {
+  office_phone
+  work_mobile
+  on_call_phone
+  work_email
+}
+
+enum ContactDirectoryState {
+  published
+  not_published
+  ineligible
+  temporarily_hidden
+  reconfirmation_required
+}
+
+type OnCallDirectoryAccess {
+  enabled: Boolean!
+  managePlatform: Boolean!
+  manageHome: Boolean!
+  manageContacts: Boolean!
+}
+
+type OnCallDirectoryPlatformSettings {
+  enabled: Boolean!
+  allowedWorkDomains: [String!]!
+  revision: Int!
+}
+
+type OnCallDirectoryOrganizationSettings {
+  platformEnabled: Boolean!
+  enabled: Boolean!
+  schedules: [OnCallDirectoryScheduleSelection!]!
+}
+
+type OnCallDirectoryScheduleSelection {
+  id: ID!
+  name: String!
+  published: Boolean!
+}
+
+type ContactDirectoryPublication {
+  contactMethodID: ID!
+  purpose: ContactDirectoryPurpose
+  availablePurposes: [ContactDirectoryPurpose!]!
+  state: ContactDirectoryState!
+  reason: String
+}
+
+type OnCallDirectoryOrganization {
+  locator: ID!
+  displayName: String!
+}
+
+type OnCallDirectoryOrganizations {
+  organizations: [OnCallDirectoryOrganization!]!
+  nextCursor: String
+}
+
+type OnCallDirectory {
+  organization: OnCallDirectoryOrganization!
+  timeZone: String!
+  localDate: String!
+  asOf: String!
+  nextDay: String!
+  people: [OnCallDirectoryPerson!]!
+  nextCursor: String
+}
+
+type OnCallDirectoryPerson {
+  displayKey: ID!
+  displayName: String!
+  onCallNow: Boolean!
+  intervals: [OnCallDirectoryInterval!]!
+  contacts: [OnCallDirectoryContact!]!
+}
+
+type OnCallDirectoryInterval {
+  start: String!
+  end: String
+  startConfirmed: Boolean!
+  onCallNow: Boolean!
+}
+
+type OnCallDirectoryContact {
+  purpose: ContactDirectoryPurpose!
+  label: String!
+  address: String!
+}

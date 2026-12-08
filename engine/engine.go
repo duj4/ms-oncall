@@ -28,6 +28,7 @@ import (
 	"github.com/target/goalert/expflag"
 	"github.com/target/goalert/gadb"
 	"github.com/target/goalert/notification"
+	"github.com/target/goalert/notification/twilio"
 	"github.com/target/goalert/permission"
 	"github.com/target/goalert/user"
 	"github.com/target/goalert/util/log"
@@ -519,9 +520,12 @@ func (p *Engine) Start(ctx context.Context, d gadb.DestV1) error {
 	return err
 }
 
-// Stop will disable all associated contact methods of `value` with type `t`. This should
-// be invoked if a user, for example, responds with `STOP` via SMS.
+// Stop processes a provider opt-out for the supplied destination.
 func (p *Engine) Stop(ctx context.Context, d gadb.DestV1) error {
+	if d.Type == twilio.DestTypeTwilioVoice {
+		return errors.New("Twilio voice does not support notification opt-out")
+	}
+
 	var err error
 	permission.SudoContext(ctx, func(ctx context.Context) {
 		err = p.cfg.ContactMethodStore.DisableByDest(ctx, p.b.db, d)

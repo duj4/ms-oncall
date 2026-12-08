@@ -63,6 +63,16 @@ const (
 )
 
 const (
+	DirectoryPlatform         Operation = "on_call_directory.platform_update"
+	DirectoryOrganization     Operation = "on_call_directory.organization_update"
+	DirectorySchedulePublish  Operation = "on_call_directory.schedule_publish"
+	DirectoryScheduleWithdraw Operation = "on_call_directory.schedule_withdraw"
+	DirectoryContactPublish   Operation = "on_call_directory.contact_publish"
+	DirectoryContactWithdraw  Operation = "on_call_directory.contact_withdraw"
+	DirectoryContactPrivate   Operation = "on_call_directory.contact_private"
+)
+
+const (
 	OrganizationExpiryRecipientsUpdate Operation = "organization.expiry_recipients.update"
 	ServiceExpiryRecipientsUpdate      Operation = "service.expiry_recipients.update"
 )

@@ -229,7 +229,8 @@ func productAuditDiagnosticField(name string) bool {
 		"createIntegrationKey", "createPersonalKey", "revokePersonalKey", "createUser", "updateUser", "createBasicAuth", "updateBasicAuth", "addAuthSubject",
 		"createUserContactMethod", "updateUserContactMethod", "createUserNotificationRule", "sendContactMethodVerification",
 		"verifyContactMethod", "testContactMethod", "createUserOverride", "updateUserOverride",
-		"setFavorite", "setConfig", "setSystemLimits", "setIntegrationKeyExpiryRecipients":
+		"setFavorite", "setConfig", "setSystemLimits", "setIntegrationKeyExpiryRecipients",
+		"setOnCallDirectoryPlatformSettings", "setOnCallDirectoryOrganizationEnabled", "setOnCallDirectorySchedules", "setMyContactDirectoryPublication":
 		return true
 	default:
 		return false

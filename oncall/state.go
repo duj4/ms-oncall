@@ -1,6 +1,7 @@
 package oncall
 
 import (
+	"slices"
 	"sort"
 	"time"
 
@@ -100,7 +101,18 @@ func (s *state) CalculateShifts(start, end time.Time) []Shift {
 		tiStart = s.now.Truncate(time.Minute)
 	}
 	historyCutoff := s.now.Truncate(time.Minute).Add(time.Minute)
-	t := NewTimeIterator(tiStart, end, time.Minute)
+	return s.calculateShifts(NewTimeIterator(tiStart, end, time.Minute), start, historyCutoff)
+}
+
+// Forecast uses the same rules, rotations, overrides and temporary schedules as
+// Calendar, with the instant precision of the PostgreSQL source. It never uses
+// the materialized Calendar history as a forecast.
+func (s *state) forecast(start, end time.Time) []Shift {
+	shifts := s.calculateShifts(newTimeIterator(start, end, time.Microsecond, time.Microsecond), start, time.Time{})
+	return slices.DeleteFunc(shifts, func(s Shift) bool { return !s.Start.Before(s.End) })
+}
+
+func (s *state) calculateShifts(t *TimeIterator, start, historyCutoff time.Time) []Shift {
 	defer t.Close()
 
 	hist := t.NewUserCalculator()
@@ -129,7 +141,7 @@ func (s *state) CalculateShifts(start, end time.Time) []Shift {
 		for id := range stillOnCall {
 			delete(stillOnCall, id)
 		}
-		now := time.Unix(t.Unix(), 0)
+		now := t.Time()
 		for _, id := range userIDs {
 			stillOnCall[id] = true
 			if isOnCall[id] != nil {
@@ -156,7 +168,7 @@ func (s *state) CalculateShifts(start, end time.Time) []Shift {
 	}
 
 	for t.Next() {
-		if time.Unix(t.Unix(), 0).Before(historyCutoff) {
+		if t.Time().Before(historyCutoff) {
 			// use history if in the past
 			setOnCall(hist.ActiveUsers())
 			continue
@@ -175,7 +187,7 @@ func (s *state) CalculateShifts(start, end time.Time) []Shift {
 	// remaining shifts are truncated
 	for _, s := range isOnCall {
 		s.Truncated = true
-		s.End = time.Unix(t.Unix(), 0)
+		s.End = t.Time()
 		shifts = append(shifts, *s)
 	}
 

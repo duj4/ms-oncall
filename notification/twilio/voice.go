@@ -44,15 +44,11 @@ const (
 	CallTypeAlertStatus = CallType("alert-status")
 	CallTypeTest        = CallType("test")
 	CallTypeVerify      = CallType("verify")
-	CallTypeStop        = CallType("stop")
 
 	// Possible keys pressed from the Menu mapped to their actions.
 	digitAck      = "4"
 	digitClose    = "6"
-	digitStop     = "1"
-	digitGoBack   = "1"
 	digitRepeat   = "*"
-	digitConfirm  = "3"
 	digitOldAck   = "8"
 	digitOldClose = "9"
 	digitEscalate = "5"
@@ -134,16 +130,15 @@ func (v *Voice) ServeCall(w http.ResponseWriter, req *http.Request) {
 		v.ServeAlertStatus(w, req)
 	case CallTypeTest:
 		v.ServeTest(w, req)
-	case CallTypeStop:
-		v.ServeStop(w, req)
 	case CallTypeVerify:
 		v.ServeVerify(w, req)
-	default:
-		_, call, _ := v.getCall(w, req)
-		if !call.Outbound {
+	case "":
+		if req.FormValue("Direction") != "outbound-api" {
 			v.ServeInbound(w, req)
 			return
 		}
+		http.NotFound(w, req)
+	default:
 		http.NotFound(w, req)
 	}
 }
@@ -265,11 +260,9 @@ func (v *Voice) ServeStatusCallback(w http.ResponseWriter, req *http.Request) {
 }
 
 type call struct {
-	Number     string
 	SID        string
 	Digits     string
 	RetryCount int
-	Outbound   bool
 	Q          url.Values
 
 	// Embedded query fields
@@ -304,42 +297,6 @@ func doDeadline(ctx context.Context, fn func() error) error {
 	case <-t.C:
 		close(timeoutCh)
 		return errVoiceTimeout
-	}
-}
-
-func (v *Voice) ServeStop(w http.ResponseWriter, req *http.Request) {
-	if disabled(w, req) {
-		return
-	}
-	ctx, call, errResp := v.getCall(w, req)
-	if call == nil {
-		return
-	}
-
-	resp := newTwiMLResponse(ctx, w)
-	switch call.Digits {
-	default:
-		resp.SayUnknownDigit()
-		fallthrough
-	case "", digitRepeat:
-		resp.AddOptions(optionConfirmStop, optionCancel)
-		resp.Gather(v.callbackURL(ctx, call.Q, CallTypeStop))
-		return
-	case digitConfirm:
-		err := doDeadline(ctx, func() error {
-			return v.r.Stop(ctx, NewVoiceDest(call.Number))
-		})
-
-		if errResp(false, errors.Wrap(err, "process STOP response"), "") {
-			return
-		}
-
-		resp.Say("Unenrolled.")
-		resp.Hangup()
-		return
-	case digitGoBack: // Go back to main menu
-		resp.Redirect(v.callbackURL(ctx, call.Q, CallType(call.Q.Get("previous"))))
-		return
 	}
 }
 
@@ -419,11 +376,9 @@ func (v *Voice) getCall(w http.ResponseWriter, req *http.Request) (context.Conte
 	}
 
 	return ctx, &call{
-		Number:     phoneNumber,
 		SID:        callSID,
 		RetryCount: retryCount,
 		Digits:     digits,
-		Outbound:   isOutbound,
 		Q:          q,
 
 		msgID:        msgID,
@@ -448,12 +403,7 @@ func (v *Voice) ServeTest(w http.ResponseWriter, req *http.Request) {
 		fallthrough
 	case "", digitRepeat:
 		resp.Say(call.msgBody)
-		resp.AddOptions(optionStop)
 		resp.Gather(v.callbackURL(ctx, call.Q, CallTypeTest))
-		return
-	case digitStop:
-		call.Q.Set("previous", string(CallTypeTest))
-		resp.Redirect(v.callbackURL(ctx, call.Q, CallTypeStop))
 		return
 	}
 }
@@ -495,12 +445,7 @@ func (v *Voice) ServeAlertStatus(w http.ResponseWriter, req *http.Request) {
 		fallthrough
 	case "", digitRepeat:
 		resp.Say(call.msgBody)
-		resp.AddOptions(optionStop)
 		resp.Gather(v.callbackURL(ctx, call.Q, CallTypeAlertStatus))
-		return
-	case digitStop:
-		call.Q.Set("previous", string(CallTypeAlertStatus))
-		resp.Redirect(v.callbackURL(ctx, call.Q, CallTypeStop))
 		return
 	}
 }
@@ -524,12 +469,7 @@ func (v *Voice) ServeInbound(w http.ResponseWriter, req *http.Request) {
 	case "", digitRepeat:
 		resp.Sayf("Hello! This is %s. ", cfg.ApplicationName())
 		resp.Say("Please use the application dashboard to manage alerts.")
-		resp.AddOptions(optionStop)
 		resp.Gather(v.callbackURL(ctx, call.Q, ""))
-		return
-	case digitStop:
-		call.Q.Set("previous", "")
-		resp.Redirect(v.callbackURL(ctx, call.Q, CallTypeStop))
 		return
 	}
 }
@@ -565,13 +505,7 @@ func (v *Voice) ServeAlert(w http.ResponseWriter, req *http.Request) {
 		} else {
 			resp.AddOptions(optionAck, optionEscalate, optionClose)
 		}
-		resp.AddOptions(optionStop)
 		resp.Gather(v.callbackURL(ctx, call.Q, CallTypeAlert))
-		return
-
-	case digitStop:
-		call.Q.Set("previous", string(CallTypeAlert))
-		resp.Redirect(v.callbackURL(ctx, call.Q, CallTypeStop))
 		return
 
 	case digitAck, digitClose, digitEscalate: // Acknowledge , Escalate and Close cases

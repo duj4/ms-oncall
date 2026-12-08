@@ -38,30 +38,6 @@ func TestTwiMLResponse(t *testing.T) {
 </Response>`, string(data))
 	})
 
-	t.Run("redirect", func(t *testing.T) {
-		var mockConfig config.Config
-		mockConfig.Twilio.VoiceLanguage = "en-US"
-		ctx := mockConfig.Context(context.Background())
-		rec := httptest.NewRecorder()
-
-		r := newTwiMLResponse(ctx, rec)
-		r.Say("Hello")
-		r.Redirect("http://example.com")
-
-		resp := rec.Result()
-		assert.Equal(t, http.StatusOK, resp.StatusCode)
-		assert.Contains(t, resp.Header.Get("Content-Type"), "application/xml")
-		data, err := io.ReadAll(resp.Body)
-		assert.NoError(t, err)
-		assert.Equal(t, `<?xml version="1.0" encoding="UTF-8"?>
-<Response>
-	<Say language="en-US">
-		<prosody rate="slow">Hello</prosody>
-	</Say>
-	<Redirect>http://example.com</Redirect>
-</Response>`, string(data))
-	})
-
 	t.Run("redirect-pause", func(t *testing.T) {
 		var mockConfig config.Config
 		mockConfig.Twilio.VoiceName = "Polly.Joanna-Neural"

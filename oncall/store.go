@@ -84,7 +84,7 @@ func NewStore(ctx context.Context, db *sql.DB, ruleStore *rule.Store, schedStore
 			from user_overrides
 			where
 				tgt_schedule_id = $1 and
-				end_time > now() and
+				(NOT $4::boolean OR end_time > now()) and
 				($2, $3) OVERLAPS(start_time, end_time)
 		`),
 
@@ -268,9 +268,30 @@ func (s *Store) HistoryBySchedule(ctx context.Context, scheduleID string, start,
 	}
 	defer sqlutil.Rollback(ctx, "oncall: fetch schedule history", tx)
 
+	timeline, err := s.loadScheduleTimeline(ctx, tx, scheduleID, start, end, true)
+	if err != nil {
+		return nil, err
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, errors.Wrap(err, "commit tx")
+	}
+	return timeline.CalculateShifts(start, end), nil
+}
+
+// DirectoryForecast uses the shared Calendar inputs in the caller's fixed
+// snapshot and calculates future intervals using exact source boundaries.
+func (s *Store) DirectoryForecast(ctx context.Context, tx *sql.Tx, scheduleID string, dayStart, end time.Time) ([]Shift, error) {
+	timeline, err := s.loadScheduleTimeline(ctx, tx, scheduleID, dayStart, end, false)
+	if err != nil {
+		return nil, err
+	}
+	return timeline.forecast(dayStart, end), nil
+}
+
+func (s *Store) loadScheduleTimeline(ctx context.Context, tx *sql.Tx, scheduleID string, start, end time.Time, historical bool) (*state, error) {
 	var schedTZ string
 	var now time.Time
-	err = tx.StmtContext(ctx, s.schedTZ).QueryRowContext(ctx, scheduleID).Scan(&schedTZ, &now)
+	err := tx.StmtContext(ctx, s.schedTZ).QueryRowContext(ctx, scheduleID).Scan(&schedTZ, &now)
 	if err != nil {
 		return nil, errors.Wrap(err, "lookup schedule time zone")
 	}
@@ -298,6 +319,10 @@ func (s *Store) HistoryBySchedule(ctx context.Context, scheduleID string, start,
 		rotIDs = append(rotIDs, rot.ID)
 	}
 
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+
 	rows, err = tx.StmtContext(ctx, s.rotParts).QueryContext(ctx, sqlutil.UUIDArray(rotIDs))
 	if err != nil {
 		return nil, errors.Wrap(err, "lookup rotation participants")
@@ -309,7 +334,15 @@ func (s *Store) HistoryBySchedule(ctx context.Context, scheduleID string, start,
 		if err != nil {
 			return nil, errors.Wrap(err, "scan rotation participant info")
 		}
-		rots[rotID].Users = append(rots[rotID].Users, userID)
+		rot := rots[rotID]
+		if !historical && len(rot.Users) >= 256 {
+			return nil, errors.New("directory rotation participant limit exceeded")
+		}
+		rot.Users = append(rot.Users, userID)
+	}
+
+	if err := rows.Err(); err != nil {
+		return nil, err
 	}
 
 	rawRules, err := s.ruleStore.FindAllTx(ctx, tx, scheduleID)
@@ -317,11 +350,17 @@ func (s *Store) HistoryBySchedule(ctx context.Context, scheduleID string, start,
 		return nil, errors.Wrap(err, "lookup schedule rules")
 	}
 
+	if !historical && len(rawRules) > 128 {
+		return nil, errors.New("directory schedule rule limit exceeded")
+	}
 	var rules []ResolvedRule
 	for _, r := range rawRules {
 		if r.Target.TargetType() == assignment.TargetTypeRotation {
 			rotation := rots[r.Target.TargetID()]
 			if rotation == nil {
+				if !historical {
+					return nil, errors.New("directory rotation source unavailable")
+				}
 				continue
 			}
 			rules = append(rules, ResolvedRule{
@@ -333,24 +372,26 @@ func (s *Store) HistoryBySchedule(ctx context.Context, scheduleID string, start,
 		}
 	}
 
-	rows, err = tx.StmtContext(ctx, s.schedOnCall).QueryContext(ctx, scheduleID, start, end)
-	if err != nil {
-		return nil, errors.Wrap(err, "lookup on-call history")
-	}
-	defer rows.Close()
 	var userHistory []Shift
-	for rows.Next() {
-		var s Shift
-		var end sqlutil.NullTime
-		err = rows.Scan(&s.UserID, &s.Start, &end)
+	if historical {
+		rows, err = tx.StmtContext(ctx, s.schedOnCall).QueryContext(ctx, scheduleID, start, end)
 		if err != nil {
-			return nil, errors.Wrap(err, "scan on-call history info")
+			return nil, errors.Wrap(err, "lookup on-call history")
 		}
-		s.End = end.Time
-		userHistory = append(userHistory, s)
+		defer rows.Close()
+		for rows.Next() {
+			var s Shift
+			var end sqlutil.NullTime
+			err = rows.Scan(&s.UserID, &s.Start, &end)
+			if err != nil {
+				return nil, errors.Wrap(err, "scan on-call history info")
+			}
+			s.End = end.Time
+			userHistory = append(userHistory, s)
+		}
 	}
 
-	rows, err = tx.StmtContext(ctx, s.schedOverrides).QueryContext(ctx, scheduleID, start, end)
+	rows, err = tx.StmtContext(ctx, s.schedOverrides).QueryContext(ctx, scheduleID, start, end, historical)
 	if err != nil {
 		return nil, errors.Wrap(err, "lookup overrides")
 	}
@@ -365,34 +406,32 @@ func (s *Store) HistoryBySchedule(ctx context.Context, scheduleID string, start,
 		}
 		ov.AddUserID = add.String
 		ov.RemoveUserID = rem.String
+		if !historical && len(overrides) >= 256 {
+			return nil, errors.New("directory override limit exceeded")
+		}
 		overrides = append(overrides, ov)
 	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+
 	id, err := uuid.Parse(scheduleID)
 	if err != nil {
 		return nil, errors.Wrap(err, "parse schedule ID")
 	}
-	tempScheds, err := s.schedStore.TemporarySchedules(ctx, tx, id)
+	var tempScheds []schedule.TemporarySchedule
+	if historical {
+		tempScheds, err = s.schedStore.TemporarySchedules(ctx, tx, id)
+	} else {
+		tempScheds, err = s.schedStore.TemporarySchedulesInSnapshot(ctx, tx, id, start, end)
+	}
 	if err != nil {
 		return nil, errors.Wrap(err, "lookup temporary schedules")
 	}
 
-	err = tx.Commit()
-	if err != nil {
-		// Can't use the data we read (e.g. serialization error)
-		return nil, errors.Wrap(err, "commit tx")
-	}
 	tz, err := util.LoadLocation(schedTZ)
 	if err != nil {
 		return nil, errors.Wrap(err, "load time zone info")
 	}
-	st := state{
-		rules:      rules,
-		overrides:  overrides,
-		history:    userHistory,
-		now:        now,
-		loc:        tz,
-		tempScheds: tempScheds,
-	}
-
-	return st.CalculateShifts(start, end), nil
+	return &state{rules: rules, overrides: overrides, history: userHistory, now: now, loc: tz, tempScheds: tempScheds}, nil
 }
