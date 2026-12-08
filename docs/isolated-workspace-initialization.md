@@ -171,3 +171,49 @@ Collect an independent checkout END using its own original scope and compare all
 change evidence with the admitted delta. Keep the raw comparison and the policy
 classification. A Level A event or mandatory STOP ends technical work and keeps
 the original evidence available for Coordinator disposition.
+
+## Final checkout verification
+
+After the admission window and all authorized work, finish the validation
+processes and confirm that nothing is still writing to the checkout. If one
+or more changes are uncommitted, stage the approved files and record the
+approved staged Tree before freezing. The working files must match that Tree.
+The expected Git identities come from the approved work and review evidence.
+
+Use the versioned Core tool from a reviewed source for Developer, Reviewer,
+Replay, and Project checkouts. Pass a fresh evidence directory outside the
+checkout and inside the approved task workspace. Keep the Collector pin and
+the task's formal Preservation windows in effect.
+
+```sh
+python3 -B "$reviewed_core/devtools/preservation/verify_checkout_end.py" freeze \
+  --checkout "$checkout" --evidence "$checkout_end" \
+  --collector "$approved_collector" --quiesced \
+  --ref "$expected_head_ref" --head "$expected_commit" \
+  --head-tree "$expected_commit_tree" --staged-tree "$expected_staged_tree"
+```
+
+Omit `--staged-tree` when the expected staged Tree equals the committed Tree.
+Use a full `refs/heads/...` name for a branch or `HEAD` for a detached checkout.
+Use a full independent checkout with a local object store and a current Index.
+The verifier expects standard Git checkout file permissions (0644 or 0755),
+allows tracked symlinks, and requires an empty untracked and ignored set.
+
+The verifier captures the Index and filesystem before Git, runs its fixed Git
+checks with a disposable Index, and saves the actual canonical Index again.
+It binds the raw files, metadata, filesystem and command results to a receipt.
+Retain the foreground command's exit status and output. It prints a receipt
+hash after the last non-Git confirmation, which runs after the proposed seal
+is persisted. A HOLD invalidates the proposal and preserves the evidence.
+
+Check the prior seal and live Index at the start of the next INIT-B.
+
+```sh
+python3 -B "$reviewed_core/devtools/preservation/verify_checkout_end.py" verify-index \
+  --checkout "$checkout" --evidence "$checkout_end" \
+  --receipt-sha256 "$validated_receipt_sha256"
+```
+
+Use the hash from the successful foreground freeze result. Also collect the
+new window's full preservation baseline. Keep the existing END evidence when
+a later authorized operation needs a new window.
