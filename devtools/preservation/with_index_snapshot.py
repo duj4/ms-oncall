@@ -16,6 +16,7 @@ still governs the repository.
 """
 
 import argparse
+from contextlib import contextmanager
 import os
 from pathlib import Path
 import stat
@@ -86,17 +87,8 @@ def wait_for_command(command, env):
     return result if result >= 0 else 128 - result
 
 
-def run(command):
-    if any(name in os.environ for name in GIT_LAYOUT_ENV):
-        raise RuntimeError("unset Git layout overrides before taking an Index snapshot")
-
-    repo = Path.cwd()
-    gitdir = repo / ".git"
-    if (not gitdir.is_dir() or gitdir.is_symlink()
-            or os.path.lexists(gitdir / "commondir")):
-        raise RuntimeError("run from the root of an isolated, full checkout")
-    require_full_index(gitdir)
-
+@contextmanager
+def temporary_index(repo, data):
     temp_root = Path(os.environ.get("TMPDIR", ""))
     if not temp_root.is_absolute():
         raise RuntimeError("set TMPDIR to the approved absolute temporary directory")
@@ -111,11 +103,9 @@ def run(command):
     except ValueError:
         raise RuntimeError("invalid GIT_CONFIG_COUNT") from None
 
-    live = gitdir / "index"
-    original = read_index(live)
     with tempfile.TemporaryDirectory(prefix="git-index-snapshot-", dir=temp_root) as scratch:
         private = Path(scratch) / "index"
-        private.write_bytes(original[1])
+        private.write_bytes(data)
         env = {
             **os.environ,
             "GIT_INDEX_FILE": str(private),
@@ -124,6 +114,23 @@ def run(command):
             f"GIT_CONFIG_KEY_{config_count}": "core.splitIndex",
             f"GIT_CONFIG_VALUE_{config_count}": "false",
         }
+        yield private, env
+
+
+def run(command):
+    if any(name in os.environ for name in GIT_LAYOUT_ENV):
+        raise RuntimeError("unset Git layout overrides before taking an Index snapshot")
+
+    repo = Path.cwd()
+    gitdir = repo / ".git"
+    if (not gitdir.is_dir() or gitdir.is_symlink()
+            or os.path.lexists(gitdir / "commondir")):
+        raise RuntimeError("run from the root of an isolated, full checkout")
+    require_full_index(gitdir)
+
+    live = gitdir / "index"
+    original = read_index(live)
+    with temporary_index(repo, original[1]) as (_, env):
         try:
             return wait_for_command(command, env)
         finally:
