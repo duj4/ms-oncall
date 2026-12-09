@@ -30,11 +30,8 @@ const (
 	// SourceTypeGQLAPIKey is set when a context is authorized for use of the GraphQL API.
 	SourceTypeGQLAPIKey
 
-	// SourceTypeUIK is set when a context is authorized for use of a universal integration key.
-	SourceTypeUIK
-
 	// SourceTypePersonalKey identifies an admitted Personal GraphQL API Key.
-	SourceTypePersonalKey
+	SourceTypePersonalKey SourceType = 9
 )
 
 // SourceInfo provides information about the source of a context's authorization.

@@ -149,14 +149,13 @@ func (c ikIdentityConn) QueryContext(_ context.Context, query string, args []dri
 	if strings.Contains(q, "-- name: IntKeyFindOne") || strings.Contains(q, "-- name: IntKeyFindByService") || strings.HasPrefix(q, "SELECT k.id, k.name, k.type, k.service_id, k.external_system_name") {
 		r := rows("id", "name", "type", "service_id", "external_system_name")
 		one := strings.Contains(q, "-- name: IntKeyFindOne")
-		foreignList := strings.HasPrefix(q, "SELECT k.id,")
 		for _, k := range f.keys {
 			match := k.serviceID == arg(0)
 			if one {
 				match = k.id == arg(0)
 			}
 			org, ok := f.services[k.serviceID]
-			if !match || !ok || len(args) < 2 || org.String() != arg(1) || (foreignList && k.kind == integrationkey.TypeUniversal) {
+			if !match || !ok || len(args) < 2 || org.String() != arg(1) {
 				continue
 			}
 			var ext driver.Value
@@ -187,7 +186,7 @@ func ikIdentityHarness(t *testing.T, role organization.OrganizationRole, pa bool
 	t.Cleanup(func() { require.NoError(t, db.Close()) })
 	store, err := service.NewStore(ctx, db)
 	require.NoError(t, err)
-	return ctx, &App{DB: db, IntKeyStore: integrationkey.NewStore(ctx, db, nil, nil, nil), ServiceStore: store}, f, admission
+	return ctx, &App{DB: db, IntKeyStore: integrationkey.NewStore(db), ServiceStore: store}, f, admission
 }
 func (k ikIdentityRecord) parent() *integrationkey.IntegrationKey {
 	return &integrationkey.IntegrationKey{ID: k.id, ServiceID: k.serviceID, Type: k.kind}
@@ -206,7 +205,7 @@ func ikIdentityDenied(t *testing.T, got string, err error, private ...string) {
 func TestIntegrationKeyAuditResourceIDAuthority(t *testing.T) {
 	for _, role := range []organization.OrganizationRole{organization.OrganizationRoleMember, organization.OrganizationRoleAdmin} {
 		for _, pa := range []bool{false, true} {
-			for _, kind := range []integrationkey.Type{integrationkey.TypeGeneric, integrationkey.TypeGrafana, integrationkey.TypeSite24x7, integrationkey.TypePrometheusAlertmanager, integrationkey.TypeEmail, integrationkey.TypeUniversal} {
+			for _, kind := range []integrationkey.Type{integrationkey.TypeGeneric, integrationkey.TypeGrafana, integrationkey.TypeSite24x7, integrationkey.TypePrometheusAlertmanager, integrationkey.TypeEmail} {
 				for _, foreign := range []bool{false, true} {
 					t.Run(fmt.Sprintf("%s/PA=%t/%s/foreign=%t", role, pa, kind, foreign), func(t *testing.T) {
 						ctx, app, f, _ := ikIdentityHarness(t, role, pa)
@@ -215,7 +214,7 @@ func TestIntegrationKeyAuditResourceIDAuthority(t *testing.T) {
 							f.services[f.keys[0].serviceID] = uuid.New()
 						}
 						got, err := app.IntegrationKey().AuditResourceID(ctx, f.keys[0].parent())
-						allow := (pa || role == organization.OrganizationRoleAdmin) && (!foreign || (pa && kind != integrationkey.TypeUniversal))
+						allow := (pa || role == organization.OrganizationRoleAdmin) && (!foreign || pa)
 						if allow {
 							require.NoError(t, err)
 							require.Equal(t, f.keys[0].audit, got)
@@ -303,7 +302,7 @@ func TestIntegrationKeyAuditResourceIDRawParents(t *testing.T) {
 			return p
 		},
 		"forged type": func(p *integrationkey.IntegrationKey, _ *ikIdentityFixture) *integrationkey.IntegrationKey {
-			p.Type = integrationkey.TypeUniversal
+			p.Type = integrationkey.TypeGrafana
 			return p
 		},
 		"missing audit": func(p *integrationkey.IntegrationKey, f *ikIdentityFixture) *integrationkey.IntegrationKey {
@@ -423,12 +422,12 @@ func TestIntegrationKeyAuditResourceIDDefaultHome(t *testing.T) {
 }
 
 func TestIntegrationKeyAuditResourceIDServiceLists(t *testing.T) {
-	for _, mode := range []string{"one", "many", "reversed", "empty", "externally managed", "universal", "foreign PA"} {
+	for _, mode := range []string{"one", "many", "reversed", "empty", "externally managed", "grafana", "foreign PA"} {
 		t.Run(mode, func(t *testing.T) {
 			ctx, app, f, _ := ikIdentityHarness(t, organization.OrganizationRoleAdmin, mode == "foreign PA")
 			sid := f.keys[0].serviceID
 			if mode == "many" || mode == "reversed" || mode == "foreign PA" {
-				f.keys = append(f.keys, ikIdentityRecord{id: uuid.NewString(), serviceID: sid, audit: uuid.NewString(), kind: integrationkey.TypeUniversal})
+				f.keys = append(f.keys, ikIdentityRecord{id: uuid.NewString(), serviceID: sid, audit: uuid.NewString(), kind: integrationkey.TypeGrafana})
 			}
 			if mode == "reversed" {
 				f.keys[0], f.keys[1] = f.keys[1], f.keys[0]
@@ -436,8 +435,8 @@ func TestIntegrationKeyAuditResourceIDServiceLists(t *testing.T) {
 			if mode == "externally managed" {
 				f.keys[0].external = "synthetic-provisioner"
 			}
-			if mode == "universal" {
-				f.keys[0].kind = integrationkey.TypeUniversal
+			if mode == "grafana" {
+				f.keys[0].kind = integrationkey.TypeGrafana
 			}
 			if mode == "foreign PA" {
 				f.services[sid] = uuid.New()
@@ -448,9 +447,6 @@ func TestIntegrationKeyAuditResourceIDServiceLists(t *testing.T) {
 			parents, err := app.Service().IntegrationKeys(ctx, &service.Service{ID: sid})
 			require.NoError(t, err)
 			expected := len(f.keys)
-			if mode == "foreign PA" {
-				expected--
-			}
 			require.Len(t, parents, expected)
 			seen := map[string]bool{}
 			for _, p := range parents {
@@ -542,7 +538,7 @@ func TestIntegrationKeyAuditResourceIDGraphQLHTTP(t *testing.T) {
 	require.Equal(t, before, f.auditReads.Load(), "unselected field must not read the mapping")
 	// Multiple same-name records arrive in a different order. Match each pair
 	// by its actual legacy selector, including an externally managed Key.
-	f.keys = append([]ikIdentityRecord{{id: uuid.NewString(), serviceID: k.serviceID, audit: uuid.NewString(), kind: integrationkey.TypeUniversal, external: "synthetic-provisioner"}}, f.keys...)
+	f.keys = append([]ikIdentityRecord{{id: uuid.NewString(), serviceID: k.serviceID, audit: uuid.NewString(), kind: integrationkey.TypeGrafana, external: "synthetic-provisioner"}}, f.keys...)
 	data, errs, _ = ikIdentityHTTP(t, ctx, app, fmt.Sprintf(`{service(id:%q){integrationKeys{id auditResourceID externalSystemName}}}`, k.serviceID))
 	require.Empty(t, errs)
 	parents := data["service"].(map[string]any)["integrationKeys"].([]any)
@@ -581,7 +577,7 @@ func TestIntegrationKeyAuditResourceIDGraphQLHTTP(t *testing.T) {
 	}
 }
 func TestIntegrationKeyAuditResourceIDGraphQLHTTPAuthority(t *testing.T) {
-	for _, mode := range []string{"member", "non PA foreign", "PA foreign normal", "PA foreign universal", "default target"} {
+	for _, mode := range []string{"member", "non PA foreign", "PA foreign normal", "default target"} {
 		t.Run(mode, func(t *testing.T) {
 			role := organization.OrganizationRoleAdmin
 			if mode == "member" {
@@ -590,9 +586,6 @@ func TestIntegrationKeyAuditResourceIDGraphQLHTTPAuthority(t *testing.T) {
 			ctx, app, f, _ := ikIdentityHarness(t, role, strings.HasPrefix(mode, "PA"))
 			if strings.Contains(mode, "foreign") {
 				f.services[f.keys[0].serviceID] = uuid.New()
-			}
-			if mode == "PA foreign universal" {
-				f.keys[0].kind = integrationkey.TypeUniversal
 			}
 			if mode == "default target" {
 				f.services[f.keys[0].serviceID] = uuid.MustParse(organization.DefaultOrganizationID)
@@ -607,10 +600,6 @@ func TestIntegrationKeyAuditResourceIDGraphQLHTTPAuthority(t *testing.T) {
 				if mode == "PA foreign normal" {
 					require.Empty(t, errs)
 					require.Contains(t, body, k.audit.(string))
-				} else if nested && mode == "PA foreign universal" {
-					require.Empty(t, errs)
-					require.Contains(t, body, `"keys":[]`)
-					require.NotContains(t, body, k.audit.(string))
 				} else if nested && (mode == "non PA foreign" || mode == "default target") {
 					// Existing scoped Service reads return null for an
 					// unavailable parent, before resolving any Key fields.

@@ -48,8 +48,6 @@ import { useSessionInfo } from '../util/RequireConfig'
 import WizardRouter from '../wizard/WizardRouter'
 import LocalDev from '../localdev/LocalDev'
 import AdminSwitchoverGuide from '../admin/switchover/AdminSwitchoverGuide'
-import UniversalKeyPage from '../services/UniversalKey/UniversalKeyPage'
-import { useExpFlag } from '../util/useExpFlag'
 import AdminMaint from '../admin/AdminMaint'
 import PolicyAlertsList from '../escalation-policies/PolicyAlertsList'
 
@@ -80,7 +78,6 @@ const alertQuery = gql`
     }
   }
 `
-const EXP_ROUTE_UNIV_KEY = '/services/:serviceID/integration-keys/:keyID'
 // Allow any component to be used as a route.
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export const routes: Record<string, JSXElementConstructor<any>> = {
@@ -115,7 +112,6 @@ export const routes: Record<string, JSXElementConstructor<any>> = {
   '/services/:serviceID/alerts/:alertID': AlertDetailPage,
   '/services/:serviceID/heartbeat-monitors': HeartbeatMonitorList,
   '/services/:serviceID/integration-keys': IntegrationKeyList,
-  [EXP_ROUTE_UNIV_KEY]: UniversalKeyPage,
   '/services/:serviceID/labels': labelsDisabled()
     ? PageNotFound
     : ServiceLabelList,
@@ -165,8 +161,6 @@ export default function AppRoutes(): React.JSX.Element {
   })
   const alertServiceID = urlAlertID && alertQ.data?.alert?.serviceID
 
-  const hasUnivKeysFlag = useExpFlag('univ-keys')
-
   useLayoutEffect(() => {
     if (path.endsWith('/') && path !== '/') {
       setPath(path.slice(0, -1) + location.search + location.hash, {
@@ -210,16 +204,9 @@ export default function AppRoutes(): React.JSX.Element {
 
   return (
     <Switch>
-      {Object.entries(routes)
-        .filter((value) => {
-          if (value[0] === EXP_ROUTE_UNIV_KEY && !hasUnivKeysFlag) {
-            return false
-          }
-          return true
-        })
-        .map(([path, component]) => (
-          <ParamRoute key={path} path={path} component={component} />
-        ))}
+      {Object.entries(routes).map(([path, component]) => (
+        <ParamRoute key={path} path={path} component={component} />
+      ))}
       <Route component={PageNotFound} />
     </Switch>
   )

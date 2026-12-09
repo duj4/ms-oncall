@@ -36,7 +36,7 @@ func TestSendSignalHumanAuthorityBeforeStores(t *testing.T) {
 	}
 	for name, ctx := range contexts {
 		t.Run(name, func(t *testing.T) {
-			ctx = expflag.Context(ctx, expflag.FlagSet{expflag.UnivKeys})
+			ctx = expflag.Context(ctx, expflag.FlagSet{expflag.Signals})
 			// Nil Stores and destination: denial must precede either Store and
 			// even dereferencing the destination, without a recover fallback.
 			ok, err := new(App).Mutation().SendSignal(ctx, graphql2.SendSignalInput{ServiceID: uuid.NewString()})
@@ -49,7 +49,7 @@ func TestSendSignalHumanAuthorityBeforeStores(t *testing.T) {
 func TestSendSignalValidationBeforeHumanAuthority(t *testing.T) {
 	app := new(App)
 	input := graphql2.SendSignalInput{ServiceID: "invalid-service-id"}
-	ok, err := app.Mutation().SendSignal(expflag.Context(context.Background(), expflag.FlagSet{expflag.UnivKeys}), input)
+	ok, err := app.Mutation().SendSignal(expflag.Context(context.Background(), expflag.FlagSet{expflag.Signals}), input)
 	require.False(t, ok)
 	require.True(t, permission.IsPermissionError(err))
 
@@ -61,7 +61,7 @@ func TestSendSignalValidationBeforeHumanAuthority(t *testing.T) {
 	require.False(t, ok)
 	require.EqualError(t, err, "feature not enabled")
 
-	ok, err = app.Mutation().SendSignal(expflag.Context(ctx, expflag.FlagSet{expflag.UnivKeys}), input)
+	ok, err = app.Mutation().SendSignal(expflag.Context(ctx, expflag.FlagSet{expflag.Signals}), input)
 	require.False(t, ok)
 	var fieldErr validation.FieldError
 	require.ErrorAs(t, err, &fieldErr)

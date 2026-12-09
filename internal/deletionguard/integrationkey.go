@@ -45,12 +45,6 @@ func StabilizeIntegrationKey(ctx context.Context, tx *sql.Tx, raw []Selector) (c
 	if err = r.charge(services); err != nil {
 		return ctx, nil, err
 	}
-	// The immediate config FK waits for our Key UPDATE lock. No unsupported
-	// config is ever silently authorized by its database CASCADE behavior.
-	var config bool
-	if err = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT FROM public.uik_config c JOIN public.integration_keys k ON k.id=c.id WHERE k.audit_resource_id=ANY($1::uuid[]))`, pq.Array(column(roots, 0))).Scan(&config); err != nil || config {
-		return ctx, nil, unavailable()
-	}
 	// All three production log INSERT statements take KEY SHARE on the subject
 	// Key. Lock existing history against cleanup, then corroborate its real Alert
 	// and Service scope. No message, metadata, name or credential is projected.

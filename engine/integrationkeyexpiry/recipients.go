@@ -9,7 +9,6 @@ import (
 	"github.com/google/uuid"
 	"github.com/lib/pq"
 	"github.com/target/goalert/config"
-	"github.com/target/goalert/integrationkey"
 	"github.com/target/goalert/integrationkey/expiryrecipient"
 	"github.com/target/goalert/organization"
 )
@@ -24,19 +23,15 @@ func digestMatches(key uuid.UUID, address string, digest []byte) bool {
 }
 
 func eachRecipient(ctx context.Context, tx *sql.Tx, cfg config.Config, policy expiryrecipient.Policy, k target, visit func(string, uuid.UUID) (bool, error)) error {
-	uik := k.kind == integrationkey.TypeUniversal
 	var serviceAddresses, orgAddresses []string
 	err := tx.QueryRowContext(ctx, `SELECT
-		COALESCE((SELECT CASE WHEN $3 THEN home_addresses ELSE addresses END FROM service_expiry_recipients WHERE service_id=$1 AND organization_id=$2), ARRAY[]::text[]),
-		COALESCE((SELECT CASE WHEN $3 THEN home_addresses ELSE addresses END FROM organization_expiry_recipients WHERE organization_id=$2), ARRAY[]::text[])`,
-		k.serviceID, k.orgID, uik).Scan(pq.Array(&serviceAddresses), pq.Array(&orgAddresses))
+		COALESCE((SELECT addresses FROM service_expiry_recipients WHERE service_id=$1 AND organization_id=$2), ARRAY[]::text[]),
+		COALESCE((SELECT addresses FROM organization_expiry_recipients WHERE organization_id=$2), ARRAY[]::text[])`,
+		k.serviceID, k.orgID).Scan(pq.Array(&serviceAddresses), pq.Array(&orgAddresses))
 	if err != nil {
 		return err
 	}
-	groups := [][]string{serviceAddresses, orgAddresses}
-	if !uik {
-		groups = append(groups, cfg.IntegrationKeyExpiry.PlatformRecipients)
-	}
+	groups := [][]string{serviceAddresses, orgAddresses, cfg.IntegrationKeyExpiry.PlatformRecipients}
 	eligible := func(address string, methodID uuid.UUID) (bool, error) {
 		address, ok := expiryrecipient.Normalize(address)
 		if !ok || !policy.Allows(address) {
@@ -51,7 +46,7 @@ func eachRecipient(ctx context.Context, tx *sql.Tx, cfg config.Config, policy ex
 			}
 		}
 	}
-	rows, err := organization.OpenCurrentAdministratorEmails(ctx, tx, k.orgID, uik)
+	rows, err := organization.OpenCurrentAdministratorEmails(ctx, tx, k.orgID)
 	if err != nil {
 		return err
 	}

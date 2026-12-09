@@ -20,7 +20,7 @@ func TestPostgresDeletionEnforcementIntegrationKeyWriters(t *testing.T) {
 	base, uri, db := boundedAuditDB(t, len(Names()))
 	ctx := permission.SystemContext(base, "KeyProfileTest")
 	for _, first := range []string{"writer", "delete"} {
-		for _, kind := range []string{"key_update", "key_delete", "key_reparent", "service_update", "service_delete", "service_scope", "config_insert", "log_many", "log_service", "log_ep", "alert_status", "actor", "assignment", "organization", "normal_organization"} {
+		for _, kind := range []string{"key_update", "key_delete", "key_reparent", "service_update", "service_delete", "service_scope", "log_many", "log_service", "log_ep", "alert_status", "actor", "assignment", "organization", "normal_organization"} {
 			t.Run(first+"_"+kind, func(t *testing.T) {
 				f := keyProfileFixtureFor(t, ctx, db, integrationkey.TypeGeneric)
 				other := newServiceProfileFixture(t, ctx, db)
@@ -53,9 +53,6 @@ func TestPostgresDeletionEnforcementIntegrationKeyWriters(t *testing.T) {
 					case "service_scope":
 						q = `UPDATE services SET organization_id=$2 WHERE id=$1`
 						args = []any{f.service, other.org}
-					case "config_insert":
-						q = `INSERT INTO uik_config(id,config) VALUES($1,'{"Version":1,"V1":{}}')`
-						args = []any{f.credential}
 					case "log_many":
 						return logs.LogManyTx(keyCtx, writer, []int{int(aid)}, alertlog.TypeCreated, nil)
 					case "log_service":
@@ -92,7 +89,7 @@ func TestPostgresDeletionEnforcementIntegrationKeyWriters(t *testing.T) {
 					switch kind {
 					case "key_delete", "service_delete", "log_many", "log_service", "log_ep":
 						enforceCode(t, err, ds.DeletionDependencyChanged)
-					case "key_reparent", "service_scope", "config_insert":
+					case "key_reparent", "service_scope":
 						enforceCode(t, err, ds.DeletionUnavailable)
 					default:
 						require.NoError(t, err)
@@ -121,13 +118,8 @@ func TestPostgresDeletionEnforcementIntegrationKeyWriters(t *testing.T) {
 					close(barrier.resume)
 					require.NoError(t, <-deleted)
 					writerErr := <-done
-					if kind == "config_insert" {
-						require.Error(t, writerErr)
-						require.NoError(t, writer.Rollback())
-					} else {
-						require.NoError(t, writerErr)
-						require.NoError(t, writer.Commit())
-					}
+					require.NoError(t, writerErr)
+					require.NoError(t, writer.Commit())
 					require.Equal(t, 1, enforcementCount(t, ctx, db, `SELECT count(*) FROM integration_key_delete_audit_events WHERE root_resource_id=$1 AND outcome='committed'`, f.safe))
 				}
 			})
@@ -243,9 +235,8 @@ func TestPostgresDeletionEnforcementIntegrationKeyWitnessAndBudget(t *testing.T)
 	enforceCode(t, err, ds.DeletionPreviewLimitExceeded)
 	require.NotEqual(t, ds.DependenciesComplete, result.Collection.Completeness)
 	keyProfileNoSuccess(t, ctx, db)
-	// Inspect the actual migrated FK catalog. Only Config points to the Key;
+	// Inspect the actual migrated FK catalog. No table has an FK to the Key;
 	// AlertLog's subject reference is deliberately non-FK.
-	require.Equal(t, 1, enforcementCount(t, ctx, db, `SELECT count(*) FROM pg_constraint WHERE contype='f' AND confrelid='integration_keys'::regclass AND conrelid='uik_config'::regclass AND confdeltype='c'`))
-	require.Zero(t, enforcementCount(t, ctx, db, `SELECT count(*) FROM pg_constraint WHERE contype='f' AND confrelid='integration_keys'::regclass AND conrelid<>'uik_config'::regclass`))
+	require.Zero(t, enforcementCount(t, ctx, db, `SELECT count(*) FROM pg_constraint WHERE contype='f' AND confrelid='integration_keys'::regclass`))
 	require.Zero(t, enforcementCount(t, ctx, db, `SELECT count(*) FROM pg_constraint WHERE contype='f' AND conrelid='alert_logs'::regclass AND confrelid='integration_keys'::regclass`))
 }

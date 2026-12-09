@@ -1,19 +1,13 @@
 package smoke
 
 import (
-	"bytes"
 	"context"
-	"encoding/json"
 	"fmt"
-	"net/http"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/stretchr/testify/require"
 	"github.com/target/goalert/assignment"
-	"github.com/target/goalert/auth"
-	ds "github.com/target/goalert/deletionsafety"
 	"github.com/target/goalert/organization"
 	"github.com/target/goalert/permission"
 	"github.com/target/goalert/test/smoke/harness"
@@ -57,7 +51,7 @@ func ikDeleteDeniedUnchanged(t *testing.T, h *harness.Harness, query string) *st
 	require.NotEmpty(t, response.Errors)
 	require.Contains(t, response.Errors[0].Message, "access denied")
 	require.Equal(t, before, ikDeleteSnapshot(t, h), "exact persisted business rows must remain unchanged")
-	for _, key := range []string{"generic-a", "generic-b", "universal-a", "universal-b"} {
+	for _, key := range []string{"generic-a", "generic-b", "extra-a", "extra-b"} {
 		require.NotContains(t, response.Errors[0].Message, h.UUID(key))
 	}
 	return response
@@ -67,7 +61,7 @@ func TestGraphQLIntegrationKeyDeleteMember(t *testing.T) {
 	h := ikAuthorizationHarness(t)
 	roots := ikDeleteRoots(t, h)
 	var first *stepOrganizationResponse
-	for _, key := range []string{"generic-a", "generic-b", "missing", "universal-a", "universal-b"} {
+	for _, key := range []string{"generic-a", "generic-b", "missing", "extra-a", "extra-b"} {
 		t.Run(key, func(t *testing.T) {
 			response := ikDeleteDeniedUnchanged(t, h, ikDeleteQuery(h, key))
 			if first == nil {
@@ -100,18 +94,16 @@ func TestGraphQLIntegrationKeyDeleteOrgAdmin(t *testing.T) {
 	h := ikAuthorizationHarness(t)
 	ikSetAuthority(t, h, "ORG_ADMIN", false)
 	roots := ikDeleteRoots(t, h)
-	for _, keys := range [][]string{{"generic-b"}, {"missing"}, {"generic-a", "generic-b"}, {"generic-a", "missing"}, {"universal-a", "universal-b"}} {
+	for _, keys := range [][]string{{"generic-b"}, {"missing"}, {"generic-a", "generic-b"}, {"generic-a", "missing"}, {"extra-a", "extra-b"}} {
 		ikDeleteDeniedUnchanged(t, h, ikDeleteQuery(h, keys...))
 	}
 	ikDeleteDeniedUnchanged(t, h, fmt.Sprintf(`mutation{deleteAll(input:[%s,{type:integrationKey,id:%q}])}`, roots, h.UUID("generic-b")))
-	keys := []string{"generic-a", "generic-a", "grafana-a", "site24x7-a", "prometheusAlertmanager-a", "email-a", "universal-a"}
+	keys := []string{"generic-a", "generic-a", "grafana-a", "site24x7-a", "prometheusAlertmanager-a", "email-a", "extra-a"}
 	response := stepOrganizationQuery(t, h, ikDeleteQuery(h, keys...))
 	require.Empty(t, response.Errors)
 	var count int
 	require.NoError(t, h.App().DB().QueryRow(`SELECT count(*) FROM integration_keys WHERE service_id=$1`, h.UUID("service-a")).Scan(&count))
 	require.Zero(t, count)
-	require.NoError(t, h.App().DB().QueryRow(`SELECT count(*) FROM uik_config WHERE id=$1`, h.UUID("universal-a")).Scan(&count))
-	require.Zero(t, count, "existing UIK config cascade retained")
 	require.NoError(t, h.App().DB().QueryRow(`SELECT count(*) FROM integration_keys WHERE service_id=$1`, h.UUID("service-b")).Scan(&count))
 	require.Equal(t, 6, count)
 	// Missing and already deleted Human targets continue to fail closed.
@@ -126,7 +118,7 @@ func TestGraphQLIntegrationKeyDeletePlatformAdmin(t *testing.T) {
 			var memberships int
 			require.NoError(t, h.App().DB().QueryRow(`SELECT count(*) FROM user_organization_assignments WHERE user_id=$1 AND effective_organization_id=$2`, h.UUID("user-a"), h.UUID("org-b")).Scan(&memberships))
 			require.Zero(t, memberships)
-			for _, keys := range [][]string{{"generic-b", "missing"}, {"generic-a", "universal-b"}, {"generic-b", "universal-b"}} {
+			for _, keys := range [][]string{{"generic-b", "missing"}} {
 				ikDeleteDeniedUnchanged(t, h, ikDeleteQuery(h, keys...))
 			}
 			for _, invalid := range []string{"invalid", "00000000-0000-0000-0000-000000000000"} {
@@ -137,7 +129,7 @@ func TestGraphQLIntegrationKeyDeletePlatformAdmin(t *testing.T) {
 			}
 			roots := ikDeleteRoots(t, h)
 			ikDeleteDeniedUnchanged(t, h, fmt.Sprintf(`mutation{deleteAll(input:[%s,{type:integrationKey,id:%q},{type:integrationKey,id:%q}])}`, roots, h.UUID("generic-b"), h.UUID("missing")))
-			keys := []string{"generic-b", "generic-b", "universal-a"}
+			keys := []string{"generic-b", "generic-b", "extra-a", "extra-b"}
 			for _, kind := range ikCredentialTypes {
 				keys = append(keys, kind+"-a", kind+"-b")
 			}
@@ -145,9 +137,7 @@ func TestGraphQLIntegrationKeyDeletePlatformAdmin(t *testing.T) {
 			require.Empty(t, response.Errors)
 			var remaining int
 			require.NoError(t, h.App().DB().QueryRow(`SELECT count(*) FROM integration_keys`).Scan(&remaining))
-			require.Equal(t, 1, remaining)
-			require.NoError(t, h.App().DB().QueryRow(`SELECT count(*) FROM integration_keys WHERE id=$1`, h.UUID("universal-b")).Scan(&remaining))
-			require.Equal(t, 1, remaining)
+			require.Zero(t, remaining)
 		})
 	}
 }
@@ -214,62 +204,6 @@ func TestGraphQLIntegrationKeyDeleteRollbackAfterKeyGroups(t *testing.T) {
 	require.Zero(t, remaining)
 }
 
-func TestGraphQLIntegrationKeyDeleteConcurrentTypeChange(t *testing.T) {
-	h := ikAuthorizationHarness(t)
-	ikSetAuthority(t, h, "ORG_MEMBER", true)
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-	defer cancel()
-	locker, err := h.App().DB().BeginTx(ctx, nil)
-	require.NoError(t, err)
-	defer func() { _ = locker.Rollback() }()
-	var pid int
-	require.NoError(t, locker.QueryRowContext(ctx, `SELECT pg_backend_pid()`).Scan(&pid))
-	_, err = locker.ExecContext(ctx, `UPDATE integration_keys SET type='universal' WHERE id=$1`, h.UUID("generic-b"))
-	require.NoError(t, err)
-	body, err := json.Marshal(map[string]any{"query": ikDeleteQuery(h, "generic-b")})
-	require.NoError(t, err)
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, h.URL()+"/api/graphql", bytes.NewReader(body))
-	require.NoError(t, err)
-	req.Header.Set("Content-Type", "application/json")
-	req.AddCookie(&http.Cookie{Name: auth.CookieName, Value: h.GraphQLToken(h.UUID("user-a"))})
-	type result struct {
-		response stepOrganizationResponse
-		err      error
-	}
-	done := make(chan result, 1)
-	go func() {
-		resp, err := http.DefaultClient.Do(req)
-		if err != nil {
-			done <- result{err: err}
-			return
-		}
-		defer resp.Body.Close()
-		var r result
-		r.err = json.NewDecoder(resp.Body).Decode(&r.response)
-		done <- r
-	}()
-	// Observe a real PostgreSQL row-lock wait, rather than assuming that a
-	// goroutine start barrier demonstrates the intended execution interleaving.
-	require.Eventually(t, func() bool {
-		var blocked bool
-		err := h.App().DB().QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM pg_stat_activity WHERE datname=current_database() AND $1=ANY(pg_blocking_pids(pid)))`, pid).Scan(&blocked)
-		return err == nil && blocked
-	}, 5*time.Second, 10*time.Millisecond)
-	require.NoError(t, locker.Commit())
-	var outcome result
-	select {
-	case outcome = <-done:
-	case <-ctx.Done():
-		t.Fatal("concurrent delete did not finish")
-	}
-	require.NoError(t, outcome.err)
-	require.NotEmpty(t, outcome.response.Errors)
-	require.Contains(t, outcome.response.Errors[0].Message, "access denied")
-	var kind string
-	require.NoError(t, h.App().DB().QueryRow(`SELECT type FROM integration_keys WHERE id=$1`, h.UUID("generic-b")).Scan(&kind))
-	require.Equal(t, "universal", kind, "concurrently changed foreign UIK must survive")
-}
-
 func TestGraphQLIntegrationKeyDeleteCompatibility(t *testing.T) {
 	h := integrationKeyOrganizationHarness(t)
 	// Positive Schedule/Rotation deletion uses EP-B1 Home management authority.
@@ -287,20 +221,10 @@ func TestGraphQLIntegrationKeyDeleteCompatibility(t *testing.T) {
 		require.Empty(t, response.Errors, "each empty homogeneous Root still supports the original authorized deletion")
 	}
 	// Only this previously verified System context keeps nil-scope compatibility,
-	// including duplicates, missing IDs and an existing foreign UIK.
+	// including duplicates, missing IDs and an existing foreign Key.
 	ctx := permission.SystemContext(context.Background(), "Engine")
 	app := integrationKeyOrganizationApp(h)
-	before := ikDeleteSnapshot(t, h)
-	ok, err := app.Mutation().DeleteAll(ctx, []assignment.RawTarget{
-		{Type: assignment.TargetTypeIntegrationKey, ID: h.UUID("generic-a")},
-		{Type: assignment.TargetTypeIntegrationKey, ID: h.UUID("universal-b")},
-	}, nil)
-	var safety *ds.DeletionSafetyError
-	require.ErrorAs(t, err, &safety)
-	require.Equal(t, ds.DeletionUnavailable, safety.Code)
-	require.False(t, ok)
-	require.Equal(t, before, ikDeleteSnapshot(t, h), "unsupported Universal/KeyConfig must preserve the entire batch")
-	ok, err = smokeDeleteAll(t, h, app, ctx, []assignment.RawTarget{
+	ok, err := smokeDeleteAll(t, h, app, ctx, []assignment.RawTarget{
 		{Type: assignment.TargetTypeIntegrationKey, ID: h.UUID("generic-a")},
 		{Type: assignment.TargetTypeIntegrationKey, ID: h.UUID("generic-a")},
 		{Type: assignment.TargetTypeIntegrationKey, ID: h.UUID("missing")},
@@ -308,9 +232,9 @@ func TestGraphQLIntegrationKeyDeleteCompatibility(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, ok)
 	var remaining int
-	require.NoError(t, h.App().DB().QueryRow(`SELECT count(*) FROM integration_keys WHERE id IN ($1,$2)`, h.UUID("generic-a"), h.UUID("universal-b")).Scan(&remaining))
-	require.Equal(t, 1, remaining, "the unsupported Universal key remains")
-	require.Equal(t, 1, serviceManagementCount(t, h, "integration_keys", h.UUID("universal-b")))
+	require.NoError(t, h.App().DB().QueryRow(`SELECT count(*) FROM integration_keys WHERE id IN ($1,$2)`, h.UUID("generic-a"), h.UUID("extra-b")).Scan(&remaining))
+	require.Equal(t, 1, remaining, "the unselected foreign key remains")
+	require.Equal(t, 1, serviceManagementCount(t, h, "integration_keys", h.UUID("extra-b")))
 	require.Zero(t, serviceManagementCount(t, h, "integration_keys", h.UUID("generic-a")))
 }
 

@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/golang-jwt/jwt/v5"
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 	"github.com/target/goalert/apikey"
@@ -269,23 +270,14 @@ func TestLegacyGraphQLHTTPRetirement(t *testing.T) {
 	}
 }
 
-func TestLegacyRetirementPreservesIntegrationUIKSystem(t *testing.T) {
+func TestLegacyRetirementPreservesIntegrationAndSystem(t *testing.T) {
 	h := newSendSignalOrganizationRuntime(t)
 	ctx := h.app.Context(permission.SystemContext(context.Background(), "LegacyRetirementTest"))
-	for _, typ := range []integrationkey.Type{integrationkey.TypeGeneric, integrationkey.TypeUniversal} {
+	for _, typ := range []integrationkey.Type{integrationkey.TypeGeneric} {
 		key, err := h.app.IntegrationKeyStore.Create(ctx, h.app.DB(), &integrationkey.IntegrationKey{Name: "Synthetic " + string(typ) + " control", Type: typ, ServiceID: h.services[0]}, nil)
 		require.NoError(t, err)
 		token := key.ID
 		path := "/api/v2/generic/incoming"
-		if typ == integrationkey.TypeUniversal {
-			path = "/api/v2/uik"
-			cfg := &gadb.UIKConfigV1{DefaultActions: []gadb.UIKActionV1{{Dest: gadb.DestV1{Type: "builtin-alert"}, Params: map[string]string{"summary": "req.body.summary"}}}}
-			require.NoError(t, h.app.IntegrationKeyStore.SetConfig(ctx, h.app.DB(), uuid.MustParse(key.ID), cfg))
-			token, err = h.app.IntegrationKeyStore.GenerateToken(ctx, h.app.DB(), uuid.MustParse(key.ID))
-			if err != nil {
-				t.Fatal("synthetic UIK signing failed")
-			}
-		}
 		req, err := http.NewRequest(http.MethodPost, h.app.URL()+path, strings.NewReader(fmt.Sprintf(`{"summary":"%s positive control"}`, typ)))
 		require.NoError(t, err)
 		req.Header.Set("Content-Type", "application/json")
@@ -302,7 +294,7 @@ func TestLegacyRetirementPreservesIntegrationUIKSystem(t *testing.T) {
 			}
 			req := legacyHTTPRequest(t, h.app.URL()+wrong, "bearer", token, `query { user { id } }`, h.services[0])
 			code, body := h.do(req)
-			require.Equal(t, http.StatusUnauthorized, code)
+			require.GreaterOrEqual(t, code, 400)
 			if bytes.Contains(body, []byte(token)) {
 				t.Fatal("cross-audience credential leaked")
 			}
@@ -311,12 +303,50 @@ func TestLegacyRetirementPreservesIntegrationUIKSystem(t *testing.T) {
 	_, legacy := insertLegacyGraphQLKey(t, h.calendarPolicyRuntime, apikey.GQLPolicy{Version: 1, Role: permission.RoleAdmin, Query: legacySignalQuery}, time.Now().Add(time.Hour), false)
 	req := legacyHTTPRequest(t, h.app.URL()+"/api/v2/uik", "bearer", legacy, legacySignalQuery, h.services[0])
 	code, _ := h.do(req)
-	require.Equal(t, http.StatusUnauthorized, code)
+	require.GreaterOrEqual(t, code, 400)
 	// Existing internal System resolver access remains distinct from Machine
 	// authentication. Exercise an actual enqueue in each fixture Organization.
 	for i, service := range h.services {
-		ok, err := h.app.graphql2.Mutation().SendSignal(expflag.Context(ctx, expflag.FlagSet{expflag.UnivKeys}), graphql2.SendSignalInput{ServiceID: service, Dest: &gadb.DestV1{Type: h.provider.ID(), Args: map[string]string{"target": fmt.Sprintf("internal-system-%d", i)}}})
+		ok, err := h.app.graphql2.Mutation().SendSignal(expflag.Context(ctx, expflag.FlagSet{expflag.Signals}), graphql2.SendSignalInput{ServiceID: service, Dest: &gadb.DestV1{Type: h.provider.ID(), Args: map[string]string{"target": fmt.Sprintf("internal-system-%d", i)}}})
 		require.NoError(t, err)
 		require.True(t, ok)
 	}
+}
+
+func TestUniversalIntegrationKeyRetiredIngress(t *testing.T) {
+	h := newSendSignalOrganizationRuntime(t)
+	ctx := h.app.Context(permission.SystemContext(t.Context(), "UIKRetiredIngress"))
+	key, err := h.app.IntegrationKeyStore.Create(ctx, h.app.DB(), &integrationkey.IntegrationKey{
+		ServiceID: h.services[0], Name: "Traditional authentication control", Type: integrationkey.TypeGeneric,
+	}, nil)
+	require.NoError(t, err)
+	now := time.Now()
+	token, err := h.app.APIKeyring.SignJWT(jwt.RegisteredClaims{
+		ID: uuid.NewString(), Subject: key.ID, Issuer: "goalert",
+		Audience: []string{"uik-key-v1"}, IssuedAt: jwt.NewNumericDate(now),
+		NotBefore: jwt.NewNumericDate(now.Add(-time.Minute)),
+	})
+	require.NoError(t, err)
+	for _, route := range []string{
+		"/api/v2/uik", "/api/graphql", "/api/v2/generic/incoming",
+		"/api/v2/grafana/incoming", "/api/v2/site24x7/incoming",
+		"/api/v2/prometheusalertmanager/incoming",
+	} {
+		req := legacyHTTPRequest(t, h.app.URL()+route, "bearer", token, legacySignalQuery, h.services[0])
+		code, body := h.do(req)
+		switch route {
+		case "/api/graphql":
+			require.Equal(t, http.StatusUnauthorized, code)
+		case "/api/v2/uik":
+			require.GreaterOrEqual(t, code, 400)
+		default:
+			require.Equal(t, http.StatusBadRequest, code, route)
+			require.Contains(t, string(body), "illegal base64 data", route)
+		}
+		require.NotContains(t, string(body), token)
+	}
+	var effects int
+	require.NoError(t, h.pool.QueryRow(t.Context(), `SELECT
+		(SELECT count(*) FROM alerts)+(SELECT count(*) FROM pending_signals)`).Scan(&effects))
+	require.Zero(t, effects)
 }

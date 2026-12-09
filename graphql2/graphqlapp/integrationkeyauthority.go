@@ -54,7 +54,7 @@ func integrationKeyManagementAuthority(ctx context.Context) (*integrationKeyAuth
 }
 
 // targetOrganization returns a concrete Store constraint for every Human
-// target. UIK reads/creation retain their existing Home-only scope, even for PA.
+// target. Platform Administrators can manage supported keys across Normal Organizations.
 func (a *integrationKeyAuthority) targetOrganization(id uuid.UUID, kind integrationkey.Type) (*uuid.UUID, error) {
 	if a.system { // Explicit System compatibility, established above.
 		return nil, nil
@@ -66,10 +66,6 @@ func (a *integrationKeyAuthority) targetOrganization(id uuid.UUID, kind integrat
 	case integrationkey.TypeGeneric, integrationkey.TypeGrafana, integrationkey.TypeSite24x7,
 		integrationkey.TypePrometheusAlertmanager, integrationkey.TypeEmail:
 		if a.platformAdmin || id == *a.home {
-			return &id, nil
-		}
-	case integrationkey.TypeUniversal:
-		if id == *a.home {
 			return &id, nil
 		}
 	}

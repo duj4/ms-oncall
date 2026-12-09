@@ -26,6 +26,7 @@ func TestWebhookContactMethodPrivacyMigration(t *testing.T) {
 	}
 
 	const baseline = "cross-organization-oncall-directory"
+	const migration317 = "webhook-contact-method-private"
 	migrations, conn := allocate()
 	count, err := migrations.Up(ctx, baseline)
 	require.NoError(t, err)
@@ -58,7 +59,7 @@ func TestWebhookContactMethodPrivacyMigration(t *testing.T) {
 		WHERE conname='contact_method_webhook_private_check') FROM user_contact_methods WHERE id=$1`, webhook)
 	exec("DROP TRIGGER fixture_reject_backfill ON user_contact_methods; DROP FUNCTION fixture_reject_backfill()")
 
-	count, err = migrations.Up(ctx, "")
+	count, err = migrations.Up(ctx, migration317)
 	require.NoError(t, err)
 	require.Equal(t, 1, count)
 	check(`SELECT private AND value='https://example.invalid/legacy/fixture'
@@ -79,14 +80,14 @@ func TestWebhookContactMethodPrivacyMigration(t *testing.T) {
 	check(`SELECT private FROM user_contact_methods WHERE id=$1`, webhook)
 	count, err = migrations.Up(ctx, "")
 	require.NoError(t, err)
-	require.Equal(t, 1, count)
+	require.Equal(t, 2, count)
 	check(`SELECT private FROM user_contact_methods WHERE id=$1`, webhook)
 	canonical := canonicalSchemaThrough(t, conn, "")
 
 	fresh, freshConn := allocate()
 	count, err = fresh.Up(ctx, "")
 	require.NoError(t, err)
-	require.Equal(t, 317, count)
+	require.Equal(t, 318, count)
 	require.NoError(t, fresh.VerifyAll(ctx))
 	require.Equal(t, canonical, canonicalSchemaThrough(t, freshConn, ""))
 	expected, err := os.ReadFile("../../migrate/schema.sql")

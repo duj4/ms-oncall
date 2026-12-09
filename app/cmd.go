@@ -796,6 +796,9 @@ func getConfig(ctx context.Context) (Config, error) {
 		s = strings.Split(s[0], ",")
 	}
 	for _, f := range s {
+		if f == "univ-keys" {
+			return cfg, errors.New("experimental flag univ-keys has been retired")
+		}
 		if strict && expflag.Description(expflag.Flag(f)) == "" {
 			return cfg, errors.Errorf("unknown experimental flag: %s", f)
 		}

@@ -1,3 +1,4 @@
+import AppLink from '../util/AppLink'
 import React, { Suspense, useState, useMemo, useEffect } from 'react'
 import { gql, useQuery } from 'urql'
 import Button from '@mui/material/Button'
@@ -12,7 +13,6 @@ import IntegrationKeyDeleteDialog from './IntegrationKeyDeleteDialog'
 import IntegrationKeyLifecycleDetails from './IntegrationKeyLifecycleDetails'
 import IntegrationKeyRevokeDialog from './IntegrationKeyRevokeDialog'
 import CopyText from '../util/CopyText'
-import AppLink from '../util/AppLink'
 import { useIsWidthDown } from '../util/useWidth'
 import { Add } from '@mui/icons-material'
 import makeStyles from '@mui/styles/makeStyles'
@@ -188,19 +188,6 @@ export default function IntegrationKeyList(props: {
   const keyActions = (key: IntegrationKey): React.ReactNode => {
     return (
       <Grid container spacing={2} alignItems='center' wrap='nowrap'>
-        {key.type === 'universal' && (
-          <Grid item>
-            <AppLink to={key.id}>
-              <Button
-                title='Manage configuration and tokens for this key.'
-                onClick={() => {}}
-                variant='contained'
-              >
-                Manage
-              </Button>
-            </AppLink>
-          </Grid>
-        )}
         {key.lifecycle && key.lifecycle.status !== 'revoked' && (
           <Grid item>
             <Button

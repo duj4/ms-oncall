@@ -23,7 +23,7 @@ type target struct {
 	orgName, serviceName, integrationName string
 }
 
-func (w *Worker) validKey(k target) bool {
+func (k target) valid() bool {
 	if k.revoked || k.orgID == uuid.Nil {
 		return false
 	}
@@ -31,8 +31,6 @@ func (w *Worker) validKey(k target) bool {
 	case integrationkey.TypeGeneric, integrationkey.TypeGrafana, integrationkey.TypeSite24x7,
 		integrationkey.TypePrometheusAlertmanager, integrationkey.TypeEmail:
 		return true
-	case integrationkey.TypeUniversal:
-		return w.universalEnabled
 	default:
 		return false
 	}
@@ -132,7 +130,7 @@ func scanTargets(ctx context.Context, tx *sql.Tx) ([]target, error) {
 
 func (w *Worker) enqueue(ctx context.Context, tx *sql.Tx, cfg config.Config, policy expiryrecipient.Policy, k target, budget *int) error {
 	stage, end := effectiveStage(k.expires, k.observed)
-	if stage == 0 || !w.validKey(k) {
+	if stage == 0 || !k.valid() {
 		return nil
 	}
 	// Gather the bounded new set before inserting. A SQL rows iterator owns the

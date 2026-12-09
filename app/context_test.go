@@ -81,7 +81,7 @@ func TestAppContextPreStartupInjection(t *testing.T) {
 	require.Equal(t, store.Config(), config.FromContext(ctx))
 	require.Same(t, logger, log.FromContext(ctx))
 	require.True(t, expflag.ContextHas(ctx, expflag.Example))
-	require.False(t, expflag.ContextHas(ctx, expflag.UnivKeys))
+	require.False(t, expflag.ContextHas(ctx, expflag.Signals))
 	deadline, ok := parent.Deadline()
 	require.True(t, ok)
 	gotDeadline, ok := ctx.Deadline()

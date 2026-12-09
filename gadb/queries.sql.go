@@ -3095,16 +3095,6 @@ func (q *Queries) IntKeyDelete(ctx context.Context, ids []uuid.UUID) error {
 	return err
 }
 
-const intKeyDeleteConfig = `-- name: IntKeyDeleteConfig :exec
-DELETE FROM uik_config
-WHERE id = $1
-`
-
-func (q *Queries) IntKeyDeleteConfig(ctx context.Context, id uuid.UUID) error {
-	_, err := q.db.ExecContext(ctx, intKeyDeleteConfig, id)
-	return err
-}
-
 const intKeyDeleteOrganization = `-- name: IntKeyDeleteOrganization :execrows
 DELETE FROM integration_keys k
 USING services s
@@ -3128,21 +3118,6 @@ func (q *Queries) IntKeyDeleteOrganization(ctx context.Context, arg IntKeyDelete
 		return 0, err
 	}
 	return result.RowsAffected()
-}
-
-const intKeyDeleteSecondaryToken = `-- name: IntKeyDeleteSecondaryToken :exec
-UPDATE
-    uik_config
-SET
-    secondary_token = NULL,
-    secondary_token_hint = NULL
-WHERE
-    id = $1
-`
-
-func (q *Queries) IntKeyDeleteSecondaryToken(ctx context.Context, id uuid.UUID) error {
-	_, err := q.db.ExecContext(ctx, intKeyDeleteSecondaryToken, id)
-	return err
 }
 
 const intKeyFindByService = `-- name: IntKeyFindByService :many
@@ -3245,23 +3220,6 @@ func (q *Queries) IntKeyFindOne(ctx context.Context, arg IntKeyFindOneParams) (I
 	return i, err
 }
 
-const intKeyGetConfig = `-- name: IntKeyGetConfig :one
-SELECT
-    config
-FROM
-    uik_config
-WHERE
-    id = $1
-FOR UPDATE
-`
-
-func (q *Queries) IntKeyGetConfig(ctx context.Context, id uuid.UUID) (UIKConfig, error) {
-	row := q.db.QueryRowContext(ctx, intKeyGetConfig, id)
-	var config UIKConfig
-	err := row.Scan(&config)
-	return config, err
-}
-
 const intKeyGetServiceID = `-- name: IntKeyGetServiceID :one
 SELECT
     service_id
@@ -3284,22 +3242,6 @@ func (q *Queries) IntKeyGetServiceID(ctx context.Context, arg IntKeyGetServiceID
 	var service_id uuid.UUID
 	err := row.Scan(&service_id)
 	return service_id, err
-}
-
-const intKeyGetType = `-- name: IntKeyGetType :one
-SELECT
-    type
-FROM
-    integration_keys
-WHERE
-    id = $1
-`
-
-func (q *Queries) IntKeyGetType(ctx context.Context, id uuid.UUID) (EnumIntegrationKeysType, error) {
-	row := q.db.QueryRowContext(ctx, intKeyGetType, id)
-	var type_ EnumIntegrationKeysType
-	err := row.Scan(&type_)
-	return type_, err
 }
 
 const intKeyInsertSignalMessage = `-- name: IntKeyInsertSignalMessage :exec
@@ -3351,26 +3293,6 @@ func (q *Queries) IntKeyLifecycle(ctx context.Context, arg IntKeyLifecycleParams
 	return i, err
 }
 
-const intKeyPromoteSecondary = `-- name: IntKeyPromoteSecondary :one
-UPDATE uik_config c
-SET primary_token = c.secondary_token,
-    primary_token_hint = c.secondary_token_hint,
-    secondary_token = NULL,
-    secondary_token_hint = NULL
-FROM integration_keys k
-WHERE c.id = $1 AND k.id = c.id AND k.type = 'universal'
-    AND c.secondary_token IS NOT NULL
-    AND k.revoked_at IS NULL AND k.expires_at > integration_key_clock()
-RETURNING c.id
-`
-
-func (q *Queries) IntKeyPromoteSecondary(ctx context.Context, id uuid.UUID) (uuid.UUID, error) {
-	row := q.db.QueryRowContext(ctx, intKeyPromoteSecondary, id)
-	var id_2 uuid.UUID
-	err := row.Scan(&id_2)
-	return id_2, err
-}
-
 const intKeyRevoke = `-- name: IntKeyRevoke :one
 UPDATE integration_keys k
 SET revoked_at = greatest(integration_key_clock(), k.created_at)
@@ -3396,99 +3318,6 @@ func (q *Queries) IntKeyRevoke(ctx context.Context, arg IntKeyRevokeParams) (Int
 	var i IntKeyRevokeRow
 	err := row.Scan(&i.AuditResourceID, &i.ServiceID, &i.OrganizationID)
 	return i, err
-}
-
-const intKeySetConfig = `-- name: IntKeySetConfig :exec
-INSERT INTO uik_config(id, config)
-    VALUES ($1, $2)
-ON CONFLICT (id)
-    DO UPDATE SET
-        config = $2
-`
-
-type IntKeySetConfigParams struct {
-	ID     uuid.UUID
-	Config UIKConfig
-}
-
-func (q *Queries) IntKeySetConfig(ctx context.Context, arg IntKeySetConfigParams) error {
-	_, err := q.db.ExecContext(ctx, intKeySetConfig, arg.ID, arg.Config)
-	return err
-}
-
-const intKeySetToken = `-- name: IntKeySetToken :one
-UPDATE uik_config c
-SET primary_token = CASE WHEN c.primary_token IS NULL THEN $1 ELSE c.primary_token END,
-    primary_token_hint = CASE WHEN c.primary_token IS NULL THEN $2 ELSE c.primary_token_hint END,
-    secondary_token = CASE WHEN c.primary_token IS NOT NULL THEN $1 ELSE c.secondary_token END,
-    secondary_token_hint = CASE WHEN c.primary_token IS NOT NULL THEN $2 ELSE c.secondary_token_hint END
-FROM integration_keys k
-WHERE c.id = $3 AND k.id = c.id AND k.type = 'universal'
-    AND c.secondary_token IS NULL
-    AND k.revoked_at IS NULL AND k.expires_at > integration_key_clock()
-RETURNING c.id
-`
-
-type IntKeySetTokenParams struct {
-	TokenID   uuid.NullUUID
-	TokenHint sql.NullString
-	KeyID     uuid.UUID
-}
-
-func (q *Queries) IntKeySetToken(ctx context.Context, arg IntKeySetTokenParams) (uuid.UUID, error) {
-	row := q.db.QueryRowContext(ctx, intKeySetToken, arg.TokenID, arg.TokenHint, arg.KeyID)
-	var id uuid.UUID
-	err := row.Scan(&id)
-	return id, err
-}
-
-const intKeyTokenHints = `-- name: IntKeyTokenHints :one
-SELECT
-    primary_token_hint,
-    secondary_token_hint
-FROM
-    uik_config
-WHERE
-    id = $1
-`
-
-type IntKeyTokenHintsRow struct {
-	PrimaryTokenHint   sql.NullString
-	SecondaryTokenHint sql.NullString
-}
-
-func (q *Queries) IntKeyTokenHints(ctx context.Context, id uuid.UUID) (IntKeyTokenHintsRow, error) {
-	row := q.db.QueryRowContext(ctx, intKeyTokenHints, id)
-	var i IntKeyTokenHintsRow
-	err := row.Scan(&i.PrimaryTokenHint, &i.SecondaryTokenHint)
-	return i, err
-}
-
-const intKeyUIKValidateService = `-- name: IntKeyUIKValidateService :one
-SELECT
-    k.service_id
-FROM
-    uik_config c
-    JOIN integration_keys k ON k.id = c.id
-WHERE
-    c.id = $1
-    AND k.type = 'universal'
-    AND k.revoked_at IS NULL
-    AND k.expires_at > integration_key_clock()
-    AND (c.primary_token = $2
-        OR c.secondary_token = $2)
-`
-
-type IntKeyUIKValidateServiceParams struct {
-	KeyID   uuid.UUID
-	TokenID uuid.NullUUID
-}
-
-func (q *Queries) IntKeyUIKValidateService(ctx context.Context, arg IntKeyUIKValidateServiceParams) (uuid.UUID, error) {
-	row := q.db.QueryRowContext(ctx, intKeyUIKValidateService, arg.KeyID, arg.TokenID)
-	var service_id uuid.UUID
-	err := row.Scan(&service_id)
-	return service_id, err
 }
 
 const keyring_GetConfigPayloads = `-- name: Keyring_GetConfigPayloads :many

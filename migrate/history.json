@@ -2484,6 +2484,35 @@
           "sha256": "a8b34e39e6d3f46ecff6df53b215842cd0629eb86f049959367bc871089c74bf"
         }
       ]
+    },
+    {
+      "id": "ms-oncall-universal-integration-key-decommission",
+      "first_position": 318,
+      "provenance": "MS_ONCALL",
+      "source": {
+        "kind": "MS_ONCALL_CHECKPOINT_BASE",
+        "repository": "https://github.com/duj4/ms-oncall",
+        "checkpoint": "UNIVERSAL-INTEGRATION-KEY-DECOMMISSION",
+        "base_commit": "cb20bbd0440750793e7c1900db5dd599cdb1662c",
+        "base_tree": "0883169a45a025bd9a6a35536ef92a1ae3145cb6",
+        "authorization_repository": "https://github.com/duj4/ms-oncall-project",
+        "authorization_commit": "4c356551d8bc860547f0fd8fbfaa2077dd7bc173",
+        "authorization_tree": "c18159fa4d09e749de6a5fe49f9dc1c324780732"
+      },
+      "depends_on": {
+        "bundle_id": "ms-oncall-webhook-contact-method-private",
+        "migration_id": "20261208184731-webhook-contact-method-private.sql",
+        "sha256": "a8b34e39e6d3f46ecff6df53b215842cd0629eb86f049959367bc871089c74bf",
+        "evidence": "DIRECT_OWNER_UIK_RETIREMENT_APPEND_AFTER_EXACT_POSITION_317"
+      },
+      "adaptation_evidence": "OWNER_APPROVED_UNIVERSAL_INTEGRATION_KEY_DECOMMISSION",
+      "entries": [
+        {
+          "id": "20261209094039-universal-integration-key-decommission.sql",
+          "original_id": "20261209094039-universal-integration-key-decommission.sql",
+          "sha256": "b5c37f880805d4f5e1e87829d41f57bbc23386506c5c69e056122b0be655f1ce"
+        }
+      ]
     }
   ]
 }

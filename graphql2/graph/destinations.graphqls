@@ -323,3 +323,8 @@ type DynamicParamConfig {
   """
   defaultValue: ExprStringExpression!
 }
+
+"""
+Default parameter expression supplied by destination discovery.
+"""
+scalar ExprStringExpression

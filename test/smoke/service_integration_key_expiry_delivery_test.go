@@ -96,7 +96,7 @@ func TestServiceIntegrationKeyExpiryDelivery(t *testing.T) {
 		mapping_outcome,authoritative_evaluated_at,source_config_version,matched_count)
 		VALUES ($1,$2,'NORMAL',$2,'ORG_MEMBER','EXACTLY_ONE',now(),'expiry-synthetic',1)`, foreignAdmin, f.h.UUID("org-b"))
 	// A foreign PlatformAdmin can manage traditional-key recipients. Adding
-	// their own address through either direct tier must not expose a UIK.
+	// their own address through either direct tier does not alter the direct recipient scope.
 	foreignToken := f.h.GraphQLToken(foreignAdmin)
 	for _, setting := range []struct{ target, addresses string }{
 		{service, `"service@example.test","shared@example.test","foreignpa@example.test"`},
@@ -118,11 +118,10 @@ func TestServiceIntegrationKeyExpiryDelivery(t *testing.T) {
 	addEmail(foreignAdmin, "foreignpa@example.test", false, false)
 
 	key := f.issue(t, "Expiry original", "generic", ",lifetimeDays:14")
-	uik := f.issue(t, "Expiry universal", "universal", ",lifetimeDays:14")
 	replacement := f.issue(t, "Expiry replacement", "generic", ",lifetimeDays:90")
 	exec("UPDATE services SET maintenance_expires_at=now()+interval '1 day' WHERE id=$1", f.h.UUID("service-a"))
-	scanner := integrationkeyexpiry.New(db, a.ConfigStore, notification.NewManager(a.DestRegistry), a.RiverDBSQL, true)
-	other := integrationkeyexpiry.New(db, a.ConfigStore, notification.NewManager(a.DestRegistry), a.RiverDBSQL, true)
+	scanner := integrationkeyexpiry.New(db, a.ConfigStore, notification.NewManager(a.DestRegistry), a.RiverDBSQL)
+	other := integrationkeyexpiry.New(db, a.ConfigStore, notification.NewManager(a.DestRegistry), a.RiverDBSQL)
 	update(func(c config.Config) config.Config { c.SMTP.Enable = false; return c }, true)
 	require.NoError(t, scanner.Scan(ctx))
 	require.Zero(t, count("SELECT count(*) FROM integration_key_expiry_reminders"))
@@ -157,9 +156,8 @@ func TestServiceIntegrationKeyExpiryDelivery(t *testing.T) {
 			JOIN integration_keys k ON k.audit_resource_id=r.key_audit_id WHERE k.id=$1`, id)
 	}
 	require.Equal(t, 6, countKey(key.ID))
-	require.Equal(t, 4, countKey(uik.ID))
 	require.Zero(t, countKey(replacement.ID))
-	require.Equal(t, 10, count("SELECT count(*) FROM river_job WHERE kind='integration_key_expiry_delivery' AND args ? 'id' AND args - 'id' = '{}'::jsonb"))
+	require.Equal(t, 6, count("SELECT count(*) FROM river_job WHERE kind='integration_key_expiry_delivery' AND args ? 'id' AND args - 'id' = '{}'::jsonb"))
 
 	// The persisted policy changes while the running app cache still allows
 	// the domain. The same queued jobs must acquire no SMTP attempt.
@@ -174,7 +172,7 @@ func TestServiceIntegrationKeyExpiryDelivery(t *testing.T) {
 	require.Eventually(t, func() bool {
 		var n int
 		err := db.QueryRowContext(ctx, "SELECT count(*) FROM river_job WHERE kind='integration_key_expiry_delivery' AND state='scheduled'").Scan(&n)
-		return err == nil && n == 10
+		return err == nil && n == 6
 	}, 15*time.Second, 50*time.Millisecond)
 	require.Zero(t, count("SELECT sum(attempts) FROM integration_key_expiry_reminders"))
 	f.h.SMTP().WaitAndAssert()
@@ -189,14 +187,11 @@ func TestServiceIntegrationKeyExpiryDelivery(t *testing.T) {
 	for _, addr := range []string{"service", "org", "shared", "orgadmin", "foreignpa", "platform"} {
 		f.h.SMTP().ExpectMessage(addr+"@example.test", "Expiry original", "Integration Key Service A", "replacement")
 	}
-	for _, addr := range []string{"service", "org", "shared", "orgadmin"} {
-		f.h.SMTP().ExpectMessage(addr+"@example.test", "Expiry universal", "Integration Key Service A", "replacement")
-	}
 	f.h.SMTP().WaitAndAssert()
 	require.Eventually(t, func() bool {
 		var n int
 		err := db.QueryRowContext(ctx, "SELECT count(*) FROM integration_key_expiry_reminders WHERE state='sent' AND attempts=1").Scan(&n)
-		return err == nil && n == 10
+		return err == nil && n == 6
 	}, 5*time.Second, 30*time.Millisecond)
 	require.True(t, key.Lifecycle.ExpiresAt.Equal(f.load(t, key.ID).Lifecycle.ExpiresAt))
 	require.Equal(t, 4, count(`SELECT count(*) FROM product_audit_events
@@ -227,7 +222,6 @@ func TestServiceIntegrationKeyExpiryDelivery(t *testing.T) {
 	require.Zero(t, count(`SELECT cardinality(home_addresses) FROM service_expiry_recipients WHERE service_id=$1`, f.h.UUID("service-a")))
 
 	require.Empty(t, f.revoke(t, key.ID).Errors)
-	require.Empty(t, f.revoke(t, uik.ID).Errors)
 	revoked := f.issue(t, "Expiry then revoked", "generic", ",lifetimeDays:5")
 	expiring := f.issue(t, "Expiry then expires", "generic", ",lifetimeDays:1")
 	require.NoError(t, scanner.Scan(ctx))

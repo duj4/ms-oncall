@@ -9,7 +9,6 @@ import (
 	"strconv"
 	"time"
 
-	ast1 "github.com/expr-lang/expr/ast"
 	"github.com/target/goalert/alert"
 	"github.com/target/goalert/alert/alertlog"
 	"github.com/target/goalert/assignment"
@@ -118,24 +117,6 @@ type CalcRotationHandoffTimesInput struct {
 	Count            int                   `json:"count"`
 }
 
-type Clause struct {
-	Field    ast1.Node `json:"field"`
-	Operator string    `json:"operator"`
-	// Value is a constant value that the field should be compared against.
-	Value ast1.Node `json:"value"`
-	// Negate indicates whether the clause should be negated (e.g., not contains vs. contains).
-	Negate bool `json:"negate"`
-}
-
-type ClauseInput struct {
-	Field    ast1.Node `json:"field"`
-	Operator string    `json:"operator"`
-	// Value is a constant value that the field should be compared against.
-	Value ast1.Node `json:"value"`
-	// Negate indicates whether the clause should be negated (e.g., not contains vs. contains).
-	Negate bool `json:"negate"`
-}
-
 type ClearTemporarySchedulesInput struct {
 	ScheduleID   string                           `json:"scheduleID"`
 	Start        time.Time                        `json:"start"`
@@ -152,18 +133,6 @@ type CloseMatchingAlertInput struct {
 	Details *string `json:"details,omitempty"`
 	// Preferred over providing the summary & details.
 	Dedup *string `json:"dedup,omitempty"`
-}
-
-type Condition struct {
-	Clauses []Clause `json:"clauses"`
-}
-
-type ConditionInput struct {
-	Clauses []ClauseInput `json:"clauses"`
-}
-
-type ConditionToExprInput struct {
-	Condition *ConditionInput `json:"condition"`
 }
 
 type ConfigHint struct {
@@ -529,18 +498,6 @@ type EscalationPolicySearchOptions struct {
 	FavoritesOnly *bool `json:"favoritesOnly,omitempty"`
 	// Sort favorite escalation policies first.
 	FavoritesFirst *bool `json:"favoritesFirst,omitempty"`
-}
-
-// Expr contains helpers for working with Expr expressions.
-type Expr struct {
-	// exprToCondition converts an Expr expression to a Condition.
-	ExprToCondition *Condition `json:"exprToCondition"`
-	// conditionToExpr converts a Condition to an Expr expression.
-	ConditionToExpr string `json:"conditionToExpr"`
-}
-
-type ExprToConditionInput struct {
-	Expr string `json:"expr"`
 }
 
 // FieldSearchConnection is a connection to a list of FieldSearchResult.
@@ -1097,13 +1054,6 @@ type TimeZoneSearchOptions struct {
 	Omit   []string `json:"omit,omitempty"`
 }
 
-type TokenInfo struct {
-	// primaryHint is a hint for the primary token. It is empty if the primary token is not set.
-	PrimaryHint string `json:"primaryHint"`
-	// secondaryHint is a hint for the secondary token. It is empty if the secondary token is not set.
-	SecondaryHint string `json:"secondaryHint"`
-}
-
 type UpdateAlertsByServiceInput struct {
 	ServiceID string      `json:"serviceID"`
 	NewStatus AlertStatus `json:"newStatus"`
@@ -1172,21 +1122,6 @@ type UpdateHeartbeatMonitorInput struct {
 	// Muting a monitor will prevent it from triggering new alerts, but existing
 	// alerts will remain active until closed or the monitor is healthy again.
 	Muted *string `json:"muted,omitempty"`
-}
-
-type UpdateKeyConfigInput struct {
-	KeyID string           `json:"keyID"`
-	Rules []gadb.UIKRuleV1 `json:"rules,omitempty"`
-	// setRule allows you to set a single rule. If ID is provided, the rule with that ID will be updated. If ID is not provided, a new rule will be created and appended to the list of rules.
-	SetRule *gadb.UIKRuleV1 `json:"setRule,omitempty"`
-	// setRuleActions allows you to set the actions for a single rule by ID.
-	SetRuleActions *gadb.UIKRuleV1 `json:"setRuleActions,omitempty"`
-	// setRuleOrder allows you to reorder rules by ID.
-	SetRuleOrder []string `json:"setRuleOrder,omitempty"`
-	// deleteRule allows you to delete a single rule by ID.
-	DeleteRule *string `json:"deleteRule,omitempty"`
-	// defaultAction is the action to take if no rules match the request.
-	DefaultActions []gadb.UIKActionV1 `json:"defaultActions,omitempty"`
 }
 
 type UpdateRotationInput struct {
@@ -2019,8 +1954,6 @@ const (
 	//
 	// A separate error will be returned for each invalid value.
 	ErrorCodeInvalidMapFieldValue ErrorCode = "INVALID_MAP_FIELD_VALUE"
-	// The expr expression is too complex to be converted to a Condition.
-	ErrorCodeExprTooComplex ErrorCode = "EXPR_TOO_COMPLEX"
 )
 
 var AllErrorCode = []ErrorCode{
@@ -2032,12 +1965,11 @@ var AllErrorCode = []ErrorCode{
 	ErrorCodeInvalidInputValue,
 	ErrorCodeInvalidDestFieldValue,
 	ErrorCodeInvalidMapFieldValue,
-	ErrorCodeExprTooComplex,
 }
 
 func (e ErrorCode) IsValid() bool {
 	switch e {
-	case ErrorCodeDeletionBlocked, ErrorCodeDeletionConfirmationRequired, ErrorCodeDeletionDependencyChanged, ErrorCodeDeletionUnavailable, ErrorCodeDeletionPreviewLimitExceeded, ErrorCodeInvalidInputValue, ErrorCodeInvalidDestFieldValue, ErrorCodeInvalidMapFieldValue, ErrorCodeExprTooComplex:
+	case ErrorCodeDeletionBlocked, ErrorCodeDeletionConfirmationRequired, ErrorCodeDeletionDependencyChanged, ErrorCodeDeletionUnavailable, ErrorCodeDeletionPreviewLimitExceeded, ErrorCodeInvalidInputValue, ErrorCodeInvalidDestFieldValue, ErrorCodeInvalidMapFieldValue:
 		return true
 	}
 	return false
@@ -2200,7 +2132,6 @@ const (
 	IntegrationKeyTypeSite24x7               IntegrationKeyType = "site24x7"
 	IntegrationKeyTypePrometheusAlertmanager IntegrationKeyType = "prometheusAlertmanager"
 	IntegrationKeyTypeEmail                  IntegrationKeyType = "email"
-	IntegrationKeyTypeUniversal              IntegrationKeyType = "universal"
 )
 
 var AllIntegrationKeyType = []IntegrationKeyType{
@@ -2209,12 +2140,11 @@ var AllIntegrationKeyType = []IntegrationKeyType{
 	IntegrationKeyTypeSite24x7,
 	IntegrationKeyTypePrometheusAlertmanager,
 	IntegrationKeyTypeEmail,
-	IntegrationKeyTypeUniversal,
 }
 
 func (e IntegrationKeyType) IsValid() bool {
 	switch e {
-	case IntegrationKeyTypeGeneric, IntegrationKeyTypeGrafana, IntegrationKeyTypeSite24x7, IntegrationKeyTypePrometheusAlertmanager, IntegrationKeyTypeEmail, IntegrationKeyTypeUniversal:
+	case IntegrationKeyTypeGeneric, IntegrationKeyTypeGrafana, IntegrationKeyTypeSite24x7, IntegrationKeyTypePrometheusAlertmanager, IntegrationKeyTypeEmail:
 		return true
 	}
 	return false

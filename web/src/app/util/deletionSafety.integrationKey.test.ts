@@ -38,7 +38,6 @@ test.each([
   'grafana',
   'prometheusAlertmanager',
   'site24x7',
-  'universal',
 ])('authorized same-row identity for %s has distinct namespaces', (type) => {
   const result = identityResult()
   result.data.integrationKey.type = type
@@ -312,8 +311,6 @@ test.each([
   ).rejects.toBeDefined()
 })
 test.each([
-  'Universal Key',
-  'UIK Config',
   'Broken Service',
   'Broken AlertLog',
   'Cross Organization',

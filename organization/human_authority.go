@@ -87,20 +87,19 @@ const administratorEmails = `
 		AND cm.dest->>'Type'='builtin-smtp-email'
 		AND jsonb_typeof(cm.dest->'Args'->'email_address')='string'
 		AND ((o.id=$1 AND a.organization_role='ORG_ADMIN') OR
-			(u.role='admin' AND (NOT $2 OR o.id=$1)))`
+			u.role='admin')`
 
 // OpenCurrentAdministratorEmails is internal to expiry delivery. It applies the
-// same persisted Human authority contract used at request admission. UIK
-// uses the Home restriction for every administrator, including PlatformAdmins.
-func OpenCurrentAdministratorEmails(ctx context.Context, tx *sql.Tx, orgID uuid.UUID, homeOnly bool) (*sql.Rows, error) {
-	return tx.QueryContext(ctx, administratorEmails+" ORDER BY cm.id", orgID, homeOnly)
+// same persisted Human authority contract used at request admission.
+func OpenCurrentAdministratorEmails(ctx context.Context, tx *sql.Tx, orgID uuid.UUID) (*sql.Rows, error) {
+	return tx.QueryContext(ctx, administratorEmails+" ORDER BY cm.id", orgID)
 }
 
 // LockCurrentAdministratorEmail revalidates and locks the one matching source,
 // including the current role, Home assignment and verified contact method.
-func LockCurrentAdministratorEmail(ctx context.Context, tx *sql.Tx, orgID uuid.UUID, homeOnly bool, methodID uuid.UUID) (string, error) {
+func LockCurrentAdministratorEmail(ctx context.Context, tx *sql.Tx, orgID uuid.UUID, methodID uuid.UUID) (string, error) {
 	var id uuid.UUID
 	var address string
-	err := tx.QueryRowContext(ctx, administratorEmails+" AND cm.id=$3 FOR SHARE OF u,a,cm", orgID, homeOnly, methodID).Scan(&id, &address)
+	err := tx.QueryRowContext(ctx, administratorEmails+" AND cm.id=$2 FOR SHARE OF u,a,cm", orgID, methodID).Scan(&id, &address)
 	return address, err
 }

@@ -92,7 +92,6 @@ export function verifyIntegrationKeyIdentity(
       'grafana',
       'prometheusAlertmanager',
       'site24x7',
-      'universal',
     ].includes(expected.type) ||
     typeof key.name !== 'string' ||
     !(

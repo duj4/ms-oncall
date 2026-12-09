@@ -86,7 +86,6 @@ var unsupportedQueries = map[ds.ResourceKind]string{
 	ds.ResourceUser:                `SELECT EXISTS(SELECT 1 FROM public.user_slack_data WHERE id=ANY($1::uuid[])) OR EXISTS(SELECT 1 FROM public.user_calendar_subscriptions WHERE user_id=ANY($1::uuid[]))`,
 	ds.ResourceAlert:               `SELECT EXISTS(SELECT 1 FROM public.twilio_sms_callbacks WHERE alert_id=ANY($1::bigint[])) OR EXISTS(SELECT 1 FROM public.outgoing_messages WHERE status_alert_ids && $1::bigint[])`,
 	ds.ResourceOutgoingMessage:     `SELECT EXISTS(SELECT 1 FROM public.outgoing_messages WHERE id=ANY($1::uuid[]) AND status_alert_ids IS NOT NULL)`,
-	ds.ResourceIntegrationKey:      `SELECT EXISTS(SELECT 1 FROM public.uik_config cfg JOIN public.integration_keys k ON k.id=cfg.id WHERE k.audit_resource_id=ANY($1::uuid[]))`,
 }
 
 func (c *collector) collectKind(kind ds.ResourceKind, ids []string) error {

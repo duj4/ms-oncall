@@ -148,7 +148,7 @@ func TestIntegrationKeyAuthorityMemberBoundaries(t *testing.T) {
 		},
 		"nested": func() error { _, e := app.Service().IntegrationKeys(ctx, &service.Service{ID: id}); return e },
 		"raw ID": func() error {
-			_, e := app.IntegrationKey().ID(ctx, &integrationkey.IntegrationKey{ID: id, Type: integrationkey.TypeUniversal})
+			_, e := app.IntegrationKey().ID(ctx, &integrationkey.IntegrationKey{ID: id, Type: integrationkey.Type("universal")})
 			return e
 		},
 		"raw href": func() error { _, e := app.IntegrationKey().Href(ctx, &integrationkey.IntegrationKey{ID: id}); return e },
@@ -220,7 +220,7 @@ func TestIntegrationKeyAuthorityInvalidTargets(t *testing.T) {
 	scope, err := a.serviceTarget(ctx, db, uuid.NewString(), integrationkey.TypeGeneric)
 	require.NoError(t, err)
 	require.Equal(t, f.targetOrg, *scope)
-	_, err = a.serviceTarget(ctx, db, uuid.NewString(), integrationkey.TypeUniversal)
+	_, err = a.serviceTarget(ctx, db, uuid.NewString(), integrationkey.Type("universal"))
 	require.True(t, permission.IsPermissionError(err))
 	// Nil alone is never authority, even with a stray PA bit.
 	_, err = (&integrationKeyAuthority{platformAdmin: true}).targetOrganization(f.targetOrg, integrationkey.TypeGeneric)
@@ -234,16 +234,16 @@ func TestIntegrationKeyAuthorityTargetsAndRawSinks(t *testing.T) {
 				ctx, db, f := ikAuthorityContext(t, role, pa)
 				app := &App{DB: db}
 				id := uuid.NewString()
-				for _, kind := range []integrationkey.Type{integrationkey.TypeGeneric, integrationkey.TypeGrafana, integrationkey.TypeSite24x7, integrationkey.TypePrometheusAlertmanager, integrationkey.TypeEmail, integrationkey.TypeUniversal} {
+				for _, kind := range []integrationkey.Type{integrationkey.TypeGeneric, integrationkey.TypeGrafana, integrationkey.TypeSite24x7, integrationkey.TypePrometheusAlertmanager, integrationkey.TypeEmail} {
 					for _, foreign := range []bool{false, true} {
 						f.targetOrg = f.home
 						if foreign {
 							f.targetOrg = uuid.New()
 						}
 						f.targetType = kind
-						raw := &integrationkey.IntegrationKey{ID: id, Type: integrationkey.TypeUniversal, ServiceID: uuid.NewString()}
+						raw := &integrationkey.IntegrationKey{ID: id, Type: integrationkey.Type("universal"), ServiceID: uuid.NewString()}
 						got, err := app.IntegrationKey().ID(ctx, raw)
-						allow := (pa || role == organization.OrganizationRoleAdmin) && (!foreign || (pa && kind != integrationkey.TypeUniversal))
+						allow := (pa || role == organization.OrganizationRoleAdmin) && (!foreign || pa)
 						if allow {
 							require.NoError(t, err)
 							require.Equal(t, id, got)
@@ -254,7 +254,7 @@ func TestIntegrationKeyAuthorityTargetsAndRawSinks(t *testing.T) {
 						href, err := app.IntegrationKey().Href(ctx, raw)
 						if allow {
 							require.NoError(t, err)
-							if kind != integrationkey.TypeUniversal && kind != integrationkey.TypeEmail {
+							if kind != integrationkey.TypeEmail {
 								require.Contains(t, href, id)
 								require.NotContains(t, href, "/uik")
 							}

@@ -13,7 +13,6 @@ import (
 	"github.com/target/goalert/assignment"
 	ds "github.com/target/goalert/deletionsafety"
 	collector "github.com/target/goalert/deletionsafety/postgres"
-	"github.com/target/goalert/expflag"
 	"github.com/target/goalert/gadb"
 	"github.com/target/goalert/graphql2"
 	"github.com/target/goalert/integrationkey"
@@ -39,7 +38,6 @@ func keyProfileFixtureFor(t *testing.T, ctx context.Context, db *sql.DB, kind in
 func keyProfileCreate(t *testing.T, ctx context.Context, db *sql.DB, service, org uuid.UUID, kind integrationkey.Type) (uuid.UUID, uuid.UUID) {
 	t.Helper()
 	app := enforcementApp(t, ctx, db)
-	ctx = expflag.Context(ctx, expflag.FlagSet{expflag.UnivKeys})
 	k, err := app.IntKeyStore.Create(ctx, db, &integrationkey.IntegrationKey{Name: "key-" + uuid.NewString(), ServiceID: service.String(), Type: kind}, &org)
 	require.NoError(t, err)
 	id := uuid.MustParse(k.ID)
@@ -230,16 +228,9 @@ func TestPostgresDeletionEnforcementIntegrationKeyFailClosed(t *testing.T) {
 	base, _, db := boundedAuditDB(t, len(Names()))
 	ctx := permission.SystemContext(base, "KeyProfileTest")
 	app := enforcementApp(t, ctx, db)
-	for _, shape := range []string{"universal", "universal_missing_config", "orphan_history", "cross_org_history", "member", "foreign", "stale_actor", "mixed", "budget"} {
+	for _, shape := range []string{"orphan_history", "cross_org_history", "member", "foreign", "stale_actor", "mixed", "budget"} {
 		t.Run(shape, func(t *testing.T) {
-			kind := integrationkey.TypeGeneric
-			if strings.HasPrefix(shape, "universal") {
-				kind = integrationkey.TypeUniversal
-			}
-			f := keyProfileFixtureFor(t, ctx, db, kind)
-			if shape == "universal_missing_config" {
-				require.NoError(t, app.IntKeyStore.SetConfig(ctx, db, f.credential, nil))
-			}
+			f := keyProfileFixtureFor(t, ctx, db, integrationkey.TypeGeneric)
 			use := ctx
 			switch shape {
 			case "orphan_history":

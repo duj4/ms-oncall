@@ -22,7 +22,6 @@ describe('error code classification', () => {
   it.each<[ErrorCode, boolean, boolean]>([
     ['INVALID_INPUT_VALUE', true, false],
     ['INVALID_DEST_FIELD_VALUE', false, true],
-    ['EXPR_TOO_COMPLEX', false, false],
     ['INVALID_MAP_FIELD_VALUE', false, false],
   ])('preserves %s classification', (code, inputField, destField) => {
     const error = new GraphQLError('existing error', {

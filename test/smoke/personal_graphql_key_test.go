@@ -15,7 +15,6 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"github.com/target/goalert/auth"
-	"github.com/target/goalert/expflag"
 	"github.com/target/goalert/graphql2"
 	"github.com/target/goalert/organization"
 	"github.com/target/goalert/test/smoke/harness"
@@ -46,7 +45,7 @@ type personalResult struct {
 func newPersonalFixture(t *testing.T) personalFixture {
 	t.Helper()
 	harness.RequireDatabase(t)
-	f := personalFixture{globalOrganizationFixtureWithFlags(t, expflag.FlagSet{expflag.UnivKeys}), time.Now().UTC().Truncate(time.Minute)}
+	f := personalFixture{globalOrganizationFixture(t), time.Now().UTC().Truncate(time.Minute)}
 	s2Exec(t, f.s2Fixture, `CREATE TABLE personal_key_test_clock (decision_at timestamptz NOT NULL)`)
 	s2Exec(t, f.s2Fixture, `INSERT INTO personal_key_test_clock VALUES ($1)`, f.now)
 	s2Exec(t, f.s2Fixture, `CREATE OR REPLACE FUNCTION public.personal_key_clock() RETURNS timestamptz
@@ -223,42 +222,6 @@ func (r personalResult) requireDenied(t *testing.T) {
 	require.Positive(t, r.errors)
 }
 
-func personalUIK(t *testing.T, f personalFixture, admin personalReceipt) {
-	t.Helper()
-	key := f.human(t, "oa", fmt.Sprintf(`mutation{createIntegrationKey(input:{name:"Personal test UIK",type:universal,serviceID:%q}){id}}`, f.h.UUID("svc-a")))
-	key.requireOK(t, "createIntegrationKey")
-	var material struct{ ID string }
-	if json.Unmarshal(key.data["createIntegrationKey"], &material) != nil || material.ID == "" {
-		t.Fatal("synthetic integration credential was not created")
-	}
-	generate := `mutation Generate($id:ID!){...Request} fragment Request on Mutation {safe:generateKeyToken(id:$id)}`
-	call := func(bearer string) personalResult {
-		return personalCall(t, f, "/api/graphql", bearer, generate, map[string]any{"id": material.ID}, nil)
-	}
-	slotState := func() string {
-		return s2Scalar(t, f.s2Fixture, `SELECT (primary_token IS NOT NULL)::text||':'||(secondary_token IS NOT NULL)::text
-			FROM uik_config WHERE id=$1`, material.ID)
-	}
-	call(admin.Token).requireDenied(t)
-	require.Equal(t, "false:false", slotState())
-	personalCall(t, f, "/api/graphql", "", generate, map[string]any{"id": material.ID}, func(req *http.Request) {
-		req.AddCookie(&http.Cookie{Name: auth.CookieName, Value: f.tokens["oa"]})
-	}).requireOK(t, "safe")
-	require.Equal(t, "true:false", slotState())
-	call(admin.Token).requireDenied(t)
-	require.Equal(t, "true:false", slotState())
-	personalCall(t, f, "/api/graphql", "", generate, map[string]any{"id": material.ID}, func(req *http.Request) {
-		req.AddCookie(&http.Cookie{Name: auth.CookieName, Value: f.tokens["oa"]})
-	}).requireOK(t, "safe")
-	require.Equal(t, "true:true", slotState())
-	f.gql(t, admin.Token, fmt.Sprintf(`mutation{promoteSecondaryToken(id:%q)}`, material.ID)).requireOK(t, "promoteSecondaryToken")
-	require.Equal(t, "true:false", slotState())
-	f.human(t, "oa", fmt.Sprintf(`mutation{generateKeyToken(id:%q)}`, material.ID)).requireOK(t, "generateKeyToken")
-	f.gql(t, admin.Token, fmt.Sprintf(`mutation{deleteSecondaryToken(id:%q)}`, material.ID)).requireOK(t, "deleteSecondaryToken")
-	require.Equal(t, "true:false", slotState())
-	f.gql(t, admin.Token, fmt.Sprintf(`mutation{updateKeyConfig(input:{keyID:%q,defaultActions:[]})}`, material.ID)).requireOK(t, "updateKeyConfig")
-}
-
 func personalAlert(t *testing.T, f personalFixture, member personalReceipt) {
 	t.Helper()
 	var home, foreign int
@@ -394,7 +357,6 @@ func TestPersonalGraphQLKeyAuthority(t *testing.T) {
 		f.h.UUID("sched-a"), f.h.UUID("aowner"))).requireOK(t, "createUserOverride")
 	f.gql(t, member.Token, fmt.Sprintf(`mutation{updateUserContactMethod(input:{id:%q,name:"Personal CM"})}`, f.h.UUID("cm-om"))).requireOK(t, "updateUserContactMethod")
 	f.gql(t, member.Token, fmt.Sprintf(`mutation{updateUserContactMethod(input:{id:%q,name:"Denied CM"})}`, f.h.UUID("cm-b"))).requireDenied(t)
-	personalUIK(t, f, admin)
 	personalAlert(t, f, member)
 	personalCMNRDeletion(t, f, platform)
 

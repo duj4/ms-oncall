@@ -59,7 +59,7 @@ func ikRequireDenied(t *testing.T, h *harness.Harness, query string) {
 	require.Contains(t, response.Errors[0].Message, "access denied")
 	body, err := json.Marshal(response)
 	require.NoError(t, err)
-	for _, kind := range append(append([]string{}, ikCredentialTypes...), "universal") {
+	for _, kind := range append(append([]string{}, ikCredentialTypes...), "extra") {
 		for _, suffix := range []string{"a", "b"} {
 			require.NotContains(t, string(body), h.UUID(kind+"-"+suffix))
 		}
@@ -69,7 +69,7 @@ func ikRequireDenied(t *testing.T, h *harness.Harness, query string) {
 func TestGraphQLIntegrationKeyAuthorizationMember(t *testing.T) {
 	h := ikAuthorizationHarness(t)
 	before := ikAuthorizationSnapshot(t, h)
-	for _, kind := range append(append([]string{}, ikCredentialTypes...), "universal") {
+	for _, kind := range append(append([]string{}, ikCredentialTypes...), "extra") {
 		for _, fields := range []string{"id", "href", "name type serviceID", "__typename"} {
 			ikRequireDenied(t, h, fmt.Sprintf(`{integrationKey(id:%q){%s}}`, h.UUID(kind+"-a"), fields))
 		}
@@ -162,9 +162,9 @@ func TestGraphQLIntegrationKeyAuthorizationPlatformAdmin(t *testing.T) {
 				}
 				cursor = data.IntegrationKeys.PageInfo.EndCursor
 			}
-			require.Len(t, seen, 13)
-			require.False(t, seen[h.UUID("universal-b")])
-			require.True(t, seen[h.UUID("universal-a")])
+			require.Len(t, seen, 14)
+			require.True(t, seen[h.UUID("extra-b")])
+			require.True(t, seen[h.UUID("extra-a")])
 			for _, kind := range ikCredentialTypes {
 				read := stepOrganizationQuery(t, h, fmt.Sprintf(`{integrationKey(id:%q){id href}}`, h.UUID(kind+"-b")))
 				require.Empty(t, read.Errors)
@@ -172,7 +172,6 @@ func TestGraphQLIntegrationKeyAuthorizationPlatformAdmin(t *testing.T) {
 				require.Empty(t, created.Errors)
 				require.Contains(t, string(created.Data), h.UUID("service-b"))
 			}
-			ikRequireDenied(t, h, fmt.Sprintf(`{integrationKey(id:%q){name}}`, h.UUID("universal-b")))
 			ikRequireDenied(t, h, fmt.Sprintf(`mutation{createIntegrationKey(input:{serviceID:%q,name:"Invalid target",type:generic}){__typename}}`, h.UUID("service-missing")))
 			// Raw-parent checks supplement, rather than replace, signed HTTP above.
 			session := uuid.NewString()
@@ -191,32 +190,16 @@ func TestGraphQLIntegrationKeyAuthorizationPlatformAdmin(t *testing.T) {
 			keys, err := app.Service().IntegrationKeys(ctx, &service.Service{ID: h.UUID("service-b")})
 			require.NoError(t, err)
 			for _, key := range keys {
-				require.NotEqual(t, integrationkey.TypeUniversal, key.Type)
 				if key.ID == h.UUID("generic-b") {
 					require.Equal(t, "synthetic-managed", key.ExternalSystemName)
 				}
 			}
-			id, err := app.IntegrationKey().ID(ctx, &integrationkey.IntegrationKey{ID: h.UUID("generic-b"), Type: integrationkey.TypeUniversal, ServiceID: h.UUID("service-a")})
+			id, err := app.IntegrationKey().ID(ctx, &integrationkey.IntegrationKey{ID: h.UUID("generic-b"), Type: integrationkey.TypeGrafana, ServiceID: h.UUID("service-a")})
 			require.NoError(t, err)
 			require.Equal(t, h.UUID("generic-b"), id)
 			// Removing real PA status must take effect on the next signed request.
 			ikSetAuthority(t, h, role, false)
 			ikRequireDenied(t, h, fmt.Sprintf(`{integrationKey(id:%q){id}}`, h.UUID("generic-b")))
 		})
-	}
-}
-
-func TestGraphQLIntegrationKeyAuthorizationUIKDefaultOff(t *testing.T) {
-	h := harness.NewHarness(t, integrationKeyOrganizationSQL, "")
-	t.Cleanup(h.Close)
-	pauseStepOrganizationEngine(t, h)
-	ikSetAuthority(t, h, "ORG_ADMIN", false)
-	for _, query := range []string{
-		fmt.Sprintf(`mutation{createIntegrationKey(input:{serviceID:%q,name:"UIK",type:universal}){id}}`, h.UUID("service-a")),
-		fmt.Sprintf(`mutation{generateKeyToken(id:%q)}`, h.UUID("universal-a")),
-		fmt.Sprintf(`{integrationKey(id:%q){config{rules{id}} tokenInfo{primaryHint}}}`, h.UUID("universal-a")),
-	} {
-		response := stepOrganizationQuery(t, h, query)
-		require.NotEmpty(t, response.Errors)
 	}
 }

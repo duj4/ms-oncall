@@ -139,7 +139,7 @@ type Config struct {
 
 	IntegrationKeyExpiry struct {
 		AllowedEmailDomains []string `info:"Exact domains match the whole mail domain. A rule such as *.example.com matches one or more subdomain levels, excluding example.com itself. An empty list pauses all expiry email."`
-		PlatformRecipients  []string `info:"Additional recipients for integration key expiry notifications. Each address must match the allowed email domains. Home-restricted universal keys are excluded."`
+		PlatformRecipients  []string `info:"Additional recipients for integration key expiry notifications. Each address must match the allowed email domains."`
 	}
 
 	Webhook struct {

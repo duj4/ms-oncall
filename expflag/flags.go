@@ -5,13 +5,13 @@ import "sort"
 type Flag string
 
 const (
-	Example  Flag = "example"
-	UnivKeys Flag = "univ-keys"
+	Example Flag = "example"
+	Signals Flag = "signals"
 )
 
 var desc = map[Flag]string{
-	Example:  "An example experimental flag to demonstrate usage.",
-	UnivKeys: "Universal integration key support.",
+	Example: "An example experimental flag to demonstrate usage.",
+	Signals: "Enable independent Signal delivery.",
 }
 
 // AllFlags returns a slice of all experimental flags sorted by name.

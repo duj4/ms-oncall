@@ -31,8 +31,8 @@
 // Internal completeness flags are diagnostics, not a wire error contract.
 //
 // Known schema boundaries without an accepted V1 mapping stop the affected
-// projection: labels, heartbeat children, provider compatibility rows, universal
-// key config and calendar credentials. A Rotation root admits its complete
+// projection: labels, heartbeat children, provider compatibility rows and
+// calendar credentials. A Rotation root admits its complete
 // Participant/State closure only for consistent version-2 runtime and scoped
 // Users; historical or malformed State and other roots' runtime remain closed. A raw
 // TemporarySchedule shift with an empty effective intersection is Unsupported:

@@ -45,7 +45,6 @@ func TestCMDeleteExplicitNonHumanSourceBeforeDatabase(t *testing.T) {
 	owner := uuid.NewString()
 	for _, sourceType := range []permission.SourceType{
 		permission.SourceTypeGQLAPIKey,
-		permission.SourceTypeUIK,
 		permission.SourceTypeContactMethod,
 		permission.SourceType(999),
 	} {
