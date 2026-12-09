@@ -9,12 +9,13 @@ WHERE
     AND revoked_at IS NULL
     AND expires_at > integration_key_clock();
 
--- name: IntKeyCreate :exec
+-- name: IntKeyCreate :one
 WITH issue AS MATERIALIZED (SELECT integration_key_clock() AS issued_at)
 INSERT INTO integration_keys(id, name, type, service_id, external_system_name, created_at, expires_at)
 SELECT @id, @name, @type, @service_id, @external_system_name, issued_at,
     issued_at + sqlc.arg(lifetime_days)::integer * interval '24 hours'
-FROM issue;
+FROM issue
+RETURNING audit_resource_id;
 
 -- name: IntKeyLifecycle :one
 WITH decision AS MATERIALIZED (SELECT integration_key_clock()::timestamptz AS observed_at)
@@ -38,7 +39,8 @@ SELECT
     integration_keys.name,
     integration_keys.type,
     integration_keys.service_id,
-    integration_keys.external_system_name
+    integration_keys.external_system_name,
+    integration_keys.audit_resource_id
 FROM
     integration_keys
 WHERE
@@ -53,7 +55,8 @@ SELECT
     integration_keys.name,
     integration_keys.type,
     integration_keys.service_id,
-    integration_keys.external_system_name
+    integration_keys.external_system_name,
+    integration_keys.audit_resource_id
 FROM
     integration_keys
 WHERE

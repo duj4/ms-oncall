@@ -20,6 +20,6 @@ enum IntegrationKeyLifecycleStatus {
 }
 
 extend type Mutation {
-  """Permanently disable an integration key without deleting its configuration."""
+  """Permanently disable an integration key by management ID."""
   revokeIntegrationKey(id: ID!): Boolean!
 }

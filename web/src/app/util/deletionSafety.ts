@@ -512,7 +512,7 @@ export async function loadDeletionPreview(
   if (
     profile.previewType === 'INTEGRATION_KEY' &&
     (!isVerifiedIntegrationKeySelection(integrationKey) ||
-      integrationKey.auditID !== id)
+      integrationKey.id !== id)
   )
     throw new PreviewFailure('unsupported')
   const cursors = new Set<string>()
@@ -640,12 +640,12 @@ export function deleteVariables(
   acknowledged: boolean,
   integrationKey?: IntegrationKeyDeletionSelection,
 ): DeletionDeleteVariables {
-  const dualIdentity = profile.previewType === 'INTEGRATION_KEY'
+  const isIntegrationKey = profile.previewType === 'INTEGRATION_KEY'
   if (
-    dualIdentity
+    isIntegrationKey
       ? profile.deleteType !== 'integrationKey' ||
         !isVerifiedIntegrationKeySelection(integrationKey) ||
-        integrationKey.legacyID !== id ||
+        integrationKey.id !== id ||
         !verifyIntegrationKeyPreview(integrationKey, preview)
       : integrationKey !== undefined
   )
@@ -653,7 +653,7 @@ export function deleteVariables(
   if (
     (profile.validatePreview && !profile.validatePreview(preview, id)) ||
     preview.targets.length !== 1 ||
-    preview.targets[0].id !== (dualIdentity ? integrationKey!.auditID : id) ||
+    preview.targets[0].id !== id ||
     preview.targets[0].type !== profile.previewType ||
     preview.operation !== 'DELETE_RESOURCES' ||
     preview.policyVersion !== 'deletion-safety-spec1-v2' ||

@@ -328,7 +328,6 @@ test('Service Creation with Existing Label and Label Filtering', async ({
 
   const key = `${c.word({ length: 4 })}/${c.word({ length: 3 })}`
   const value = c.word({ length: 8 })
-  const intKey = c.word({ length: 5 }) + ' Key'
   const diffName = 'pw-service ' + c.name()
   const diffDescription = c.sentence()
 
@@ -336,7 +335,6 @@ test('Service Creation with Existing Label and Label Filtering', async ({
   await createService(page, name, description)
 
   // Make an integration key
-  await createIntegrationKey(page, intKey, isMobile)
 
   // Return to the service
   if (isMobile) {
@@ -431,13 +429,7 @@ test('Service Creation with Existing Label and Label Filtering', async ({
   await page.getByRole('button', { name: 'Search Services by Filters' }).click()
   await page.getByRole('button', { name: 'Reset' }).click()
 
-  // Filter by integration key, should find the service
-  await page.getByLabel('Select Integration Key').click()
-  await page.getByRole('option', { name: intKey }).getByRole('listitem').click()
-  await page.getByRole('button', { name: 'Done' }).click()
-  await expect(
-    page.getByRole('link', { name: name + ' ' + description }),
-  ).toBeVisible()
+  await expect(page.getByLabel('Select Integration Key')).toHaveCount(0)
 })
 
 test('Service Search', async ({ page, isMobile }) => {

@@ -79,7 +79,7 @@ func keyProfileVersion(t *testing.T, ctx context.Context, db *sql.DB, safe uuid.
 }
 func keyProfileEnforce(t *testing.T, ctx context.Context, tx *sql.Tx, f keyProfileFixture, version string) context.Context {
 	t.Helper()
-	bound, err := collector.Enforce(ctx, tx, keyProfileSelectors(f.credential), version, true, authorizeDeletionFixture(keyProfileRoot(f.safe)))
+	bound, err := collector.Enforce(ctx, tx, keyProfileSelectors(f.safe), version, true, authorizeDeletionFixture(keyProfileRoot(f.safe)))
 	require.NoError(t, err)
 	return bound
 }
@@ -107,14 +107,16 @@ func TestPostgresDeletionEnforcementIntegrationKeyBusiness(t *testing.T) {
 			f := keyProfileFixtureFor(t, ctx, db, kind)
 			other, _ := keyProfileCreate(t, ctx, db, f.service, f.org, kind)
 			human := previewAdmit(t, base, db, f.actor)
-			_, err := app.Mutation().DeleteAll(human, keyProfileInput(f.credential), nil)
+			_, err := app.Mutation().DeleteAll(human, keyProfileInput(f.safe), nil)
 			enforceCode(t, err, ds.DeletionConfirmationRequired)
 			confirm := enforcementPreview(t, human, app, keyProfilePreview(f.safe)...)
 			stale := *confirm
 			stale.ExpectedImpactVersion = "stale"
-			_, err = app.Mutation().DeleteAll(human, keyProfileInput(f.credential), &stale)
+			_, err = app.Mutation().DeleteAll(human, keyProfileInput(f.safe), &stale)
 			enforceCode(t, err, ds.DeletionDependencyChanged)
-			_, err = app.Mutation().DeleteAll(human, keyProfileInput(f.credential, f.credential, uuid.New(), uuid.Nil), confirm)
+			_, err = app.Mutation().DeleteAll(human, keyProfileInput(f.safe, f.safe, uuid.New()), confirm)
+			enforceCode(t, err, ds.DeletionUnavailable)
+			_, err = app.Mutation().DeleteAll(human, keyProfileInput(f.safe, f.safe), confirm)
 			require.NoError(t, err)
 			require.Zero(t, enforcementCount(t, ctx, db, `SELECT count(*) FROM integration_keys WHERE audit_resource_id=$1`, f.safe))
 			require.Equal(t, 1, enforcementCount(t, ctx, db, `SELECT count(*) FROM integration_keys WHERE id=$1`, other))
@@ -128,10 +130,10 @@ func TestPostgresDeletionEnforcementIntegrationKeyBusiness(t *testing.T) {
 			require.Equal(t, "EXPLICIT", event.Provenance)
 			require.Equal(t, "explicit_sql", event.DeletionMechanism)
 			require.Equal(t, "explicit_target", event.Cause)
-			_, err = app.Mutation().DeleteAll(human, keyProfileInput(f.credential), confirm)
-			enforceCode(t, err, ds.DeletionDependencyChanged)
-			_, err = app.Mutation().DeleteAll(human, keyProfileInput(f.credential), nil)
-			require.NoError(t, err)
+			_, err = app.Mutation().DeleteAll(human, keyProfileInput(f.safe), confirm)
+			enforceCode(t, err, ds.DeletionUnavailable)
+			_, err = app.Mutation().DeleteAll(human, keyProfileInput(f.safe), nil)
+			enforceCode(t, err, ds.DeletionUnavailable)
 		})
 	}
 }
@@ -143,11 +145,11 @@ func TestPostgresDeletionEnforcementIntegrationKeyHumanBatch(t *testing.T) {
 	f := keyProfileFixtureFor(t, ctx, db, integrationkey.TypeGeneric)
 	service := uuid.New()
 	serviceProfileInsert(t, ctx, db, service, f.org, f.policy)
-	b, bs := keyProfileCreate(t, ctx, db, f.service, f.org, integrationkey.TypeGrafana)
-	c, cs := keyProfileCreate(t, ctx, db, service, f.org, integrationkey.TypeEmail)
+	_, bs := keyProfileCreate(t, ctx, db, f.service, f.org, integrationkey.TypeGrafana)
+	_, cs := keyProfileCreate(t, ctx, db, service, f.org, integrationkey.TypeEmail)
 	human := previewAdmit(t, base, db, f.actor)
 	confirm := enforcementPreview(t, human, app, keyProfilePreview(f.safe, bs, cs)...)
-	_, err := app.Mutation().DeleteAll(human, keyProfileInput(f.credential, b, c, b, uuid.Nil), confirm)
+	_, err := app.Mutation().DeleteAll(human, keyProfileInput(f.safe, bs, cs, bs), confirm)
 	require.NoError(t, err)
 	require.Equal(t, 1, enforcementCount(t, ctx, db, `SELECT count(*) FROM (SELECT request_id,execution_id,attempt_id FROM integration_key_delete_audit_events WHERE outcome='committed' GROUP BY 1,2,3 HAVING count(*)=3) s`))
 	require.Equal(t, 2, enforcementCount(t, ctx, db, `SELECT count(*) FROM services WHERE id IN ($1,$2)`, f.service, service))
@@ -176,7 +178,7 @@ func TestPostgresDeletionEnforcementIntegrationKeyCredentialAndHistory(t *testin
 	require.NoError(t, err)
 	require.False(t, strings.Contains(string(raw), f.credential.String()), "credential in preview")
 	confirm := enforcementPreview(t, ctx, app, keyProfilePreview(f.safe)...)
-	_, err = app.Mutation().DeleteAll(ctx, keyProfileInput(f.credential), confirm)
+	_, err = app.Mutation().DeleteAll(ctx, keyProfileInput(f.safe), confirm)
 	require.NoError(t, err)
 	require.Equal(t, 1, enforcementCount(t, ctx, db, `SELECT count(*) FROM alerts WHERE id=$1 AND status='triggered'`, aid))
 	entry, err := logs.FindOne(ctx, logID)
@@ -201,7 +203,7 @@ func TestPostgresDeletionEnforcementIntegrationKeyAuditFailure(t *testing.T) {
 	ctx = permission.SystemContext(ctx, "KeyProfileTest")
 	app := enforcementApp(t, ctx, db)
 	f := keyProfileFixtureFor(t, ctx, db, integrationkey.TypeGeneric)
-	other, safe := keyProfileCreate(t, ctx, db, f.service, f.org, integrationkey.TypeEmail)
+	_, safe := keyProfileCreate(t, ctx, db, f.service, f.org, integrationkey.TypeEmail)
 	aid := serviceProfileAlert(t, ctx, db, f.service, "triggered")
 	logs, err := alertlog.NewStore(ctx, db, nil)
 	require.NoError(t, err)
@@ -209,7 +211,7 @@ func TestPostgresDeletionEnforcementIntegrationKeyAuditFailure(t *testing.T) {
 	require.NoError(t, logs.LogTx(keyCtx, nil, int(aid), alertlog.TypeCreated, nil))
 	confirm := enforcementPreview(t, ctx, app, keyProfilePreview(f.safe, safe)...)
 	enforcementExec(t, ctx, db, `CREATE SEQUENCE key_delete_seen; CREATE FUNCTION key_append_fail() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF NEW.outcome='committed' THEN IF EXISTS(SELECT FROM integration_keys WHERE audit_resource_id=NEW.root_resource_id) THEN RAISE EXCEPTION 'delete not reached'; END IF; PERFORM nextval('key_delete_seen'); RAISE EXCEPTION 'synthetic audit fault'; END IF; RETURN NEW; END $$; CREATE TRIGGER key_append_fail BEFORE INSERT ON integration_key_delete_audit_events FOR EACH ROW EXECUTE FUNCTION key_append_fail()`)
-	_, err = app.Mutation().DeleteAll(ctx, keyProfileInput(f.credential, other), confirm)
+	_, err = app.Mutation().DeleteAll(ctx, keyProfileInput(f.safe, safe), confirm)
 	require.Error(t, err)
 	require.Equal(t, 1, enforcementCount(t, ctx, db, `SELECT count(*) FROM key_delete_seen WHERE is_called`))
 	require.Equal(t, 2, enforcementCount(t, ctx, db, `SELECT count(*) FROM integration_keys WHERE audit_resource_id IN ($1,$2)`, f.safe, safe))
@@ -219,7 +221,7 @@ func TestPostgresDeletionEnforcementIntegrationKeyAuditFailure(t *testing.T) {
 	require.Equal(t, 1, enforcementCount(t, ctx, db, `SELECT count(*) FROM alert_logs WHERE alert_id=$1`, aid))
 	enforcementExec(t, ctx, db, `DROP TRIGGER key_append_fail ON integration_key_delete_audit_events`)
 	confirm = enforcementPreview(t, ctx, app, keyProfilePreview(f.safe, safe)...)
-	_, err = app.Mutation().DeleteAll(ctx, keyProfileInput(f.credential, other), confirm)
+	_, err = app.Mutation().DeleteAll(ctx, keyProfileInput(f.safe, safe), confirm)
 	require.NoError(t, err)
 	require.Equal(t, 2, enforcementCount(t, ctx, db, `SELECT count(*) FROM integration_key_delete_audit_events WHERE outcome='committed'`))
 }
@@ -249,12 +251,12 @@ func TestPostgresDeletionEnforcementIntegrationKeyFailClosed(t *testing.T) {
 				use = previewAdmit(t, base, db, f.actor)
 				enforcementExec(t, ctx, db, `UPDATE user_organization_assignments SET organization_role='ORG_MEMBER' WHERE user_id=$1`, f.actor)
 			}
-			input := keyProfileInput(f.credential)
+			input := keyProfileInput(f.safe)
 			if shape == "mixed" {
 				input = append(input, serviceProfileInput(f.service)...)
 			}
 			if shape == "budget" {
-				input = keyProfileInput(slicesRepeatService(f.credential, 51)...)
+				input = keyProfileInput(slicesRepeatService(f.safe, 51)...)
 			}
 			_, err := app.Mutation().DeleteAll(use, input, &graphql2.DeletionSafetyConfirmationInput{ExpectedImpactVersion: "untrusted", AcknowledgeImpacts: true})
 			require.Error(t, err)
@@ -277,7 +279,7 @@ func TestPostgresDeletionEnforcementIntegrationKeyGuard(t *testing.T) {
 			if phase == "before_locks" {
 				keyProfileTxExec(t, ctx, tx, `SAVEPOINT checkpoint`)
 			}
-			checked, roots, err := guard.StabilizeIntegrationKey(ctx, tx, keyProfileSelectors(f.credential))
+			checked, roots, err := guard.StabilizeIntegrationKey(ctx, tx, keyProfileSelectors(f.safe))
 			require.NoError(t, err)
 			require.Equal(t, []ds.Resource{keyProfileRoot(f.safe)}, roots)
 			if phase == "after_locks" {
@@ -285,22 +287,22 @@ func TestPostgresDeletionEnforcementIntegrationKeyGuard(t *testing.T) {
 			}
 			facts, err := collector.Collect(checked, tx, keyProfileRoot(f.safe), collector.Recheck, collector.Limits{}, authorizeDeletionFixture(keyProfileRoot(f.safe)))
 			require.NoError(t, err)
-			bound, err := guard.Bind(ctx, tx, checked, keyProfileSelectors(f.credential), deletionPlan(t, keyProfileRoot(f.safe), facts), version, true)
+			bound, err := guard.Bind(ctx, tx, checked, keyProfileSelectors(f.safe), deletionPlan(t, keyProfileRoot(f.safe), facts), version, true)
 			require.NoError(t, err)
 			if phase == "after_certified" {
 				keyProfileTxExec(t, ctx, tx, `SAVEPOINT checkpoint`)
 			}
 			keyProfileTxExec(t, ctx, tx, `ROLLBACK TO checkpoint`)
 			if phase != "after_certified" {
-				_, err = guard.ConsumeIntegrationKey(bound, tx, []string{f.credential.String()})
+				_, err = guard.ConsumeIntegrationKey(bound, tx, []string{f.safe.String()})
 				enforceCode(t, err, ds.DeletionUnavailable)
 				bound = keyProfileEnforce(t, ctx, tx, f, version)
 			}
-			r, err := app.IntKeyStore.DeleteManyForAuditTx(bound, tx, []string{f.credential.String()}, nil)
+			r, err := app.IntKeyStore.DeleteManyForAuditTx(bound, tx, []string{f.safe.String()}, nil)
 			require.NoError(t, err)
 			require.Len(t, r, 1)
 			require.Equal(t, f.safe, r[0].ResourceID)
-			_, err = guard.ConsumeIntegrationKey(bound, tx, []string{f.credential.String()})
+			_, err = guard.ConsumeIntegrationKey(bound, tx, []string{f.safe.String()})
 			enforceCode(t, err, ds.DeletionUnavailable)
 			require.NoError(t, tx.Rollback())
 		})
@@ -311,25 +313,25 @@ func TestPostgresDeletionEnforcementIntegrationKeyGuard(t *testing.T) {
 	newer := keyProfileEnforce(t, ctx, tx, f, version)
 	keyProfileTxExec(t, ctx, tx, `ROLLBACK TO generation`)
 	for _, bound := range []context.Context{old, newer} {
-		_, err := guard.ConsumeIntegrationKey(bound, tx, []string{f.credential.String()})
+		_, err := guard.ConsumeIntegrationKey(bound, tx, []string{f.safe.String()})
 		enforceCode(t, err, ds.DeletionUnavailable)
 	}
 	bound := keyProfileEnforce(t, ctx, tx, f, version)
 	other, err := db.BeginTx(ctx, nil)
 	require.NoError(t, err)
-	_, err = guard.ConsumeIntegrationKey(bound, other, []string{f.credential.String()})
+	_, err = guard.ConsumeIntegrationKey(bound, other, []string{f.safe.String()})
 	enforceCode(t, err, ds.DeletionUnavailable)
 	require.NoError(t, other.Rollback())
-	_, err = guard.ConsumeIntegrationKey(bound, tx, []string{f.safe.String()})
+	_, err = guard.ConsumeIntegrationKey(bound, tx, []string{f.credential.String()})
 	enforceCode(t, err, ds.DeletionUnavailable)
 	for _, consume := range []func(context.Context, *sql.Tx, []string) ([]string, error){guard.ConsumeService, guard.ConsumeRotation, guard.ConsumeUserOverride, guard.ConsumeCM, guard.ConsumeNR, guard.ConsumeEP, guard.ConsumeSchedule} {
-		_, err = consume(bound, tx, []string{f.credential.String()})
+		_, err = consume(bound, tx, []string{f.safe.String()})
 		enforceCode(t, err, ds.DeletionUnavailable)
 	}
 	copyCtx := context.WithValue(bound, serviceProfileContextKey{}, true)
-	_, err = guard.ConsumeIntegrationKey(copyCtx, tx, []string{f.credential.String()})
+	_, err = guard.ConsumeIntegrationKey(copyCtx, tx, []string{f.safe.String()})
 	require.NoError(t, err)
-	_, err = guard.ConsumeIntegrationKey(bound, tx, []string{f.credential.String()})
+	_, err = guard.ConsumeIntegrationKey(bound, tx, []string{f.safe.String()})
 	enforceCode(t, err, ds.DeletionUnavailable)
 	require.NoError(t, tx.Rollback())
 	for _, commit := range []bool{false, true} {
@@ -340,64 +342,41 @@ func TestPostgresDeletionEnforcementIntegrationKeyGuard(t *testing.T) {
 		} else {
 			require.NoError(t, tx.Rollback())
 		}
-		_, err = guard.ConsumeIntegrationKey(bound, tx, []string{f.credential.String()})
+		_, err = guard.ConsumeIntegrationKey(bound, tx, []string{f.safe.String()})
 		enforceCode(t, err, ds.DeletionUnavailable)
 	}
 	tx = nrBegin(t, ctx, db)
-	enforceCode(t, app.IntKeyStore.DeleteMany(ctx, tx, []string{f.credential.String()}, nil), ds.DeletionUnavailable)
-	_, err = app.IntKeyStore.DeleteManyForAuditTx(ctx, tx, []string{f.credential.String()}, nil)
+	enforceCode(t, app.IntKeyStore.DeleteMany(ctx, tx, []string{f.safe.String()}, nil), ds.DeletionUnavailable)
+	_, err = app.IntKeyStore.DeleteManyForAuditTx(ctx, tx, []string{f.safe.String()}, nil)
 	enforceCode(t, err, ds.DeletionUnavailable)
 	require.NoError(t, tx.Rollback())
 	keyProfileNoSuccess(t, ctx, db)
 	// A Service-owned Key CASCADE is not an independent Key Store capability.
 	tx = nrBegin(t, ctx, db)
 	serviceBound := serviceProfileEnforce(t, ctx, tx, f.service, serviceProfileVersion(t, ctx, db, f.service))
-	_, err = guard.ConsumeIntegrationKey(serviceBound, tx, []string{f.credential.String()})
+	_, err = guard.ConsumeIntegrationKey(serviceBound, tx, []string{f.safe.String()})
 	enforceCode(t, err, ds.DeletionUnavailable)
 	require.NoError(t, tx.Rollback())
 }
 
 func TestPostgresDeletionEnforcementIntegrationKeyMissing(t *testing.T) {
-	ctx, uri, db := boundedAuditDB(t, len(Names()))
+	ctx, _, db := boundedAuditDB(t, len(Names()))
 	ctx = permission.SystemContext(ctx, "KeyProfileTest")
 	app := enforcementApp(t, ctx, db)
 	f := keyProfileFixtureFor(t, ctx, db, integrationkey.TypeGeneric)
-	for _, audited := range []bool{false, true} {
-		// A normal Store-created row is temporarily invisible in the writer's
-		// uncommitted transaction, then becomes visible after certification.
-		writer := epProfileWriter(t, ctx, db)
-		k, err := app.IntKeyStore.Create(ctx, writer, &integrationkey.IntegrationKey{Name: "key-" + uuid.NewString(), ServiceID: f.service.String(), Type: integrationkey.TypeEmail}, &f.org)
-		require.NoError(t, err)
-		missing := uuid.MustParse(k.ID)
-		tx := nrBegin(t, ctx, db)
-		bound, err := collector.Enforce(ctx, tx, keyProfileSelectors(missing, uuid.Nil), "", false, authorizeDeletionFixture(keyProfileRoot(f.safe)))
-		require.NoError(t, err)
-		require.NoError(t, writer.Commit())
-		if audited {
-			r, err := app.IntKeyStore.DeleteManyForAuditTx(bound, tx, []string{missing.String(), uuid.Nil.String()}, nil)
-			require.NoError(t, err)
-			require.Empty(t, r)
-		} else {
-			require.NoError(t, app.IntKeyStore.DeleteMany(bound, tx, []string{missing.String(), uuid.Nil.String()}, nil))
-		}
-		require.NoError(t, tx.Commit())
-		require.Equal(t, 1, enforcementCount(t, ctx, db, `SELECT count(*) FROM integration_keys WHERE id=$1`, missing))
-	}
-	// Actual Controller capture cannot enlarge its set after certification.
-	traced, barrier := overrideProfileTraced(t, uri, "VALUES($1,'certified'")
-	controller := enforcementApp(t, ctx, traced)
+	// An uncommitted key cannot be admitted as a successful no-op. Committing
+	// the insert afterward also cannot retroactively authorize that request.
 	writer := epProfileWriter(t, ctx, db)
-	k, err := app.IntKeyStore.Create(ctx, writer, &integrationkey.IntegrationKey{Name: "key-" + uuid.NewString(), ServiceID: f.service.String(), Type: integrationkey.TypeEmail}, &f.org)
+	k, err := app.IntKeyStore.Create(ctx, writer, &integrationkey.IntegrationKey{
+		Name: "Uncommitted Key", ServiceID: f.service.String(), Type: integrationkey.TypeEmail,
+	}, &f.org)
 	require.NoError(t, err)
-	done := make(chan error, 1)
-	go func() {
-		_, err := controller.Mutation().DeleteAll(ctx, keyProfileInput(uuid.MustParse(k.ID), uuid.Nil), nil)
-		done <- err
-	}()
-	<-barrier.arrived
+	missing := uuid.MustParse(k.AuditResourceID)
+	_, err = app.Mutation().DeleteAll(ctx, keyProfileInput(missing, f.safe), nil)
+	enforceCode(t, err, ds.DeletionUnavailable)
 	require.NoError(t, writer.Commit())
-	close(barrier.resume)
-	require.NoError(t, <-done)
+	require.Equal(t, 2, enforcementCount(t, ctx, db,
+		"SELECT count(*) FROM integration_keys WHERE audit_resource_id IN ($1,$2)", missing, f.safe))
 	keyProfileNoSuccess(t, ctx, db)
 }
 
@@ -420,9 +399,9 @@ func TestPostgresDeletionEnforcementIntegrationKeyBoundaries(t *testing.T) {
 		foreign := uuid.New()
 		var err error
 		if audited {
-			_, err = app.IntKeyStore.DeleteManyForAuditTx(bound, tx, []string{f.credential.String()}, &foreign)
+			_, err = app.IntKeyStore.DeleteManyForAuditTx(bound, tx, []string{f.safe.String()}, &foreign)
 		} else {
-			err = app.IntKeyStore.DeleteMany(bound, tx, []string{f.credential.String()}, &foreign)
+			err = app.IntKeyStore.DeleteMany(bound, tx, []string{f.safe.String()}, &foreign)
 		}
 		require.Error(t, err)
 		require.False(t, strings.Contains(err.Error(), f.credential.String()))
@@ -435,12 +414,12 @@ func TestPostgresDeletionEnforcementIntegrationKeyBoundaries(t *testing.T) {
 	cancelled, cancel := context.WithCancel(ctx)
 	cancel()
 	tx := nrBegin(t, ctx, db)
-	_, err = collector.Enforce(cancelled, tx, keyProfileSelectors(f.credential), "", false, authorizeDeletionFixture(keyProfileRoot(f.safe)))
+	_, err = collector.Enforce(cancelled, tx, keyProfileSelectors(f.safe), "", false, authorizeDeletionFixture(keyProfileRoot(f.safe)))
 	enforceCode(t, err, ds.DeletionUnavailable)
 	require.NoError(t, tx.Rollback())
 	keyProfileNoSuccess(t, ctx, db)
 	confirm := enforcementPreview(t, ctx, app, keyProfilePreview(f.safe)...)
-	_, err = app.Mutation().DeleteAll(ctx, keyProfileInput(slicesRepeatService(f.credential, 50)...), confirm)
+	_, err = app.Mutation().DeleteAll(ctx, keyProfileInput(slicesRepeatService(f.safe, 50)...), confirm)
 	require.NoError(t, err)
 	require.Equal(t, 1, enforcementCount(t, ctx, db, `SELECT count(*) FROM integration_key_delete_audit_events WHERE outcome='committed'`))
 	// Schema-permitted but abnormal credential identity: a NULL UUID is not a

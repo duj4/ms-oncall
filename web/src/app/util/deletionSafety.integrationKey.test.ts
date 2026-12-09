@@ -14,18 +14,18 @@ import {
   verifyIntegrationKeyPreview,
 } from './integrationKeyDeletion'
 import {
-  legacyID,
-  auditID,
+  managementID,
   serviceID,
   expectedIdentity,
   identityResult,
   keySelection,
   keyPreview,
 } from '../services/integrationKeyDeletionFixtures'
+const otherID = '10000000-0000-4000-8000-000000000001'
 const load = (...pages: unknown[]): Promise<ReturnType<typeof keyPreview>> =>
   loadDeletionPreview(
     profile,
-    auditID,
+    managementID,
     async () => ({ data: { deletionPreview: pages.shift() } }),
     () => true,
     jest.fn(),
@@ -38,29 +38,26 @@ test.each([
   'grafana',
   'prometheusAlertmanager',
   'site24x7',
-])('authorized same-row identity for %s has distinct namespaces', (type) => {
+])('authorized management identity for %s is frozen', (type) => {
   const result = identityResult()
   result.data.integrationKey.type = type
   const selection = verifyIntegrationKeyIdentity(result, {
     ...expectedIdentity,
     type,
   })
-  expect(selection.legacyID).toBe(legacyID)
-  expect(selection.auditID).toBe(auditID)
+  expect(selection.id).toBe(managementID)
   expect(Object.isFrozen(selection)).toBe(true)
   expect(print(integrationKeyDeletionQuery)).not.toMatch(/href|token|config/i)
 })
 test.each([
   'missing-key',
-  'missing-audit',
-  'bad-audit',
-  'zero-audit',
-  'equal',
+  'missing-id',
+  'zero-id',
   'wrong-key',
   'wrong-service',
   'wrong-type',
   'unknown-type',
-  'bad-legacy',
+  'bad-management-id',
   'bad-service',
   'bad-org',
   'missing-scope',
@@ -79,23 +76,17 @@ test.each([
     case 'missing-key':
       result.data!.integrationKey = null
       break
-    case 'missing-audit':
-      delete key.auditResourceID
+    case 'missing-id':
+      delete key.id
       break
-    case 'bad-audit':
-      key.auditResourceID = 'invalid'
-      break
-    case 'zero-audit':
-      key.auditResourceID = '00000000-0000-0000-0000-000000000000'
-      break
-    case 'equal':
-      key.auditResourceID = legacyID
+    case 'zero-id':
+      key.id = '00000000-0000-0000-0000-000000000000'
       break
     case 'wrong-key':
-      key.id = auditID
+      key.id = otherID
       break
     case 'wrong-service':
-      key.serviceID = auditID
+      key.serviceID = managementID
       break
     case 'wrong-type':
       key.type = 'grafana'
@@ -103,7 +94,7 @@ test.each([
     case 'unknown-type':
       key.type = expected.type = 'future'
       break
-    case 'bad-legacy':
+    case 'bad-management-id':
       key.id = expected.id = 'invalid'
       break
     case 'bad-service':
@@ -138,7 +129,7 @@ test.each([
   expect(() => verifyIntegrationKeyIdentity(result, expected)).toThrow()
 })
 test.each([0, 1, 5, 135])(
-  'full %i log plan retains Service/history and uses Audit preview / Legacy deletion',
+  'full %i log plan retains Service/history and binds preview and deletion to the same management ID',
   async (logs) => {
     const p = keyPreview(logs)
     const pages = []
@@ -153,20 +144,20 @@ test.each([0, 1, 5, 135])(
     }
     const preview = await load(...pages)
     expect(verifyIntegrationKeyPreview(keySelection(), preview)).toBe(true)
-    expect(previewVariables(profile, auditID, null).input.targets).toEqual([
-      { type: 'INTEGRATION_KEY', id: auditID },
-    ])
+    expect(previewVariables(profile, managementID, null).input.targets).toEqual(
+      [{ type: 'INTEGRATION_KEY', id: managementID }],
+    )
     expect(
-      deleteVariables(profile, legacyID, preview, true, keySelection()),
+      deleteVariables(profile, managementID, preview, true, keySelection()),
     ).toEqual({
-      input: [{ type: 'integrationKey', id: legacyID }],
+      input: [{ type: 'integrationKey', id: managementID }],
       confirmation: {
         expectedImpactVersion: preview.impactVersion,
         acknowledgeImpacts: true,
       },
     })
     expect(() =>
-      deleteVariables(profile, legacyID, preview, false, keySelection()),
+      deleteVariables(profile, managementID, preview, false, keySelection()),
     ).toThrow()
     expect(
       preview.impacts.edges
@@ -192,7 +183,7 @@ test.each([
     const p = keyPreview()
     const n = p.impacts.edges[i].node
     if (field === 'target') n.target = { ...n.target, type: 'SERVICE' }
-    if (field === 'target-id') n.target = { ...n.target, id: legacyID }
+    if (field === 'target-id') n.target = { ...n.target, id: otherID }
     if (field === 'ref')
       n.referencingResource = {
         ...n.referencingResource,
@@ -222,7 +213,7 @@ test.each([
 ])('selection rejects %s even after structural validation', (kind) => {
   const p = keyPreview()
   if (kind === 'service')
-    p.impacts.edges[0].node.referencingResource.id = auditID
+    p.impacts.edges[0].node.referencingResource.id = managementID
   if (kind === 'root-org')
     p.targets[0].organization = { id: serviceID, name: 'Synthetic' }
   if (kind === 'target-org')
@@ -232,40 +223,33 @@ test.each([
   if (kind === 'missing-source') p.impacts.edges.shift()
   if (kind === 'duplicate-source') p.impacts.edges.push(p.impacts.edges[0])
   if (kind === 'bad-log')
-    p.impacts.edges[1].node.referencingResource.id = auditID
+    p.impacts.edges[1].node.referencingResource.id = managementID
   if (kind === 'zero-log') p.impacts.edges[1].node.referencingResource.id = '0'
   if (kind === 'oversized-log')
     p.impacts.edges[1].node.referencingResource.id = '9223372036854775808'
-  if (kind === 'foreign-root') p.targets[0] = { ...p.targets[0], id: legacyID }
+  if (kind === 'foreign-root') p.targets[0] = { ...p.targets[0], id: otherID }
   expect(verifyIntegrationKeyPreview(keySelection(), p)).toBe(false)
   expect(() =>
-    deleteVariables(profile, legacyID, p, true, keySelection()),
+    deleteVariables(profile, managementID, p, true, keySelection()),
   ).toThrow()
 })
 test('two same-name Keys cannot exchange identities, selectors or copied authorization objects', () => {
   const a = keySelection()
   const r = identityResult()
   r.data.integrationKey.id = '10000000-0000-4000-8000-000000000002'
-  r.data.integrationKey.auditResourceID = '20000000-0000-4000-8000-000000000002'
   const b = verifyIntegrationKeyIdentity(r, {
     ...expectedIdentity,
     id: r.data.integrationKey.id,
   })
   expect(a.name).toBe(b.name)
+  expect(() => deleteVariables(profile, b.id, keyPreview(), true, a)).toThrow()
+  expect(() => deleteVariables(profile, a.id, keyPreview(), true, b)).toThrow()
   expect(() =>
-    deleteVariables(profile, b.legacyID, keyPreview(), true, a),
+    deleteVariables(profile, a.id, keyPreview(), true, { ...a }),
   ).toThrow()
+  expect(() => deleteVariables(profile, a.id, keyPreview(), true)).toThrow()
   expect(() =>
-    deleteVariables(profile, a.legacyID, keyPreview(), true, b),
-  ).toThrow()
-  expect(() =>
-    deleteVariables(profile, a.legacyID, keyPreview(), true, { ...a }),
-  ).toThrow()
-  expect(() =>
-    deleteVariables(profile, a.legacyID, keyPreview(), true),
-  ).toThrow()
-  expect(() =>
-    deleteVariables(serviceDeletionProfile, a.legacyID, keyPreview(), true, a),
+    deleteVariables(serviceDeletionProfile, a.id, keyPreview(), true, a),
   ).toThrow()
 })
 test.each([
@@ -298,7 +282,7 @@ test.each([
   await expect(
     loadDeletionPreview(
       profile,
-      auditID,
+      managementID,
       async () => ({
         data: { deletionPreview: count++ ? b : a },
         stale: kind === 'stale',
@@ -328,7 +312,7 @@ test.each([
     await expect(
       loadDeletionPreview(
         profile,
-        auditID,
+        managementID,
         async () => ({ error: { graphQLErrors: [{ extensions: { code } }] } }),
         () => true,
         jest.fn(),
@@ -343,17 +327,25 @@ test('IntegrationKey profile requires its authorized binding before fetching any
     data: { deletionPreview: keyPreview() },
   }))
   await expect(
-    loadDeletionPreview(profile, auditID, fetchPage, () => true, jest.fn()),
+    loadDeletionPreview(
+      profile,
+      managementID,
+      fetchPage,
+      () => true,
+      jest.fn(),
+    ),
   ).rejects.toMatchObject({ phase: 'unsupported' })
   expect(fetchPage).not.toHaveBeenCalled()
   expect(
     profile.supportsImpact!(
       keyPreview().impacts.edges[0].node,
-      auditID,
+      managementID,
       keySelection(),
     ),
   ).toBe(true)
   const wrong = keyPreview().impacts.edges[0].node
-  wrong.referencingResource.id = auditID
-  expect(profile.supportsImpact!(wrong, auditID, keySelection())).toBe(false)
+  wrong.referencingResource.id = managementID
+  expect(profile.supportsImpact!(wrong, managementID, keySelection())).toBe(
+    false,
+  )
 })

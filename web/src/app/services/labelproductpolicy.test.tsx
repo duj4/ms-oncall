@@ -9,9 +9,13 @@ import { print } from 'graphql'
 jest.mock('../public/icons/slack.svg', () => 'slack.svg')
 jest.mock('../public/icons/slack_monochrome_black.svg', () => 'slack-black.svg')
 jest.mock('../public/icons/slack_monochrome_white.svg', () => 'slack-white.svg')
-// These render-only policy tests have no organization management provider.
+// Exercise the Service actions available to an Organization Administrator.
 jest.mock('../main/OrganizationManagement', () => ({
-  useOrganizationManagement: () => null,
+  useOrganizationManagement: () => ({
+    identity: { homeClassification: 'NORMAL', homeOrgRole: 'ORG_ADMIN' },
+    target: { id: 'organization' },
+    foreign: false,
+  }),
   useTargetOrganizationID: () => undefined,
   OrganizationControls: () => null,
   useCreateTarget: () => ({
@@ -427,16 +431,16 @@ describe.each([true, false, undefined])(
       ).toContain('Edit Service')
     })
 
-    it('keeps Integration Key filters and admin non-Label filters', () => {
+    it('hides credential search and preserves admin non-Label filters', () => {
       const html = renderWithConfig(
         <ServiceFilterContainer
-          value={{ labelKey: 'old/key', labelValue: 'old', integrationKey: '' }}
+          value={{ labelKey: 'old/key', labelValue: 'old' }}
           onChange={() => {}}
           onReset={() => {}}
         />,
         disabled,
       )
-      expect(html).toContain('Search by Integration Key')
+      expect(html).not.toContain('Search by Integration Key')
       expect(html).not.toContain('Search by Label')
       expect(html).not.toContain('Select Label')
       const admin = renderWithConfig(<AdminServiceFilter />, disabled)

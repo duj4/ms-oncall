@@ -6,10 +6,11 @@ import {
   fetchExchange,
   Exchange,
   Operation,
+  OperationResult,
   Client,
   getOperationName,
 } from 'urql'
-import { pipe, tap, map } from 'wonka'
+import { map, pipe, tap } from 'wonka'
 import {
   GraphQLClient,
   GraphQLClientWithErrors,
@@ -146,6 +147,39 @@ const apolloRefetchExchange: Exchange = ({ forward }) => {
   }
 }
 
+// Restore the credential payload after the document cache has processed the
+// result. Even network-only queries normally populate that cache.
+const cacheWithoutIntegrationURLs: Exchange = ({ forward, ...input }) => {
+  const activeResults = new WeakMap<OperationResult, OperationResult>()
+  const cached = cacheExchange({
+    ...input,
+    forward: (operations) =>
+      pipe(
+        forward(operations),
+        map((result) => {
+          if (
+            result.operation.kind !== 'query' ||
+            getOperationName(result.operation.query) !==
+              'ServiceIntegrationKeyList'
+          )
+            return result
+          const redacted = { ...result, data: undefined }
+          activeResults.set(redacted, result)
+          return redacted
+        }),
+      ),
+  })
+  return (operations) =>
+    pipe(
+      cached(operations),
+      map((result) => {
+        const original = activeResults.get(result)
+        activeResults.delete(result)
+        return original ?? result
+      }),
+    )
+}
+
 export function newClient(url: string): Client {
   return createClient({
     url,
@@ -153,7 +187,7 @@ export function newClient(url: string): Client {
     fetchOptions: () => ({ headers: sessionRequestHeaders() }),
     exchanges: [
       refetchExchange(),
-      cacheExchange,
+      cacheWithoutIntegrationURLs,
       apolloRefetchExchange,
       retryExchange({
         retryIf: (error, operation) => {

@@ -449,6 +449,7 @@ func (a *App) Handler() http.Handler {
 			ctx = context.WithValue(ctx, hasTraceKey(1), true)
 		}
 
+		w.Header().Set("Cache-Control", "no-store")
 		h.ServeHTTP(w, req.WithContext(ctx))
 	})
 }

@@ -507,6 +507,7 @@ type scopedRootSearchInput struct {
 	Only           []string
 	Limit          int
 	AfterName      string
+	AfterID        string
 	FavoritesOnly  bool
 	FavoritesFirst bool
 	FavoritesUser  string
@@ -636,7 +637,7 @@ func TestPostgresResourceRootOrganizationScopedCRUD(t *testing.T) {
 					Omit:            input.Omit,
 					Only:            input.Only,
 					Limit:           input.Limit,
-					After:           service.SearchCursor{Name: input.AfterName},
+					AfterID:         input.AfterID,
 					FavoritesOnly:   input.FavoritesOnly,
 					FavoritesFirst:  input.FavoritesFirst,
 					FavoritesUserID: input.FavoritesUser,
@@ -941,11 +942,13 @@ func TestPostgresResourceRootOrganizationScopedCRUD(t *testing.T) {
 			pageOne, err := adapter.search(searchInput)
 			assertScopedRootIDs(t, pageOne, err, organizationA.ID, ownFirst.ID)
 			searchInput.AfterName = pageOne[0].Name
+			searchInput.AfterID = pageOne[0].ID
 			pageTwo, err := adapter.search(searchInput)
 			assertScopedRootIDs(t, pageTwo, err, organizationA.ID, ownLast.ID)
 
 			searchInput.Limit = 20
 			searchInput.AfterName = ""
+			searchInput.AfterID = ""
 			searchInput.Omit = []string{ownFirst.ID, crossMiddle.ID}
 			values, err = adapter.search(searchInput)
 			assertScopedRootIDs(t, values, err, organizationA.ID, ownLast.ID)

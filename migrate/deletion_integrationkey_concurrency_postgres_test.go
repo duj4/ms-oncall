@@ -81,11 +81,11 @@ func TestPostgresDeletionEnforcementIntegrationKeyWriters(t *testing.T) {
 				confirm := enforcementPreview(t, human, app, keyProfilePreview(f.safe)...)
 				if first == "writer" {
 					require.NoError(t, run())
-					_, err = app.Mutation().DeleteAll(human, keyProfileInput(f.credential), confirm)
+					_, err = app.Mutation().DeleteAll(human, keyProfileInput(f.safe), confirm)
 					enforceCode(t, err, ds.DeletionUnavailable)
 					require.Zero(t, enforcementCount(t, ctx, db, `SELECT count(*) FROM integration_key_delete_audit_events WHERE root_resource_id=$1 AND outcome='committed'`, f.safe))
 					require.NoError(t, writer.Commit())
-					_, err = app.Mutation().DeleteAll(human, keyProfileInput(f.credential), confirm)
+					_, err = app.Mutation().DeleteAll(human, keyProfileInput(f.safe), confirm)
 					switch kind {
 					case "key_delete", "service_delete", "log_many", "log_service", "log_ep":
 						enforceCode(t, err, ds.DeletionDependencyChanged)
@@ -96,7 +96,7 @@ func TestPostgresDeletionEnforcementIntegrationKeyWriters(t *testing.T) {
 					}
 					if kind == "log_many" || kind == "log_service" || kind == "log_ep" {
 						fresh := enforcementPreview(t, human, app, keyProfilePreview(f.safe)...)
-						_, err = app.Mutation().DeleteAll(human, keyProfileInput(f.credential), fresh)
+						_, err = app.Mutation().DeleteAll(human, keyProfileInput(f.safe), fresh)
 						require.NoError(t, err)
 					}
 				} else {
@@ -104,7 +104,7 @@ func TestPostgresDeletionEnforcementIntegrationKeyWriters(t *testing.T) {
 					controller := enforcementApp(t, ctx, traced)
 					deleted := make(chan error, 1)
 					go func() {
-						_, err := controller.Mutation().DeleteAll(human, keyProfileInput(f.credential), confirm)
+						_, err := controller.Mutation().DeleteAll(human, keyProfileInput(f.safe), confirm)
 						deleted <- err
 					}()
 					select {
@@ -186,7 +186,7 @@ func TestPostgresDeletionEnforcementIntegrationKeyIndependent(t *testing.T) {
 				confirm := enforcementPreview(t, ctx, app, keyProfilePreview(f.safe)...)
 				if first == "writer" {
 					require.NoError(t, run())
-					_, err = app.Mutation().DeleteAll(ctx, keyProfileInput(f.credential), confirm)
+					_, err = app.Mutation().DeleteAll(ctx, keyProfileInput(f.safe), confirm)
 					require.NoError(t, err)
 					require.NoError(t, writer.Commit())
 				} else {
@@ -194,7 +194,7 @@ func TestPostgresDeletionEnforcementIntegrationKeyIndependent(t *testing.T) {
 					controller := enforcementApp(t, ctx, traced)
 					done := make(chan error, 1)
 					go func() {
-						_, err := controller.Mutation().DeleteAll(ctx, keyProfileInput(f.credential), confirm)
+						_, err := controller.Mutation().DeleteAll(ctx, keyProfileInput(f.safe), confirm)
 						done <- err
 					}()
 					<-barrier.arrived
@@ -225,7 +225,7 @@ func TestPostgresDeletionEnforcementIntegrationKeyWitnessAndBudget(t *testing.T)
 		bound := keyProfileEnforce(t, ctx, tx, f, version)
 		_, err := tx.ExecContext(ctx, q)
 		require.NoError(t, err)
-		_, err = guard.ConsumeIntegrationKey(bound, tx, []string{f.credential.String()})
+		_, err = guard.ConsumeIntegrationKey(bound, tx, []string{f.safe.String()})
 		enforceCode(t, err, ds.DeletionUnavailable)
 		require.NoError(t, tx.Rollback())
 	}

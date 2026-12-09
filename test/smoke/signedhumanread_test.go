@@ -318,7 +318,7 @@ func (f *signedReadFixture) servicesAndKeys(t *testing.T) {
 					require.Equal(t, "null", string(nested.Data["service"]))
 				}
 			}
-			direct := f.request(t, "IntegrationKey known ID", actor, keyQuery, map[string]any{"key": f.h.UUID("signed-key-" + n)})
+			direct := f.request(t, "IntegrationKey known ID", actor, keyQuery, map[string]any{"key": ikManagementID(t, f.h, f.h.UUID("signed-key-"+n))})
 			if allowedKey {
 				require.Empty(t, direct.Errors)
 				require.Contains(t, string(direct.Data["integrationKey"]), svc)
@@ -355,7 +355,7 @@ func (f *signedReadFixture) connections(t *testing.T) {
 				case "alerts":
 					opts["filterByServiceID"] = []string{f.h.UUID("signed-service-" + target + "1")}
 				case "integrationKeys":
-					opts["search"] = f.h.UUID("signed-key-" + target + "1")
+					opts["search"] = ikManagementID(t, f.h, f.h.UUID("signed-key-"+target+"1"))
 				}
 			}
 			// Hide cursor from diagnostic output without changing the query payload.

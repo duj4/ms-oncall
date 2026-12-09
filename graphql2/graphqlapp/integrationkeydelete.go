@@ -42,12 +42,12 @@ func (a *Mutation) deleteIntegrationKeysWithAudit(ctx context.Context, tx *sql.T
 	for _, id := range ids {
 		var locked uuid.UUID
 		if authority.system {
-			err = tx.QueryRowContext(ctx, `SELECT id FROM integration_keys WHERE id=$1 FOR UPDATE`, id).Scan(&locked)
+			err = tx.QueryRowContext(ctx, `SELECT id FROM integration_keys WHERE audit_resource_id=$1 FOR UPDATE`, id).Scan(&locked)
 			if err == sql.ErrNoRows {
 				continue
 			}
 		} else {
-			err = tx.QueryRowContext(ctx, `SELECT k.id FROM integration_keys k JOIN services s ON s.id=k.service_id `+integrationKeyNormalServiceJoin+` WHERE k.id=$1 FOR UPDATE OF k FOR SHARE OF s,o,n`, id).Scan(&locked)
+			err = tx.QueryRowContext(ctx, `SELECT k.id FROM integration_keys k JOIN services s ON s.id=k.service_id `+integrationKeyNormalServiceJoin+` WHERE k.audit_resource_id=$1 FOR UPDATE OF k FOR SHARE OF s,o,n`, id).Scan(&locked)
 			if err == sql.ErrNoRows {
 				return integrationKeyAccessDenied()
 			}
@@ -112,11 +112,11 @@ func (a *Mutation) deleteIntegrationKeysWithAudit(ctx context.Context, tx *sql.T
 	return audit.collectKeyReceipts(candidates, result)
 }
 
-// captureKey uses fresh statements after Key and parent lock waits. Credential
-// input is only a SQL predicate; it never becomes an audit identity or payload.
-func (a *deleteAllAttempt) captureKey(ctx context.Context, tx *sql.Tx, credential string, scope *uuid.UUID) (serviceKeyReceipt, error) {
+// captureKey uses the same management selection as the checked deletion plan.
+// Resolve the parent and audit identity after Key and parent lock waits.
+func (a *deleteAllAttempt) captureKey(ctx context.Context, tx *sql.Tx, managementID string, scope *uuid.UUID) (serviceKeyReceipt, error) {
 	var r serviceKeyReceipt
-	if err := tx.QueryRowContext(ctx, `SELECT service_id FROM integration_keys WHERE id=$1`, credential).Scan(&r.root); err != nil {
+	if err := tx.QueryRowContext(ctx, `SELECT service_id FROM integration_keys WHERE audit_resource_id=$1`, managementID).Scan(&r.root); err != nil {
 		return r, err
 	}
 	var locked uuid.UUID
@@ -139,11 +139,11 @@ func (a *deleteAllAttempt) captureKey(ctx context.Context, tx *sql.Tx, credentia
 		return r, keyaudit.ErrInvalid
 	}
 	var parent, org uuid.UUID
-	if err := tx.QueryRowContext(ctx, `SELECT k.audit_resource_id,k.service_id,s.organization_id FROM integration_keys k JOIN services s ON s.id=k.service_id WHERE k.id=$1`, credential).Scan(&r.resource, &parent, &org); err != nil {
+	if err := tx.QueryRowContext(ctx, `SELECT k.audit_resource_id,k.service_id,s.organization_id FROM integration_keys k JOIN services s ON s.id=k.service_id WHERE k.audit_resource_id=$1`, managementID).Scan(&r.resource, &parent, &org); err != nil {
 		return r, err
 	}
-	credentialID, _ := uuid.Parse(credential)
-	if r.resource == credentialID || r.resource == uuid.Nil || parent != r.root || org != r.org || scope != nil && org != *scope {
+	selected, _ := uuid.Parse(managementID)
+	if r.resource != selected || r.resource == uuid.Nil || parent != r.root || org != r.org || scope != nil && org != *scope {
 		return r, keyaudit.ErrInvalid
 	}
 	e := a.keyEvent

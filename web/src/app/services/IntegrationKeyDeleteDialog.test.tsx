@@ -5,8 +5,7 @@ import IntegrationKeyDeleteDialog from './IntegrationKeyDeleteDialog'
 import {
   identityResult,
   keyPreview,
-  legacyID,
-  auditID,
+  managementID,
   serviceID,
   organizationID,
 } from './integrationKeyDeletionFixtures'
@@ -56,7 +55,7 @@ function mount(): {
   const success = jest.fn()
   const close = jest.fn()
   const el = IntegrationKeyDeleteDialog({
-    integrationKeyID: legacyID,
+    integrationKeyID: managementID,
     integrationKeyType: 'generic',
     serviceID,
     onClose: close,
@@ -120,11 +119,11 @@ test('on-demand network identity precedes Audit preview and Legacy mutation with
   await flush()
   expect(state.phase).toBe('review')
   expect(query.mock.calls.map((c) => c[1])).toEqual([
-    { id: legacyID },
+    { id: managementID },
     {
       input: {
         operation: 'DELETE_RESOURCES',
-        targets: [{ type: 'INTEGRATION_KEY', id: auditID }],
+        targets: [{ type: 'INTEGRATION_KEY', id: managementID }],
       },
       first: 100,
       after: null,
@@ -140,7 +139,7 @@ test('on-demand network identity precedes Audit preview and Legacy mutation with
   m.handlers.onAcknowledge(true)
   await m.handlers.onConfirm()
   expect(mutation.mock.calls[0][1]).toEqual({
-    input: [{ type: 'integrationKey', id: legacyID }],
+    input: [{ type: 'integrationKey', id: managementID }],
     confirmation: {
       expectedImpactVersion: keyPreview().impactVersion,
       acknowledgeImpacts: true,

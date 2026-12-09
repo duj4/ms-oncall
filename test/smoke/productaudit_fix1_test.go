@@ -64,12 +64,12 @@ func TestProductAuditHistoryDeletionEdges(t *testing.T) {
 		a.mutate(t, a.oa, kind, `mutation{deleteAll(input:[%s],confirmation:{expectedImpactVersion:%q,acknowledgeImpacts:true})}`,
 			selection, out.P.ImpactVersion)
 	}
-	apply("INTEGRATION_KEY", newAudit, fmt.Sprintf(`{type:integrationKey,id:%q}`, newID))
+	apply("INTEGRATION_KEY", newAudit, fmt.Sprintf(`{type:integrationKey,id:%q}`, newAudit))
 	require.Equal(t, "0", a.persistedID(t, `SELECT count(*)::text FROM integration_keys WHERE audit_resource_id=$1`, newAudit))
 	require.Equal(t, "1", a.persistedID(t, `SELECT count(*)::text FROM integration_key_delete_audit_events
     WHERE root_resource_id=$1 AND outcome='committed' AND record_kind='success_witness' AND target_organization_id=$2`, newAudit, a.org))
 	require.Equal(t, "1", a.persistedID(t, `SELECT count(*)::text FROM alert_logs WHERE sub_integration_key_audit_id=$1`, newAudit))
-	apply("INTEGRATION_KEY", legacyAudit, fmt.Sprintf(`{type:integrationKey,id:%q}`, legacyID))
+	apply("INTEGRATION_KEY", legacyAudit, fmt.Sprintf(`{type:integrationKey,id:%q}`, legacyAudit))
 	assertSubjects(true)
 	visible := a.GraphQLQueryUserT(t, a.oa, `query{alert(id:4123){recentEvents{nodes{message}}}}`)
 	require.Empty(t, visible.Errors)

@@ -71,7 +71,7 @@ func TestGraphQLIntegrationKeyAuthorizationMember(t *testing.T) {
 	before := ikAuthorizationSnapshot(t, h)
 	for _, kind := range append(append([]string{}, ikCredentialTypes...), "extra") {
 		for _, fields := range []string{"id", "href", "name type serviceID", "__typename"} {
-			ikRequireDenied(t, h, fmt.Sprintf(`{integrationKey(id:%q){%s}}`, h.UUID(kind+"-a"), fields))
+			ikRequireDenied(t, h, fmt.Sprintf(`{integrationKey(id:%q){%s}}`, ikManagementID(t, h, h.UUID(kind+"-a")), fields))
 		}
 	}
 	for _, query := range []string{
@@ -81,8 +81,8 @@ func TestGraphQLIntegrationKeyAuthorizationMember(t *testing.T) {
 		`{integrationKeys(input:{after:"invalid"}){nodes{name}}}`,
 		fmt.Sprintf(`{service(id:%q){name integrationKeys{id href}}}`, h.UUID("service-a")),
 		`{services{nodes{name integrationKeys{id}}}}`,
-		fmt.Sprintf(`{alias:integrationKey(id:%q){...Secret}} fragment Secret on IntegrationKey{secret:id href}`, h.UUID("generic-a")),
-		fmt.Sprintf(`{integrationKey(id:%q){... on IntegrationKey{name}}}`, h.UUID("generic-a")),
+		fmt.Sprintf(`{alias:integrationKey(id:%q){...Secret}} fragment Secret on IntegrationKey{secret:id href}`, ikManagementID(t, h, h.UUID("generic-a"))),
+		fmt.Sprintf(`{integrationKey(id:%q){... on IntegrationKey{name}}}`, ikManagementID(t, h, h.UUID("generic-a"))),
 	} {
 		ikRequireDenied(t, h, query)
 	}
@@ -106,10 +106,10 @@ func TestGraphQLIntegrationKeyAuthorizationOrgAdmin(t *testing.T) {
 	h := ikAuthorizationHarness(t)
 	ikSetAuthority(t, h, "ORG_ADMIN", false)
 	for _, kind := range ikCredentialTypes {
-		own := stepOrganizationQuery(t, h, fmt.Sprintf(`{integrationKey(id:%q){id href}}`, h.UUID(kind+"-a")))
+		own := stepOrganizationQuery(t, h, fmt.Sprintf(`{integrationKey(id:%q){id href}}`, ikManagementID(t, h, h.UUID(kind+"-a"))))
 		require.Empty(t, own.Errors)
 		require.Contains(t, string(own.Data), h.UUID(kind+"-a"))
-		ikRequireDenied(t, h, fmt.Sprintf(`{integrationKey(id:%q){id href}}`, h.UUID(kind+"-b")))
+		ikRequireDenied(t, h, fmt.Sprintf(`{integrationKey(id:%q){id href}}`, ikManagementID(t, h, h.UUID(kind+"-b"))))
 		before := ikAuthorizationSnapshot(t, h)
 		ikRequireDenied(t, h, fmt.Sprintf(`mutation{createIntegrationKey(input:{serviceID:%q,name:"Foreign",type:%s}){name}}`, h.UUID("service-b"), kind))
 		require.Equal(t, before, ikAuthorizationSnapshot(t, h))
@@ -125,7 +125,7 @@ func TestGraphQLIntegrationKeyAuthorizationOrgAdmin(t *testing.T) {
 	require.Equal(t, before, ikAuthorizationSnapshot(t, h))
 	// A previously signed Session must observe current PG role on a new request.
 	ikSetAuthority(t, h, "ORG_MEMBER", false)
-	ikRequireDenied(t, h, fmt.Sprintf(`{integrationKey(id:%q){id}}`, h.UUID("generic-a")))
+	ikRequireDenied(t, h, fmt.Sprintf(`{integrationKey(id:%q){id}}`, ikManagementID(t, h, h.UUID("generic-a"))))
 }
 
 func TestGraphQLIntegrationKeyAuthorizationPlatformAdmin(t *testing.T) {
@@ -163,10 +163,10 @@ func TestGraphQLIntegrationKeyAuthorizationPlatformAdmin(t *testing.T) {
 				cursor = data.IntegrationKeys.PageInfo.EndCursor
 			}
 			require.Len(t, seen, 14)
-			require.True(t, seen[h.UUID("extra-b")])
-			require.True(t, seen[h.UUID("extra-a")])
+			require.True(t, seen[ikManagementID(t, h, h.UUID("extra-b"))])
+			require.True(t, seen[ikManagementID(t, h, h.UUID("extra-a"))])
 			for _, kind := range ikCredentialTypes {
-				read := stepOrganizationQuery(t, h, fmt.Sprintf(`{integrationKey(id:%q){id href}}`, h.UUID(kind+"-b")))
+				read := stepOrganizationQuery(t, h, fmt.Sprintf(`{integrationKey(id:%q){id href}}`, ikManagementID(t, h, h.UUID(kind+"-b"))))
 				require.Empty(t, read.Errors)
 				created := stepOrganizationQuery(t, h, fmt.Sprintf(`mutation{createIntegrationKey(input:{serviceID:%q,name:%q,type:%s}){id href serviceID}}`, h.UUID("service-b"), "PA foreign "+kind, kind))
 				require.Empty(t, created.Errors)
@@ -194,12 +194,13 @@ func TestGraphQLIntegrationKeyAuthorizationPlatformAdmin(t *testing.T) {
 					require.Equal(t, "synthetic-managed", key.ExternalSystemName)
 				}
 			}
-			id, err := app.IntegrationKey().ID(ctx, &integrationkey.IntegrationKey{ID: h.UUID("generic-b"), Type: integrationkey.TypeGrafana, ServiceID: h.UUID("service-a")})
-			require.NoError(t, err)
-			require.Equal(t, h.UUID("generic-b"), id)
+			id, err := app.IntegrationKey().ID(ctx, &integrationkey.IntegrationKey{ID: h.UUID("generic-b"), AuditResourceID: ikManagementID(t, h, h.UUID("generic-b")),
+				Type: integrationkey.TypeGrafana, ServiceID: h.UUID("service-a")})
+			require.True(t, permission.IsPermissionError(err))
+			require.Empty(t, id)
 			// Removing real PA status must take effect on the next signed request.
 			ikSetAuthority(t, h, role, false)
-			ikRequireDenied(t, h, fmt.Sprintf(`{integrationKey(id:%q){id}}`, h.UUID("generic-b")))
+			ikRequireDenied(t, h, fmt.Sprintf(`{integrationKey(id:%q){id}}`, ikManagementID(t, h, h.UUID("generic-b"))))
 		})
 	}
 }

@@ -30,8 +30,18 @@ func TestServiceIntegrationKeyExpiryDelivery(t *testing.T) {
 		tx, err := db.BeginTx(ctx, nil)
 		require.NoError(t, err)
 		t.Cleanup(func() { _ = tx.Rollback() })
+		if !reload {
+			// Keep the running cache stale in this fixture even if its database
+			// listener is active. Restore notifications in the same transaction.
+			_, err = tx.ExecContext(ctx, `ALTER TABLE config DISABLE TRIGGER trg_config_update`)
+			require.NoError(t, err)
+		}
 		_, err = a.ConfigStore.UpdateConfigTx(ctx, tx, func(c config.Config) (config.Config, error) { return fn(c), nil })
 		require.NoError(t, err)
+		if !reload {
+			_, err = tx.ExecContext(ctx, `ALTER TABLE config ENABLE TRIGGER trg_config_update`)
+			require.NoError(t, err)
+		}
 		require.NoError(t, tx.Commit())
 		if reload {
 			require.NoError(t, a.ConfigStore.Reload(ctx))
@@ -152,8 +162,7 @@ func TestServiceIntegrationKeyExpiryDelivery(t *testing.T) {
 	}
 	require.NoError(t, scanner.Scan(ctx))
 	countKey := func(id string) int {
-		return count(`SELECT count(*) FROM integration_key_expiry_reminders r
-			JOIN integration_keys k ON k.audit_resource_id=r.key_audit_id WHERE k.id=$1`, id)
+		return count(`SELECT count(*) FROM integration_key_expiry_reminders WHERE key_audit_id=$1`, id)
 	}
 	require.Equal(t, 6, countKey(key.ID))
 	require.Zero(t, countKey(replacement.ID))
@@ -234,9 +243,8 @@ func TestServiceIntegrationKeyExpiryDelivery(t *testing.T) {
 	require.NoError(t, a.Engine.Resume(ctx))
 	require.Eventually(t, func() bool {
 		var n int
-		err := db.QueryRowContext(ctx, `SELECT count(*) FROM integration_key_expiry_reminders r
-			JOIN integration_keys k ON k.audit_resource_id=r.key_audit_id
-			WHERE k.id IN ($1,$2) AND r.state='expired' AND r.attempts=0`, revoked.ID, expiring.ID).Scan(&n)
+		err := db.QueryRowContext(ctx, `SELECT count(*) FROM integration_key_expiry_reminders
+			WHERE key_audit_id IN ($1,$2) AND state='expired' AND attempts=0`, revoked.ID, expiring.ID).Scan(&n)
 		return err == nil && n == pending
 	}, 15*time.Second, 50*time.Millisecond)
 }

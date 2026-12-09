@@ -83,12 +83,12 @@ func TestServiceLabelCursorsBeforeStore(t *testing.T) {
 	ctx := permission.SystemContext(context.Background(), "test")
 	token := "token=" + uuid.NewString()
 	for _, criteria := range []string{"policy/key=value", "policy/key!=value", "policy/key=", "policy/key!=*", token + " policy/key=value"} {
-		for _, state := range []any{service.SearchOptions{Search: criteria, After: service.SearchCursor{Name: "old"}}, map[string]any{"s": criteria, "a": map[string]any{"n": "forged", "f": true}}} {
+		for _, state := range []any{service.SearchOptions{Search: criteria, AfterID: uuid.NewString()}, map[string]any{"s": criteria, "a": map[string]any{"n": "forged", "f": true}}} {
 			cursor, err := search.Cursor(state)
 			require.NoError(t, err)
 			// Visible criteria omitted; only restored cursor state carries Labels.
 			_, err = new(App).Query().Services(ctx, &graphql2.ServiceSearchOptions{After: &cursor})
-			require.ErrorIs(t, err, label.ErrDisabled)
+			require.ErrorContains(t, err, "invalid cursor")
 		}
 		normalCursor, err := search.Cursor(service.SearchOptions{Search: "neighbor"})
 		require.NoError(t, err)

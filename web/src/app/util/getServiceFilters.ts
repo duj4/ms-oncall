@@ -1,23 +1,19 @@
+// Old Service links could carry a credential selector before a label filter.
+const legacyKeySearch =
+  /^token=[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}(?:\s+|$)/i
+
+export function stripLegacyIntegrationKeySearch(input: string): string {
+  return input.replace(legacyKeySearch, '')
+}
+
 export default function getServiceFilters(input: string): {
   labelKey: string
   labelValue: string
-  integrationKey: string
 } {
-  // grab key and value from the input param, if at all
-  let labelKey = ''
-  let labelValue = ''
-  let integrationKey = ''
-  if (input.includes('token=')) {
-    const tokenStr = input.substring(0, 42)
-    integrationKey = tokenStr.slice(6)
-    input = input.replace(tokenStr, '').trim() // remove token string from input
+  const equals = input.indexOf('=')
+  if (equals === -1) return { labelKey: '', labelValue: '' }
+  return {
+    labelKey: input.slice(0, equals).replace(/!$/, ''),
+    labelValue: input.slice(equals + 1),
   }
-  if (input.includes('=')) {
-    const searchSplit = input.split(/(!=|=)/)
-    labelKey = searchSplit[0]
-    // the value can contain "=", so joining the rest of the match such that it doesn't get lost
-    labelValue = searchSplit.slice(2).join('')
-  }
-
-  return { labelKey, labelValue, integrationKey }
 }

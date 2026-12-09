@@ -13,7 +13,7 @@ import (
 
 func TestLabelSearchProductPolicyBeforeSQL(t *testing.T) {
 	token := "token=" + uuid.NewString()
-	for _, input := range []string{"policy/key=value", "policy/key!=value", "policy/key=*", "policy/key!=*", "policy/key=", "policy/key!=", token + " policy/key=value", token + " policy/key!=*", "token=short"} {
+	for _, input := range []string{"policy/key=value", "policy/key!=value", "policy/key=*", "policy/key!=*", "policy/key=", "policy/key!=", token + " policy/key=value", token + " policy/key!=*", "token=short", token} {
 		t.Run(input, func(t *testing.T) {
 			opts := SearchOptions{Search: input}
 			_, err := renderData(opts).Normalize()
@@ -34,8 +34,8 @@ func TestLabelSearchProductPolicyBeforeSQL(t *testing.T) {
 }
 
 func TestNonLabelSearchAndCursorProductPolicy(t *testing.T) {
-	for _, input := range []string{"", "ordinary service", "token=" + uuid.NewString()} {
-		opts := SearchOptions{Search: input, After: SearchCursor{Name: "neighbor"}}
+	for _, input := range []string{"", "ordinary service"} {
+		opts := SearchOptions{Search: input, AfterID: uuid.NewString()}
 		data, err := renderData(opts).Normalize()
 		require.NoError(t, err)
 		query, _, err := search.RenderQuery(context.Background(), searchTemplate, data)

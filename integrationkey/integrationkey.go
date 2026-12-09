@@ -11,7 +11,7 @@ type IntegrationKey struct {
 	ServiceID string `json:"service_id"`
 
 	ExternalSystemName string
-	SearchCursorID     string `json:"-"`
+	AuditResourceID    string `json:"-"`
 	LifetimeDays       *int   `json:"-"`
 }
 

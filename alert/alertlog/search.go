@@ -48,6 +48,7 @@ var searchTemplate = template.Must(template.New("search").Parse(`
 		u.name,
 		COALESCE(log.sub_integration_key_audit_id, i.audit_resource_id),
 		i.name,
+		i.type,
 		log.sub_hb_monitor_id,
 		hb.name,
 		log.sub_channel_id,
@@ -56,7 +57,10 @@ var searchTemplate = template.Must(template.New("search").Parse(`
 		log.meta
 	FROM alert_logs log
 	LEFT JOIN users u ON u.id = log.sub_user_id
-	LEFT JOIN integration_keys i ON (i.id = log.sub_integration_key_id OR i.audit_resource_id = log.sub_integration_key_audit_id)
+	LEFT JOIN integration_keys i ON ((i.audit_resource_id = log.sub_integration_key_audit_id
+	       AND (log.sub_integration_key_id IS NULL OR i.id = log.sub_integration_key_id))
+	      OR (log.sub_integration_key_audit_id IS NULL AND i.id = log.sub_integration_key_id))
+	    AND EXISTS (SELECT FROM alerts parent WHERE parent.id = log.alert_id AND parent.service_id = i.service_id)
 	LEFT JOIN heartbeat_monitors hb ON hb.id = log.sub_hb_monitor_id 
 	LEFT JOIN notification_channels nc ON nc.id = log.sub_channel_id
 	{{- if .FilterServiceID}}

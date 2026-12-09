@@ -3056,12 +3056,13 @@ func (q *Queries) IntKeyCheckServiceOrganization(ctx context.Context, arg IntKey
 	return id, err
 }
 
-const intKeyCreate = `-- name: IntKeyCreate :exec
+const intKeyCreate = `-- name: IntKeyCreate :one
 WITH issue AS MATERIALIZED (SELECT integration_key_clock() AS issued_at)
 INSERT INTO integration_keys(id, name, type, service_id, external_system_name, created_at, expires_at)
 SELECT $1, $2, $3, $4, $5, issued_at,
     issued_at + $6::integer * interval '24 hours'
 FROM issue
+RETURNING audit_resource_id
 `
 
 type IntKeyCreateParams struct {
@@ -3073,8 +3074,8 @@ type IntKeyCreateParams struct {
 	LifetimeDays       int32
 }
 
-func (q *Queries) IntKeyCreate(ctx context.Context, arg IntKeyCreateParams) error {
-	_, err := q.db.ExecContext(ctx, intKeyCreate,
+func (q *Queries) IntKeyCreate(ctx context.Context, arg IntKeyCreateParams) (uuid.UUID, error) {
+	row := q.db.QueryRowContext(ctx, intKeyCreate,
 		arg.ID,
 		arg.Name,
 		arg.Type,
@@ -3082,7 +3083,9 @@ func (q *Queries) IntKeyCreate(ctx context.Context, arg IntKeyCreateParams) erro
 		arg.ExternalSystemName,
 		arg.LifetimeDays,
 	)
-	return err
+	var audit_resource_id uuid.UUID
+	err := row.Scan(&audit_resource_id)
+	return audit_resource_id, err
 }
 
 const intKeyDelete = `-- name: IntKeyDelete :exec
@@ -3126,7 +3129,8 @@ SELECT
     integration_keys.name,
     integration_keys.type,
     integration_keys.service_id,
-    integration_keys.external_system_name
+    integration_keys.external_system_name,
+    integration_keys.audit_resource_id
 FROM
     integration_keys
 WHERE
@@ -3147,6 +3151,7 @@ type IntKeyFindByServiceRow struct {
 	Type               EnumIntegrationKeysType
 	ServiceID          uuid.UUID
 	ExternalSystemName sql.NullString
+	AuditResourceID    uuid.UUID
 }
 
 func (q *Queries) IntKeyFindByService(ctx context.Context, arg IntKeyFindByServiceParams) ([]IntKeyFindByServiceRow, error) {
@@ -3164,6 +3169,7 @@ func (q *Queries) IntKeyFindByService(ctx context.Context, arg IntKeyFindByServi
 			&i.Type,
 			&i.ServiceID,
 			&i.ExternalSystemName,
+			&i.AuditResourceID,
 		); err != nil {
 			return nil, err
 		}
@@ -3184,7 +3190,8 @@ SELECT
     integration_keys.name,
     integration_keys.type,
     integration_keys.service_id,
-    integration_keys.external_system_name
+    integration_keys.external_system_name,
+    integration_keys.audit_resource_id
 FROM
     integration_keys
 WHERE
@@ -3205,6 +3212,7 @@ type IntKeyFindOneRow struct {
 	Type               EnumIntegrationKeysType
 	ServiceID          uuid.UUID
 	ExternalSystemName sql.NullString
+	AuditResourceID    uuid.UUID
 }
 
 func (q *Queries) IntKeyFindOne(ctx context.Context, arg IntKeyFindOneParams) (IntKeyFindOneRow, error) {
@@ -3216,6 +3224,7 @@ func (q *Queries) IntKeyFindOne(ctx context.Context, arg IntKeyFindOneParams) (I
 		&i.Type,
 		&i.ServiceID,
 		&i.ExternalSystemName,
+		&i.AuditResourceID,
 	)
 	return i, err
 }

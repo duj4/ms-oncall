@@ -309,17 +309,18 @@ func certifiedTargets(ctx context.Context, tx *sql.Tx, kind ds.ResourceKind, ids
 	}
 	var effective []string
 	for _, target := range g.stable.targets {
+		if !unique[Selector{Kind: target.Kind, ID: target.ID}] {
+			continue
+		}
 		id := target.ID
-		if kind == ds.ResourceIntegrationKey {
+		if kind == ds.ResourceIntegrationKey && consumeSelection {
 			id = g.stable.keySelectors[target.ID]
 			if g.stable.profile != integrationKeyProfile || id == "" || id == target.ID {
 				g.ready = false
 				return nil, unavailable()
 			}
 		}
-		if unique[Selector{Kind: target.Kind, ID: id}] {
-			effective = append(effective, id)
-		}
+		effective = append(effective, id)
 	}
 	if consumeSelection {
 		for sel := range unique {

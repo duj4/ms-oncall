@@ -28,6 +28,7 @@ import (
 // These SQL-driver fixtures test application decisions and DB-owned target
 // projections, not PostgreSQL query semantics or signed Session admission.
 type ikAuthorityFixture struct {
+	credential, service            uuid.UUID
 	user, home, session, targetOrg uuid.UUID
 	role                           organization.OrganizationRole
 	platformAdmin                  bool
@@ -61,6 +62,9 @@ func (c ikAuthorityConn) Begin() (driver.Tx, error) {
 type ikAuthorityRows struct{ values []driver.Value }
 
 func (r *ikAuthorityRows) Columns() []string {
+	if len(r.values) == 6 {
+		return []string{"id", "service_id", "organization_id", "type", "name", "external_system_name"}
+	}
 	if len(r.values) == 5 {
 		return []string{"user", "global_role", "org", "classification", "org_role"}
 	}
@@ -106,7 +110,7 @@ func (c ikAuthorityConn) QueryContext(_ context.Context, query string, _ []drive
 		return &ikAuthorityRows{}, nil
 	}
 	if strings.Contains(query, "FROM integration_keys k") {
-		return &ikAuthorityRows{[]driver.Value{f.targetOrg.String(), string(f.targetType)}}, nil
+		return &ikAuthorityRows{[]driver.Value{f.credential.String(), f.service.String(), f.targetOrg.String(), string(f.targetType), "Synthetic", nil}}, nil
 	}
 	if strings.Contains(query, "FROM services s") {
 		return &ikAuthorityRows{[]driver.Value{f.targetOrg.String()}}, nil
@@ -116,7 +120,7 @@ func (c ikAuthorityConn) QueryContext(_ context.Context, query string, _ []drive
 
 func ikAuthorityContext(t *testing.T, role organization.OrganizationRole, pa bool) (context.Context, *sql.DB, *ikAuthorityFixture) {
 	t.Helper()
-	f := &ikAuthorityFixture{user: uuid.New(), home: uuid.New(), session: uuid.New(), role: role, platformAdmin: pa, targetType: integrationkey.TypeGeneric}
+	f := &ikAuthorityFixture{user: uuid.New(), home: uuid.New(), session: uuid.New(), credential: uuid.New(), service: uuid.New(), role: role, platformAdmin: pa, targetType: integrationkey.TypeGeneric}
 	f.targetOrg = f.home
 	db := sql.OpenDB(ikAuthorityConnector{f})
 	t.Cleanup(func() { require.NoError(t, db.Close()) })
@@ -241,7 +245,7 @@ func TestIntegrationKeyAuthorityTargetsAndRawSinks(t *testing.T) {
 							f.targetOrg = uuid.New()
 						}
 						f.targetType = kind
-						raw := &integrationkey.IntegrationKey{ID: id, Type: integrationkey.Type("universal"), ServiceID: uuid.NewString()}
+						raw := &integrationkey.IntegrationKey{ID: f.credential.String(), AuditResourceID: id, Type: kind, ServiceID: f.service.String()}
 						got, err := app.IntegrationKey().ID(ctx, raw)
 						allow := (pa || role == organization.OrganizationRoleAdmin) && (!foreign || pa)
 						if allow {
@@ -255,7 +259,8 @@ func TestIntegrationKeyAuthorityTargetsAndRawSinks(t *testing.T) {
 						if allow {
 							require.NoError(t, err)
 							if kind != integrationkey.TypeEmail {
-								require.Contains(t, href, id)
+								require.Contains(t, href, f.credential.String())
+								require.NotContains(t, href, id)
 								require.NotContains(t, href, "/uik")
 							}
 						} else {

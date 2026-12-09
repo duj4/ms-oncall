@@ -10,7 +10,6 @@ const mutation = gql`
       id
       name
       type
-      href
     }
   }
 `
@@ -18,6 +17,7 @@ const mutation = gql`
 export default function IntegrationKeyCreateDialog(props: {
   serviceID: string
   onClose: () => void
+  onSuccess: () => void
 }): JSX.Element {
   const [value, setValue] = useState<Value | null>(null)
   const { serviceID, onClose } = props
@@ -36,6 +36,7 @@ export default function IntegrationKeyCreateDialog(props: {
           { additionalTypenames: ['IntegrationKey', 'Service'] },
         ).then((response) => {
           if (response.error || !response.data?.createIntegrationKey) return
+          props.onSuccess()
           onClose()
         })
       }}

@@ -1,13 +1,11 @@
 import { gql } from 'urql'
 import type { DeletionPreview, DeletionImpact } from '../../schema'
 
-// Deliberately separate from the list query: no credential URL and no per-list
-// AuditResourceID resolver cost. The caller must use a current network result.
+// Fetch a fresh management identity for the current Service and scope.
 export const integrationKeyDeletionQuery = gql`
   query IntegrationKeyDeletionIdentity($id: ID!) {
     integrationKey(id: $id) {
       id
-      auditResourceID
       serviceID
       type
       name
@@ -22,8 +20,7 @@ export interface IntegrationKeyDeletionRequest {
 declare const verifiedIdentity: unique symbol
 export interface IntegrationKeyDeletionSelection {
   readonly [verifiedIdentity]: true
-  readonly legacyID: string
-  readonly auditID: string
+  readonly id: string
   readonly serviceID: string
   readonly type: string
   readonly organizationID: string
@@ -52,7 +49,6 @@ export function verifyIntegrationKeyIdentity(
     data?: {
       integrationKey?: {
         id?: unknown
-        auditResourceID?: unknown
         serviceID?: unknown
         type?: unknown
         name?: unknown
@@ -82,8 +78,6 @@ export function verifyIntegrationKeyIdentity(
     !isResourceUUID(expected.organizationID) ||
     !expected.scopeKey ||
     key.id !== expected.id ||
-    !isResourceUUID(key.auditResourceID) ||
-    key.id === key.auditResourceID ||
     key.serviceID !== expected.serviceID ||
     key.type !== expected.type ||
     ![
@@ -101,8 +95,7 @@ export function verifyIntegrationKeyIdentity(
   )
     throw new Error('The integration key identity could not be verified.')
   const selection = Object.freeze({
-    legacyID: expected.id,
-    auditID: key.auditResourceID,
+    id: expected.id,
     serviceID: expected.serviceID,
     type: expected.type,
     organizationID: expected.organizationID,
@@ -126,9 +119,9 @@ export function supportsIntegrationKeyImpact(
 ): boolean {
   if (
     !isVerifiedIntegrationKeySelection(selection) ||
-    rootID !== selection.auditID ||
+    rootID !== selection.id ||
     node.target.type !== 'INTEGRATION_KEY' ||
-    node.target.id !== selection.auditID ||
+    node.target.id !== selection.id ||
     node.target.organization?.id !== selection.organizationID ||
     node.referencingResource.organization?.id !== selection.organizationID ||
     node.parent !== null ||
@@ -152,7 +145,7 @@ export function supportsIntegrationKeyImpact(
 
 // Called after ALL pages validate and again immediately before mutation.
 // A complete Key plan must explain its one actual owning Service even with no
-// history. No arbitrary pair of UUIDs can authorize a dual-identity mutation.
+// history. Use the same management ID for the checked deletion.
 export function verifyIntegrationKeyPreview(
   selection: IntegrationKeyDeletionSelection,
   preview: DeletionPreview,
@@ -162,13 +155,13 @@ export function verifyIntegrationKeyPreview(
   if (
     preview.targets.length !== 1 ||
     root.type !== 'INTEGRATION_KEY' ||
-    root.id !== selection.auditID ||
+    root.id !== selection.id ||
     root.organization?.id !== selection.organizationID
   )
     return false
   return (
     preview.impacts.edges.every(({ node }) =>
-      supportsIntegrationKeyImpact(node, selection.auditID, selection),
+      supportsIntegrationKeyImpact(node, selection.id, selection),
     ) &&
     preview.impacts.edges.filter(
       ({ node }) => node.relation === 'INTEGRATION_SOURCE',

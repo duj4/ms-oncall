@@ -14,47 +14,39 @@ import (
 	"github.com/target/goalert/validation/validate"
 )
 
-// InKeySearchOptions allow filtering and paginating the list of rotations.
+// InKeySearchOptions filter the management view after authority is established.
 type InKeySearchOptions struct {
-	Search  string `json:"s,omitempty"`
-	After   string `json:"a,omitempty"`
-	AfterID string `json:"i,omitempty"`
-
-	// Omit specifies a list of key ids to exclude from the results.
-	Omit []string `json:"o,omitempty"`
-
-	Limit int `json:"-"`
+	Search  string
+	AfterID string
+	Omit    []string
+	Limit   int
 }
 
 var intKeySearchTemplate = template.Must(template.New("integration-key-search").Parse(`
-	SELECT
-		key.id, key.name, key.type, key.service_id, key.audit_resource_id
-	FROM integration_keys key
-	WHERE true
-	{{if .PlatformAdminHome.Valid}}
-		AND EXISTS (
-			SELECT 1 FROM services s
+	WITH eligible AS NOT MATERIALIZED (
+		SELECT key.id, key.name, key.type, key.service_id, key.audit_resource_id, key.external_system_name
+		FROM integration_keys key
+		JOIN services s ON s.id = key.service_id
+		{{if or .PlatformAdminHome.Valid .OrganizationID.Valid}}
 			JOIN organizations o ON o.id = s.organization_id AND o.classification = 'NORMAL'
 			JOIN normal_organizations n ON n.organization_id = o.id AND n.organization_classification = o.classification
-			WHERE s.id = key.service_id AND s.organization_id <> :defaultOrganizationID
-			AND key.type IN ('generic','grafana','site24x7','prometheusAlertmanager','email')
-		)
-	{{end}}
-	{{if .OrganizationID.Valid}}
-		AND EXISTS (SELECT 1 FROM services s WHERE s.id = key.service_id AND s.organization_id = :organizationID)
-	{{end}}
-	{{if .Omit}}
-		AND not key.id = any(:omit)
-	{{end}}
-	{{if .Search}}
-		AND (key.id::text ILIKE :search)
-	{{end}}
-	{{if .After}}
-		{{if .AfterID}}
-			AND (lower(key.name), key.audit_resource_id) > (lower(:after), :afterID)
-		{{else}}
-			AND lower(key.name) > lower(:after)
 		{{end}}
+		WHERE true
+		{{if .OrganizationID.Valid}}
+			AND s.organization_id = :organizationID
+		{{end}}
+		{{if .Omit}}
+			AND NOT key.audit_resource_id = ANY(:omit::uuid[])
+		{{end}}
+		{{if .Search}}
+			AND (key.name ILIKE :search OR key.audit_resource_id::text ILIKE :search)
+		{{end}}
+	)
+	SELECT key.id, key.name, key.type, key.service_id, key.audit_resource_id, key.external_system_name
+	FROM eligible key
+	{{if .AfterID}}
+		JOIN eligible anchor ON anchor.audit_resource_id = :afterID
+		WHERE (lower(key.name), key.audit_resource_id) > (lower(anchor.name), anchor.audit_resource_id)
 	{{end}}
 	ORDER BY lower(key.name), key.audit_resource_id
 	LIMIT {{.Limit}}
@@ -79,7 +71,7 @@ func (opts intKeyRenderData) Normalize() (*intKeyRenderData, error) {
 	err := validate.Many(
 		validate.Search("Search", opts.Search),
 		validate.Range("Limit", opts.Limit, 0, search.MaxResults),
-		validate.Range("Omit", len(opts.Omit), 0, 50),
+		validate.ManyUUID("Omit", opts.Omit, 50),
 	)
 
 	if err != nil {
@@ -102,9 +94,7 @@ func (opts intKeyRenderData) QueryArgs() []sql.NamedArg {
 	return []sql.NamedArg{
 		sql.Named("search", opts.SearchStr()),
 		sql.Named("organizationID", opts.OrganizationID),
-		sql.Named("after", opts.After),
 		sql.Named("afterID", opts.AfterID),
-		sql.Named("defaultOrganizationID", organization.DefaultOrganizationID),
 		sql.Named("omit", sqlutil.StringArray(opts.Omit)),
 	}
 }
@@ -153,7 +143,7 @@ func (s *Store) search(ctx context.Context, opts *InKeySearchOptions, organizati
 		return nil, err
 	}
 	defer rows.Close()
-	return scanIntegrationKeys(rows, false)
+	return scanIntegrationKeys(rows)
 }
 
 // FindByNormalService constrains a previously authorized cross-Organization parent.
@@ -169,40 +159,31 @@ func (s *Store) FindByNormalService(ctx context.Context, serviceID string, organ
 		return nil, permission.NewAccessDenied("normal Organization scope is required")
 	}
 	rows, err := s.db.QueryContext(ctx, `
-		SELECT k.id, k.name, k.type, k.service_id, k.external_system_name FROM integration_keys k
+		SELECT k.id, k.name, k.type, k.service_id, k.audit_resource_id, k.external_system_name FROM integration_keys k
 		JOIN services s ON s.id = k.service_id
 		JOIN organizations o ON o.id = s.organization_id AND o.classification = 'NORMAL'
 		JOIN normal_organizations n ON n.organization_id = o.id AND n.organization_classification = o.classification
 		WHERE s.id = $1 AND s.organization_id = $2
 		AND k.type IN ('generic','grafana','site24x7','prometheusAlertmanager','email')
-		ORDER BY lower(k.name), k.id
+		ORDER BY lower(k.name), k.audit_resource_id
 	`, id, organizationID)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	return scanIntegrationKeys(rows, true)
+	return scanIntegrationKeys(rows)
 }
 
-func scanIntegrationKeys(rows *sql.Rows, includeExternalSystemName bool) ([]IntegrationKey, error) {
-
+func scanIntegrationKeys(rows *sql.Rows) ([]IntegrationKey, error) {
 	var result []IntegrationKey
 	for rows.Next() {
-		var intKey IntegrationKey
+		var key IntegrationKey
 		var externalSystemName sql.NullString
-		values := []any{&intKey.ID, &intKey.Name, &intKey.Type, &intKey.ServiceID}
-		if includeExternalSystemName {
-			values = append(values, &externalSystemName)
-		} else {
-			values = append(values, &intKey.SearchCursorID)
-		}
-		err := rows.Scan(values...)
-		if err != nil {
+		if err := rows.Scan(&key.ID, &key.Name, &key.Type, &key.ServiceID, &key.AuditResourceID, &externalSystemName); err != nil {
 			return nil, errors.Wrap(err, "scan row")
 		}
-		intKey.ExternalSystemName = externalSystemName.String
-		result = append(result, intKey)
+		key.ExternalSystemName = externalSystemName.String
+		result = append(result, key)
 	}
-
 	return result, rows.Err()
 }

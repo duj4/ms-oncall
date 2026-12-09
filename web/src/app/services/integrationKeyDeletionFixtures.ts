@@ -6,13 +6,12 @@ import type {
 import { verifyIntegrationKeyIdentity } from '../util/integrationKeyDeletion'
 
 // Synthetic frontend wire responses, NOT PostgreSQL execution fixtures.
-export const legacyID = '10000000-0000-4000-8000-000000000001'
-export const auditID = '20000000-0000-4000-8000-000000000001'
+export const managementID = '20000000-0000-4000-8000-000000000001'
 export const serviceID = '30000000-0000-4000-8000-000000000001'
 export const organizationID = '40000000-0000-4000-8000-000000000001'
 export const scopeKey = 'synthetic-current-scope'
 export const expectedIdentity = {
-  id: legacyID,
+  id: managementID,
   serviceID,
   organizationID,
   scopeKey,
@@ -22,7 +21,6 @@ export const identityResult = (): {
   data: {
     integrationKey: {
       id: string
-      auditResourceID: string
       serviceID: string
       type: string
       name: string
@@ -32,8 +30,7 @@ export const identityResult = (): {
 } => ({
   data: {
     integrationKey: {
-      id: legacyID,
-      auditResourceID: auditID,
+      id: managementID,
       serviceID,
       type: 'generic',
       name: 'Synthetic same name',
@@ -52,7 +49,7 @@ export function keyPreview(logs = 1): DeletionPreview {
     label: 'Synthetic ' + type,
     organization: { id: organizationID, name: 'Synthetic Organization' },
   })
-  const root = resource('INTEGRATION_KEY', auditID)
+  const root = resource('INTEGRATION_KEY', managementID)
   const nodes: DeletionImpact[] = [
     {
       edgeID: 'source',

@@ -209,7 +209,7 @@ export function useDeletionSafety(
         } else if (serviceID || keyType) throw new PreviewFailure('unsupported')
         const result = await loadDeletionPreview(
           profile,
-          binding?.auditID || id,
+          id,
           (variables) =>
             fetchResult<PreviewResult>(deletionPreviewQuery, variables),
           valid,

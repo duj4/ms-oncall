@@ -1,52 +1,24 @@
-import getServiceFilters from './getServiceFilters'
+import getServiceFilters, {
+  stripLegacyIntegrationKeySearch,
+} from './getServiceFilters'
 
-test('it should split service labels correctly', () => {
-  const check = (
-    search: string,
-    labelKey: string,
-    labelValue: string,
-    integrationKey: string,
-  ): void =>
-    expect(getServiceFilters(search)).toEqual({
-      labelKey,
-      labelValue,
-      integrationKey,
-    })
+test.each([
+  ['wcbn.fm/rfaa=88.3 ann arbor', 'wcbn.fm/rfaa', '88.3 ann arbor'],
+  ['foo!=bar', 'foo', 'bar'],
+  ['foo=bar=baz', 'foo', 'bar=baz'],
+  ['foo=bar!=baz', 'foo', 'bar!=baz'],
+  ['foo=bar===!==', 'foo', 'bar===!=='],
+])('splits the first label operator in %s', (input, labelKey, labelValue) => {
+  expect(getServiceFilters(input)).toEqual({ labelKey, labelValue })
+})
 
-  check(
-    'token=00000000-0000-0000-0000-000000000001 wcbn.fm/rfaa=88.3 ann arbor',
-    'wcbn.fm/rfaa',
-    '88.3 ann arbor',
-    '00000000-0000-0000-0000-000000000001',
+test('removes only the old credential selector from service navigation', () => {
+  const old = 'token=00000000-0000-0000-0000-000000000001'
+  expect(stripLegacyIntegrationKeySearch(old)).toBe('')
+  expect(stripLegacyIntegrationKeySearch(old + ' team=infra')).toBe(
+    'team=infra',
   )
-  check(
-    'token=00000000-0000-0000-0000-000000000001 foo=bar',
-    'foo',
-    'bar',
-    '00000000-0000-0000-0000-000000000001',
-  )
-  check(
-    'token=00000000-0000-0000-0000-000000000001 foo!=bar',
-    'foo',
-    'bar',
-    '00000000-0000-0000-0000-000000000001',
-  )
-  check(
-    'token=00000000-0000-0000-0000-000000000001 foo=bar=baz',
-    'foo',
-    'bar=baz',
-    '00000000-0000-0000-0000-000000000001',
-  )
-  check(
-    'token=00000000-0000-0000-0000-000000000001 foo=bar!=baz',
-    'foo',
-    'bar!=baz',
-    '00000000-0000-0000-0000-000000000001',
-  )
-  check(
-    'token=00000000-0000-0000-0000-000000000001 foo=bar===!==',
-    'foo',
-    'bar===!==',
-    '00000000-0000-0000-0000-000000000001',
+  expect(stripLegacyIntegrationKeySearch('token=label-value')).toBe(
+    'token=label-value',
   )
 })

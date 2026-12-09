@@ -24,7 +24,10 @@ import { FavoriteIcon } from '../../../util/SetFavoriteButton'
 import { ServiceChip } from '../../../util/ServiceChip'
 import AddIcon from '@mui/icons-material/Add'
 import _ from 'lodash'
-import getServiceFilters from '../../../util/getServiceFilters'
+import getServiceFilters, {
+  stripLegacyIntegrationKeySearch,
+} from '../../../util/getServiceFilters'
+import { labelsDisabled } from '../../../util/labelProductPolicy'
 import { CREATE_ALERT_LIMIT, DEBOUNCE_DELAY } from '../../../config'
 
 import { allErrors } from '../../../util/errutil'
@@ -129,8 +132,7 @@ export function CreateAlertServiceSelect(
     return () => clearTimeout(t)
   }, [searchUserInput])
 
-  const { labelKey, labelValue, integrationKey } =
-    getServiceFilters(searchUserInput)
+  const { labelKey, labelValue } = getServiceFilters(searchUserInput)
 
   const addAll = (e: MouseEvent<HTMLButtonElement>): void => {
     e.stopPropagation()
@@ -193,7 +195,9 @@ export function CreateAlertServiceSelect(
         name='serviceSearch'
         value={searchUserInput}
         className={classes.searchInput}
-        onChange={(e) => setSearchUserInput(e.target.value)}
+        onChange={(e) =>
+          setSearchUserInput(stripLegacyIntegrationKeySearch(e.target.value))
+        }
         InputProps={{
           ref: fieldRef,
           startAdornment: (
@@ -215,22 +219,18 @@ export function CreateAlertServiceSelect(
                     onClick={addAll}
                   />
                 )}
-              <ServiceLabelFilterContainer
-                value={{ labelKey, labelValue, integrationKey }}
-                onChange={({ labelKey, labelValue, integrationKey }) => {
-                  const labelSearch = labelKey
-                    ? `${labelKey}=${labelValue}`
-                    : ''
-                  const keySearch = integrationKey
-                    ? `token=${integrationKey}`
-                    : ''
-                  setSearchUserInput(
-                    [keySearch, labelSearch].filter(Boolean).join(' '),
-                  )
-                }}
-                onReset={() => setSearchUserInput('')}
-                anchorRef={fieldRef}
-              />
+              {!labelsDisabled() && (
+                <ServiceLabelFilterContainer
+                  value={{ labelKey, labelValue }}
+                  onChange={({ labelKey, labelValue }) =>
+                    setSearchUserInput(
+                      labelKey ? labelKey + '=' + labelValue : '',
+                    )
+                  }
+                  onReset={() => setSearchUserInput('')}
+                  anchorRef={fieldRef}
+                />
+              )}
             </span>
           ),
         }}

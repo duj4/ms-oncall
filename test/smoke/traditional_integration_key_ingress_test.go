@@ -39,7 +39,7 @@ func TestTraditionalIntegrationKeyProviderIngress(t *testing.T) {
 			}
 			send := func(state string, code int) {
 				t.Helper()
-				lifecycleHTTP(t.Context(), f.h.URL(), http.MethodPost, route, key.ID,
+				lifecycleHTTP(t.Context(), f.h.URL(), http.MethodPost, route, key.Credential,
 					fmt.Sprintf(tc.payload, state), true).requireCode(t, code)
 			}
 			check := func(want alert.Status) {

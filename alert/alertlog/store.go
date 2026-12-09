@@ -52,6 +52,7 @@ func NewStore(ctx context.Context, db *sql.DB, reg *nfydest.Registry) (*Store, e
 				usr.name,
 				COALESCE(log.sub_integration_key_audit_id, ikey.audit_resource_id),
 				ikey.name,
+				ikey.type,
 				log.sub_hb_monitor_id,
 				hb.name,
 				log.sub_channel_id,
@@ -60,7 +61,10 @@ func NewStore(ctx context.Context, db *sql.DB, reg *nfydest.Registry) (*Store, e
 				log.meta
 			from alert_logs log
 			left join users usr on usr.id = log.sub_user_id
-			left join integration_keys ikey on (ikey.id = log.sub_integration_key_id OR ikey.audit_resource_id = log.sub_integration_key_audit_id)
+			left join integration_keys ikey on ((ikey.audit_resource_id = log.sub_integration_key_audit_id
+			       AND (log.sub_integration_key_id IS NULL OR ikey.id = log.sub_integration_key_id))
+			      OR (log.sub_integration_key_audit_id IS NULL AND ikey.id = log.sub_integration_key_id))
+			    AND EXISTS (SELECT FROM alerts parent WHERE parent.id = log.alert_id AND parent.service_id = ikey.service_id)
 			left join heartbeat_monitors hb on hb.id = log.sub_hb_monitor_id
 			left join notification_channels nc on nc.id = log.sub_channel_id
 			where log.id = $1
@@ -77,6 +81,7 @@ func NewStore(ctx context.Context, db *sql.DB, reg *nfydest.Registry) (*Store, e
 				usr.name,
 				COALESCE(log.sub_integration_key_audit_id, ikey.audit_resource_id),
 				ikey.name,
+				ikey.type,
 				log.sub_hb_monitor_id,
 				hb.name,
 				log.sub_channel_id,
@@ -85,7 +90,10 @@ func NewStore(ctx context.Context, db *sql.DB, reg *nfydest.Registry) (*Store, e
 				log.meta
 			from alert_logs log
 			left join users usr on usr.id = log.sub_user_id
-			left join integration_keys ikey on (ikey.id = log.sub_integration_key_id OR ikey.audit_resource_id = log.sub_integration_key_audit_id)
+			left join integration_keys ikey on ((ikey.audit_resource_id = log.sub_integration_key_audit_id
+			       AND (log.sub_integration_key_id IS NULL OR ikey.id = log.sub_integration_key_id))
+			      OR (log.sub_integration_key_audit_id IS NULL AND ikey.id = log.sub_integration_key_id))
+			    AND EXISTS (SELECT FROM alerts parent WHERE parent.id = log.alert_id AND parent.service_id = ikey.service_id)
 			left join heartbeat_monitors hb on hb.id = log.sub_hb_monitor_id
 			left join notification_channels nc on nc.id = log.sub_channel_id
 			where log.alert_id = $1
@@ -103,6 +111,7 @@ func NewStore(ctx context.Context, db *sql.DB, reg *nfydest.Registry) (*Store, e
 				usr.name,
 				COALESCE(log.sub_integration_key_audit_id, ikey.audit_resource_id),
 				ikey.name,
+				ikey.type,
 				log.sub_hb_monitor_id,
 				hb.name,
 				log.sub_channel_id,
@@ -111,7 +120,10 @@ func NewStore(ctx context.Context, db *sql.DB, reg *nfydest.Registry) (*Store, e
 				log.meta
 			from alert_logs log
 			left join users usr on usr.id = log.sub_user_id
-			left join integration_keys ikey on (ikey.id = log.sub_integration_key_id OR ikey.audit_resource_id = log.sub_integration_key_audit_id)
+			left join integration_keys ikey on ((ikey.audit_resource_id = log.sub_integration_key_audit_id
+			       AND (log.sub_integration_key_id IS NULL OR ikey.id = log.sub_integration_key_id))
+			      OR (log.sub_integration_key_audit_id IS NULL AND ikey.id = log.sub_integration_key_id))
+			    AND EXISTS (SELECT FROM alerts parent WHERE parent.id = log.alert_id AND parent.service_id = ikey.service_id)
 			left join heartbeat_monitors hb on hb.id = log.sub_hb_monitor_id
 			left join notification_channels nc on nc.id = log.sub_channel_id
 			where log.alert_id = $1 and log.event = $2

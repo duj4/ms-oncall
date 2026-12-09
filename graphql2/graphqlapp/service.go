@@ -72,13 +72,10 @@ func (q *Query) Services(ctx context.Context, opts *graphql2.ServiceSearchOption
 	searchOpts.Omit = opts.Omit
 	searchOpts.Only = opts.Only
 	if opts.After != nil && *opts.After != "" {
-		err = search.ParseCursor(*opts.After, &searchOpts)
+		searchOpts.AfterID, err = managementPageAnchor(*opts.After, "service-v1:")
 		if err != nil {
 			return nil, err
 		}
-	}
-	if err := searchOpts.ValidateLabelPolicy(); err != nil {
-		return nil, err
 	}
 	if opts.First != nil {
 		searchOpts.Limit = *opts.First
@@ -87,6 +84,9 @@ func (q *Query) Services(ctx context.Context, opts *graphql2.ServiceSearchOption
 		searchOpts.Limit = 15
 	}
 
+	if err := validate.Range("First", searchOpts.Limit, 1, search.MaxResults-1); err != nil {
+		return nil, err
+	}
 	searchOpts.Limit++
 	svcs, err := q.ServiceStore.Search(ctx, &searchOpts)
 	if err != nil {
@@ -99,15 +99,8 @@ func (q *Query) Services(ctx context.Context, opts *graphql2.ServiceSearchOption
 		conn.PageInfo.HasNextPage = true
 	}
 	if len(svcs) > 0 {
-		last := svcs[len(svcs)-1]
-		searchOpts.After.IsFavorite = last.IsUserFavorite()
-		searchOpts.After.Name = last.Name
-
-		cur, err := search.Cursor(searchOpts)
-		if err != nil {
-			return conn, err
-		}
-		conn.PageInfo.EndCursor = &cur
+		cursor := "service-v1:" + svcs[len(svcs)-1].ID
+		conn.PageInfo.EndCursor = &cursor
 	}
 	conn.Nodes = svcs
 	return conn, err
@@ -259,11 +252,6 @@ func (s *Service) HeartbeatMonitors(ctx context.Context, raw *service.Service) (
 }
 
 func (m *Mutation) CreateService(ctx context.Context, input graphql2.CreateServiceInput) (result *service.Service, err error) {
-	if len(input.NewIntegrationKeys) != 0 {
-		if err := permission.CheckCredentialIssuer(ctx); err != nil {
-			return nil, err
-		}
-	}
 	plan := newRootCreatePlan(ctx, m.DB, "service")
 	defer func() { err = plan.finish(err) }()
 	if len(input.NewIntegrationKeys) != 0 {
