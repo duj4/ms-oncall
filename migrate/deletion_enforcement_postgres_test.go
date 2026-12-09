@@ -48,7 +48,7 @@ func enforcementApp(t *testing.T, ctx context.Context, db *sql.DB) *graphqlapp.A
 	require.NoError(t, err)
 	nr, err := notificationrule.NewStore(ctx, db)
 	require.NoError(t, err)
-	return &graphqlapp.App{DB: db, PreviewSigner: previewNativeSigner{}, ServiceStore: svc, PolicyStore: ep, ScheduleStore: sched, RotationStore: rot, OverrideStore: uo, NRStore: nr, CMStore: contactmethod.NewStore(nil), IntKeyStore: integrationkey.NewStore(ctx, db, nil, nil, nil), UserStore: &user.Store{}}
+	return &graphqlapp.App{DB: db, PreviewSigner: previewNativeSigner{}, ServiceStore: svc, PolicyStore: ep, ScheduleStore: sched, RotationStore: rot, OverrideStore: uo, NRStore: nr, CMStore: contactmethod.NewStore(nil), IntKeyStore: integrationkey.NewStore(db), UserStore: &user.Store{}}
 }
 func enforceCode(t *testing.T, err error, code ds.ErrorCode) {
 	t.Helper()
@@ -241,7 +241,7 @@ func TestPostgresDeletionEnforcementNRFailClosed(t *testing.T) {
 		require.False(t, ok)
 		enforceCode(t, err, ds.DeletionUnavailable)
 	}
-	// Unsupported status bundle / Universal / Calendar do not enable a root.
+	// Unsupported status bundle / Calendar do not enable a root.
 	enforcementExec(t, ctx, db, `INSERT INTO labels(key,value,tgt_schedule_id) VALUES('synthetic','unsupported',$1)`, f.schedule)
 	_, err := app.Mutation().DeleteAll(ctx, []assignment.RawTarget{roots[3]}, nil)
 	enforceCode(t, err, ds.DeletionUnavailable)

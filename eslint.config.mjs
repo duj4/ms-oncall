@@ -28,7 +28,6 @@ export default [
       'bin',
       'storybook-static',
       'playwright/.cache',
-      'web/src/app/editor/expr-parser.ts',
     ],
   },
   ...fixupConfigRules(
@@ -122,8 +121,11 @@ export default [
     },
   },
   {
-    // The Directory browser test runs as CommonJS.
-    files: ['test/smoke/testdata/directory-browser.cjs'],
+    // These browser smoke fixtures run as CommonJS.
+    files: [
+      'test/smoke/testdata/directory-browser.cjs',
+      'test/smoke/testdata/universal-integration-key-retired-browser.cjs',
+    ],
 
     rules: {
       '@typescript-eslint/no-require-imports': 'off',

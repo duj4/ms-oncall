@@ -7,11 +7,7 @@ import (
 	collector "github.com/target/goalert/internal/deletionguard"
 
 	"github.com/target/goalert/auth/authtoken"
-	"github.com/target/goalert/expflag"
 	"github.com/target/goalert/gadb"
-	"github.com/target/goalert/keyring"
-	"github.com/target/goalert/notification/nfydest"
-	"github.com/target/goalert/notificationchannel"
 	"github.com/target/goalert/permission"
 	"github.com/target/goalert/validation"
 	"github.com/target/goalert/validation/validate"
@@ -22,14 +18,10 @@ import (
 
 type Store struct {
 	db *sql.DB
-
-	keys    keyring.Keyring
-	reg     *nfydest.Registry
-	ncStore *notificationchannel.Store
 }
 
-func NewStore(ctx context.Context, db *sql.DB, keys keyring.Keyring, reg *nfydest.Registry, ncStore *notificationchannel.Store) *Store {
-	return &Store{db: db, keys: keys, reg: reg, ncStore: ncStore}
+func NewStore(db *sql.DB) *Store {
+	return &Store{db: db}
 }
 
 func (s *Store) Authorize(ctx context.Context, tok authtoken.Token, t Type) (context.Context, error) {
@@ -55,7 +47,7 @@ func (s *Store) GetServiceID(ctx context.Context, id string, t Type) (string, er
 	keyUUID, err := validate.ParseUUID("IntegrationKeyID", id)
 	err = validate.Many(
 		err,
-		validate.OneOf("IntegrationType", t, TypeGrafana, TypeSite24x7, TypePrometheusAlertmanager, TypeGeneric, TypeEmail, TypeUniversal),
+		validate.OneOf("IntegrationType", t, TypeGrafana, TypeSite24x7, TypePrometheusAlertmanager, TypeGeneric, TypeEmail),
 	)
 	if err != nil {
 		return "", err
@@ -94,10 +86,6 @@ func (s *Store) Create(ctx context.Context, dbtx gadb.DBTX, i *IntegrationKey, o
 		return nil, err
 	}
 
-	if i.Type == TypeUniversal && !expflag.ContextHas(ctx, expflag.UnivKeys) {
-		return nil, validation.NewGenericError("experimental flag not enabled")
-	}
-
 	serviceUUID, err := uuid.Parse(n.ServiceID)
 	if err != nil {
 		return nil, err
@@ -133,14 +121,6 @@ func (s *Store) Create(ctx context.Context, dbtx gadb.DBTX, i *IntegrationKey, o
 	})
 	if err != nil {
 		return nil, err
-	}
-
-	if n.Type == TypeUniversal {
-		// ensure a config exists
-		err = s.SetConfig(ctx, dbtx, keyUUID, &gadb.UIKConfigV1{})
-		if err != nil {
-			return nil, err
-		}
 	}
 
 	return n, nil

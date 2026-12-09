@@ -26,7 +26,7 @@ const (
 func TestSendSignal(t *testing.T) {
 	t.Parallel()
 
-	h := harness.NewHarnessWithFlags(t, signalTestSQL, "ms-oncall-resource-root-organization-ownership-persistence-v1", expflag.FlagSet{expflag.UnivKeys})
+	h := harness.NewHarnessWithFlags(t, signalTestSQL, "ms-oncall-resource-root-organization-ownership-persistence-v1", expflag.FlagSet{expflag.Signals})
 	defer h.Close()
 
 	chanID := h.Slack().Channel("chan1").ID()
@@ -62,7 +62,7 @@ func TestSendSignalColors(t *testing.T) {
 
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			h := harness.NewHarnessWithFlags(t, signalTestSQL, "ms-oncall-resource-root-organization-ownership-persistence-v1", expflag.FlagSet{expflag.UnivKeys})
+			h := harness.NewHarnessWithFlags(t, signalTestSQL, "ms-oncall-resource-root-organization-ownership-persistence-v1", expflag.FlagSet{expflag.Signals})
 			defer h.Close()
 
 			channel := h.Slack().Channel("chan1")

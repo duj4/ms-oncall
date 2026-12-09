@@ -34,7 +34,7 @@ GENCERT=go run ./cmd/goalert gen-cert
 PROTOC=PATH="$(BIN_DIR)/tools" protoc
 
 # add all files except those under web/src/build and web/src/cypress
-NODE_DEPS=.gitrev $(shell find web/src -path web/src/build -prune -o -path web/src/cypress -prune -o -type f -print) web/src/app/editor/expr-parser.ts node_modules
+NODE_DEPS=.gitrev $(shell find web/src -path web/src/build -prune -o -path web/src/cypress -prune -o -type f -print) node_modules
 
 # Use sha256sum on linux and shasum -a 256 on mac
 SHA_CMD := $(shell if [ -x "$(shell command -v sha256sum 2>/dev/null)" ]; then echo "sha256sum"; else echo "shasum -a 256"; fi)
@@ -304,13 +304,6 @@ db-schema:
 	$(PGDUMP) -d "$(dir $(DB_URL))mk_dump_schema" -s >> migrate/schema.sql
 	$(PSQL) -d "$(DB_URL)" -c 'DROP DATABASE IF EXISTS mk_dump_schema;'
 
-
-web/src/app/editor/expr-parser.ts: web/src/app/editor/expr.grammar node_modules
-	# we need to use .tmp.ts as the extension because lezer-generator will append .ts to the output file
-	bin/tools/bun run lezer-generator $< --noTerms --typeScript -o $@.tmp.ts
-	bin/tools/bun run prettier -l --write $@.tmp.ts
-	cat $@.tmp.ts | sed "s/You probably shouldn't edit it./DO NOT EDIT/" >$@
-	rm $@.tmp.ts
 
 web/src/build/static/explore.js: web/src/build/static/app.js
 web/src/build/static/app.js: $(NODE_DEPS)

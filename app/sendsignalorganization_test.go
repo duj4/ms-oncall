@@ -59,7 +59,7 @@ func newSendSignalOrganizationRuntime(t *testing.T) *sendSignalOrganizationRunti
 	h := &sendSignalOrganizationRuntime{calendarPolicyRuntime: newCalendarPolicyRuntime(t), provider: new(sendSignalOrganizationProvider)}
 	waitForSendSignalOrganizationEngine(t, h.calendarPolicyRuntime)
 	h.stop()
-	h.cfg.ExpFlags = expflag.FlagSet{expflag.UnivKeys}
+	h.cfg.ExpFlags = expflag.FlagSet{expflag.Signals}
 	h.start()
 	waitForSendSignalOrganizationEngine(t, h.calendarPolicyRuntime)
 	h.app.DestRegistry.RegisterProvider(context.Background(), h.provider)
@@ -269,7 +269,7 @@ func (h *sendSignalOrganizationRuntime) humanContext(t *testing.T, userID string
 	require.NoError(t, err)
 	authority, err := constructor.Construct(ctx)
 	require.NoError(t, err)
-	return executioncontext.WithExecutionContext(expflag.Context(ctx, expflag.FlagSet{expflag.UnivKeys}), authority)
+	return executioncontext.WithExecutionContext(expflag.Context(ctx, expflag.FlagSet{expflag.Signals}), authority)
 }
 
 func TestSendSignalOrganizationMissingAuthorityRuntime(t *testing.T) {
@@ -291,7 +291,7 @@ func TestSendSignalOrganizationMissingAuthorityRuntime(t *testing.T) {
 	for name, ctx := range contexts {
 		t.Run(name, func(t *testing.T) {
 			before := h.state(t)
-			ok, err := h.app.graphql2.Mutation().SendSignal(expflag.Context(ctx, expflag.FlagSet{expflag.UnivKeys}), graphql2.SendSignalInput{
+			ok, err := h.app.graphql2.Mutation().SendSignal(expflag.Context(ctx, expflag.FlagSet{expflag.Signals}), graphql2.SendSignalInput{
 				ServiceID: h.services[0], Dest: &gadb.DestV1{Type: h.provider.ID(), Args: map[string]string{"target": "missing-authority"}},
 			})
 			require.False(t, ok)
@@ -376,7 +376,7 @@ func TestSendSignalOrganizationBeforePostgresSideEffectLocks(t *testing.T) {
 		require.False(t, ok)
 		require.EqualError(t, err, "sql: no rows in result set", "authorization must return without touching either locked side-effect table")
 	}
-	missing := permission.UserSourceContext(expflag.Context(context.Background(), expflag.FlagSet{expflag.UnivKeys}), h.users[0], permission.RoleUser, permission.Source(ctx))
+	missing := permission.UserSourceContext(expflag.Context(context.Background(), expflag.FlagSet{expflag.Signals}), h.users[0], permission.RoleUser, permission.Source(ctx))
 	ok, err := h.app.graphql2.Mutation().SendSignal(missing, graphql2.SendSignalInput{ServiceID: h.services[0]})
 	require.False(t, ok)
 	require.True(t, permission.IsPermissionError(err))
@@ -432,7 +432,7 @@ func TestSendSignalOrganizationRequestBoundAndNonHumanCompatibility(t *testing.T
 		require.Equal(t, before, h.state(t))
 	}
 	for i, serviceID := range h.services {
-		ctx := expflag.Context(permission.SystemContext(context.Background(), "C6Test"), expflag.FlagSet{expflag.UnivKeys})
+		ctx := expflag.Context(permission.SystemContext(context.Background(), "C6Test"), expflag.FlagSet{expflag.Signals})
 		ok, err := h.app.graphql2.Mutation().SendSignal(ctx, graphql2.SendSignalInput{ServiceID: serviceID, Dest: &gadb.DestV1{Type: h.provider.ID(), Args: map[string]string{"target": fmt.Sprintf("system-%d", i)}}})
 		require.NoError(t, err)
 		require.True(t, ok)

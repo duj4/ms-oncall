@@ -2,19 +2,12 @@ package smoke
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
-	"io"
-	"net/http"
-	"net/http/httptest"
-	"strings"
-	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/riverqueue/river"
-	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/target/goalert/engine/signalmgr"
 	"github.com/target/goalert/expflag"
@@ -34,7 +27,7 @@ func TestSupportedSignalAdmissionAndQueue(t *testing.T) {
 			({{uuid "svc-a"}},'Signal local',{{uuid "policy-a"}},{{smokeOrganizationID}}),
 			({{uuid "svc-other"}},'Signal foreign',{{uuid "policy-b"}},{{uuid "org-b"}});
 	`
-	h := harness.NewHarnessWithFlags(t, fixture, "", expflag.FlagSet{expflag.UnivKeys})
+	h := harness.NewHarnessWithFlags(t, fixture, "", expflag.FlagSet{expflag.Signals})
 	defer h.Close()
 	pauseStepOrganizationEngine(t, h)
 	h.GraphQLToken(harness.DefaultGraphQLAdminUserID)
@@ -64,7 +57,7 @@ func TestSupportedSignalAdmissionAndQueue(t *testing.T) {
 	ctx := permission.UserSourceContext(t.Context(), harness.DefaultGraphQLAdminUserID, permission.RoleAdmin,
 		&permission.SourceInfo{Type: permission.SourceTypeAuthProvider, ID: uuid.NewString()})
 	app := graphqlapp.App{DB: h.App().DB(), ServiceStore: h.App().ServiceStore, NCStore: h.App().NCStore}
-	ok, err := app.Mutation().SendSignal(expflag.Context(ctx, expflag.FlagSet{expflag.UnivKeys}), graphql2.SendSignalInput{
+	ok, err := app.Mutation().SendSignal(expflag.Context(ctx, expflag.FlagSet{expflag.Signals}), graphql2.SendSignalInput{
 		ServiceID: h.UUID("svc-a"), Dest: &gadb.DestV1{Type: "builtin-webhook", Args: map[string]string{"webhook_url": r.URL + "/queued"}},
 	})
 	require.False(t, ok)
@@ -107,66 +100,4 @@ func TestSupportedSignalAdmissionAndQueue(t *testing.T) {
 	require.Equal(t, 1, scheduled)
 	require.Equal(t, 1, unscheduled)
 	require.Empty(t, r.events(""), "queue evidence is not Webhook delivery evidence")
-}
-
-// Preserve the already existing synchronous UIK Webhook path independently of
-// the Slack/Twilio branches in TestSignal. Do not freeze the known content_type
-// versus content-type discrepancy as a desired header contract.
-func TestSupportedUIKSynchronousWebhook(t *testing.T) {
-	var receipts atomic.Int32
-	harness.RequireDatabase(t)
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		assert.Equal(t, http.MethodPost, r.Method)
-		assert.Equal(t, "/direct", r.URL.Path)
-		body, err := io.ReadAll(r.Body)
-		assert.NoError(t, err)
-		assert.Equal(t, "direct webhook body", string(body))
-		receipts.Add(1)
-		w.WriteHeader(http.StatusNoContent)
-	}))
-	defer srv.Close()
-	h := harness.NewHarnessWithFlags(t, signalTestSQL, "", expflag.FlagSet{expflag.UnivKeys})
-	defer h.Close()
-	pauseStepOrganizationEngine(t, h)
-	response := h.GraphQLQuery2(fmt.Sprintf(`mutation{createIntegrationKey(input:{name:"supported UIK",type:universal,serviceID:%q}){id href}}`, h.UUID("svc")))
-	require.Empty(t, response.Errors)
-	var key struct{ CreateIntegrationKey struct{ ID, Href string } }
-	require.NoError(t, json.Unmarshal(response.Data, &key))
-	config := fmt.Sprintf(`mutation{updateKeyConfig(input:{keyID:%q,defaultActions:[{dest:{type:"builtin-webhook",args:{webhook_url:%q}},params:{body:"req.body['body']"}}]})}`, key.CreateIntegrationKey.ID, srv.URL+"/direct")
-	require.Empty(t, h.GraphQLQuery2(config).Errors)
-	snapshot := func() string {
-		t.Helper()
-		var state string
-		require.NoError(t, h.App().DB().QueryRow(`SELECT jsonb_build_object(
-			'config',(SELECT to_jsonb(c) FROM uik_config c WHERE id=$1),
-			'channels',(SELECT coalesce(jsonb_agg(to_jsonb(c)||jsonb_build_object('row_version',c.xmin::text) ORDER BY c.id),'[]') FROM notification_channels c),
-			'signals',(SELECT coalesce(jsonb_agg(to_jsonb(s) ORDER BY s.id),'[]') FROM pending_signals s))::text`, key.CreateIntegrationKey.ID).Scan(&state))
-		return state
-	}
-	before := snapshot()
-	for _, invalid := range []string{
-		strings.Replace(config, `body:"req.body['body']"`, `body:"("`, 1),
-		strings.Replace(config, `body:"req.body['body']"`, `unknown:"'unexpected'"`, 1),
-	} {
-		require.NotEmpty(t, h.GraphQLQuery2(invalid).Errors)
-		require.Equal(t, before, snapshot(), "invalid action parameters must not alter config, destinations or pending signals")
-	}
-	require.Zero(t, receipts.Load())
-	response = h.GraphQLQuery2(fmt.Sprintf(`mutation{generateKeyToken(id:%q)}`, key.CreateIntegrationKey.ID))
-	require.Empty(t, response.Errors)
-	var token struct{ GenerateKeyToken string }
-	require.NoError(t, json.Unmarshal(response.Data, &token))
-	req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, key.CreateIntegrationKey.Href, strings.NewReader(`{"body":"direct webhook body"}`))
-	require.NoError(t, err)
-	req.Header.Set("Authorization", "Bearer "+token.GenerateKeyToken)
-	req.Header.Set("Content-Type", "application/json")
-	client := &http.Client{Timeout: 10 * time.Second}
-	resp, err := client.Do(req)
-	require.NoError(t, err)
-	defer resp.Body.Close()
-	require.Equal(t, http.StatusNoContent, resp.StatusCode)
-	require.Equal(t, int32(1), receipts.Load())
-	var queued int
-	require.NoError(t, h.App().DB().QueryRow(`SELECT count(*) FROM pending_signals`).Scan(&queued))
-	require.Zero(t, queued, "synchronous direct delivery must not masquerade as queued Signal")
 }

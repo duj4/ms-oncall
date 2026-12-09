@@ -243,7 +243,7 @@ func (s *Service) IntegrationKeys(ctx context.Context, raw *service.Service) ([]
 		return nil, err
 	}
 	if authority.platformAdmin && *organizationID != *authority.home {
-		return s.IntKeyStore.FindNonUIKByService(ctx, raw.ID, *organizationID)
+		return s.IntKeyStore.FindByNormalService(ctx, raw.ID, *organizationID)
 	}
 	return s.IntKeyStore.FindAllByService(ctx, raw.ID, organizationID)
 }
@@ -266,14 +266,10 @@ func (m *Mutation) CreateService(ctx context.Context, input graphql2.CreateServi
 	}
 	plan := newRootCreatePlan(ctx, m.DB, "service")
 	defer func() { err = plan.finish(err) }()
-	for _, key := range input.NewIntegrationKeys {
-		if integrationkey.Type(key.Type) == integrationkey.TypeUniversal {
-			continue
-		}
+	if len(input.NewIntegrationKeys) != 0 {
 		if _, err := integrationKeyManagementAuthority(ctx); err != nil {
 			return nil, err
 		}
-		break
 	}
 	if config.LabelsDisabled() && len(input.Labels) != 0 {
 		return nil, label.ErrDisabled

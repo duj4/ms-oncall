@@ -613,7 +613,7 @@ func TestWrapHandlerClearsInheritedRequesterOnIntegrationAuthentication(t *testi
 	}
 	sessionKeyring := &requesterTestKeyring{key: []byte("integration-requester-session-test-key")}
 	handler := newRequesterAuthHandler(t, state, sessionKeyring, func(db *sql.DB, cfg *HandlerConfig) {
-		cfg.IntKeyStore = integrationkey.NewStore(context.Background(), db, nil, nil, nil)
+		cfg.IntKeyStore = integrationkey.NewStore(db)
 	})
 	req := requestWithInheritedRequester(t, "/api/v2/generic/incoming", oldUserID, oldSessionID)
 	req.Header.Set("Authorization", "Bearer "+integrationKeyID.String())

@@ -204,7 +204,7 @@ func TestPostgresDeletionEnforcementServiceUnsupported(t *testing.T) {
 	ctx, _, db := boundedAuditDB(t, len(Names()))
 	ctx = permission.SystemContext(ctx, "ServiceProfileTest")
 	app := enforcementApp(t, ctx, db)
-	for _, shape := range []string{"signal", "pending_message", "historical_message", "key_config", "label", "external_status_bundle"} {
+	for _, shape := range []string{"signal", "pending_message", "historical_message", "label", "external_status_bundle"} {
 		t.Run(shape, func(t *testing.T) {
 			f, good := newServiceProfileFixture(t, ctx, db), newServiceProfileFixture(t, ctx, db)
 			channel := uuid.New()
@@ -216,8 +216,6 @@ func TestPostgresDeletionEnforcementServiceUnsupported(t *testing.T) {
 				enforcementExec(t, ctx, db, `INSERT INTO outgoing_messages(service_id,channel_id,message_type) VALUES($1,$2,'test_notification')`, f.service, channel)
 			case "historical_message":
 				enforcementExec(t, ctx, db, `INSERT INTO outgoing_messages(service_id,channel_id,message_type,last_status,sent_at) VALUES($1,$2,'test_notification','sent',now())`, f.service, channel)
-			case "key_config":
-				enforcementExec(t, ctx, db, `WITH k AS (INSERT INTO integration_keys(service_id,name,type) VALUES($1,'synthetic','generic') RETURNING id) INSERT INTO uik_config(id,config) SELECT id,'{}' FROM k`, f.service)
 			case "label":
 				enforcementExec(t, ctx, db, `INSERT INTO labels(tgt_service_id,key,value) VALUES($1,'synthetic','synthetic')`, f.service)
 			case "external_status_bundle":
@@ -611,7 +609,6 @@ func serviceProfileRelatedWrites(t *testing.T, ctx context.Context, db *sql.DB, 
 		sqlWrite("key_insert", `INSERT INTO integration_keys(service_id,name,type) VALUES($1,'new synthetic','generic')`, f.service),
 		sqlWrite("key_update", `UPDATE integration_keys SET name='updated synthetic' WHERE audit_resource_id=$1`, key),
 		sqlWrite("key_retarget", `UPDATE integration_keys SET service_id=$2 WHERE audit_resource_id=$1`, key, other.service),
-		sqlWrite("key_config", `INSERT INTO uik_config(id,config) SELECT id,'{}' FROM integration_keys WHERE audit_resource_id=$1`, key),
 		sqlWrite("favorite_insert", `INSERT INTO user_favorites(user_id,tgt_service_id) VALUES($1,$2)`, f.actor, f.service),
 		sqlWrite("favorite_owner", `UPDATE user_favorites SET user_id=$2 WHERE id=$1`, favorite, f.actor),
 		sqlWrite("favorite_delete", `DELETE FROM user_favorites WHERE id=$1`, favorite),
@@ -697,7 +694,7 @@ func TestPostgresDeletionEnforcementServiceWriterFirst(t *testing.T) {
 			require.NoError(t, tx.Rollback())
 			require.NoError(t, writer.Commit())
 			// Unsupported Config/Message/Signal remain unavailable after commit.
-			if w.name == "key_config" || w.name == "message_insert" || w.name == "signal_insert" {
+			if w.name == "message_insert" || w.name == "signal_insert" {
 				return
 			}
 			fresh := serviceProfileVersion(t, ctx, db, f.service)

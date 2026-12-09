@@ -199,7 +199,7 @@ func TestPersonalKeyExpiryDelivery(t *testing.T) {
 	s2Exec(t, f.s2Fixture, `INSERT INTO integration_keys (audit_resource_id, service_id, name, type, expires_at)
 		VALUES ($1,$2,'Service namespace control','generic',now()+interval '6 days')`,
 		replacement.Key.ID, f.h.UUID("svc-a"))
-	serviceScanner := integrationkeyexpiry.New(f.db, a.ConfigStore, notification.NewManager(a.DestRegistry), a.RiverDBSQL, true)
+	serviceScanner := integrationkeyexpiry.New(f.db, a.ConfigStore, notification.NewManager(a.DestRegistry), a.RiverDBSQL)
 	require.NoError(t, serviceScanner.Scan(f.ctx))
 	require.Equal(t, 6, f.count(t, "SELECT count(*) FROM integration_key_expiry_reminders WHERE key_audit_id=$1 AND stage=7", replacement.Key.ID))
 	require.Equal(t, 2, f.count(t, "SELECT count(*) FROM personal_key_expiry_reminders WHERE key_id=$1 AND stage=7", replacement.Key.ID))

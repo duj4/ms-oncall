@@ -88,12 +88,6 @@ func (r *stableReader) lockServiceClosure(roots [][]string) error {
 	if err != nil {
 		return err
 	}
-	// Do not SELECT credential UUIDs. Config presence is checked through an
-	// internal SQL join after locking every actual key; immediate FK blocks upsert.
-	var unsupported bool
-	if err := r.tx.QueryRowContext(r.ctx, `SELECT EXISTS(SELECT FROM public.uik_config c JOIN public.integration_keys k ON k.id=c.id WHERE k.audit_resource_id=ANY($1::uuid[]))`, pq.Array(column(keys, 0))).Scan(&unsupported); err != nil || unsupported {
-		return unavailable()
-	}
 	alerts, err := r.lockChildren(`SELECT id::text,service_id::text,status::text FROM public.alerts WHERE service_id=ANY($1::uuid[]) ORDER BY id LIMIT 10001`, pq.Array(ids))
 	if err != nil {
 		return err
@@ -142,6 +136,7 @@ func (r *stableReader) lockServiceClosure(roots [][]string) error {
 	}
 	// Historical status bundles lack an FK. The only current manager writing
 	// bundles holds outgoing_messages EXCLUSIVE; our normal ROW SHARE conflicts.
+	var unsupported bool
 	if err := r.tx.QueryRowContext(r.ctx, `SELECT EXISTS(SELECT FROM public.outgoing_messages WHERE status_alert_ids && $1::bigint[])`, pq.Array(aids)).Scan(&unsupported); err != nil || unsupported {
 		return unavailable()
 	}

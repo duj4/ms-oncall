@@ -196,7 +196,7 @@ func TestGraphQLServiceDeleteF1Roles(t *testing.T) {
 					serviceManagementRejected(t, h, serviceManagementDelete(h, target), actor.name == "OrgAdmin")
 					return
 				}
-				// Exercise real cascades, including active Alert state and UIK.
+				// Exercise real cascades, including active Alert state and Integration Keys.
 				_, err := h.App().DB().Exec(`INSERT INTO alerts(service_id,summary,dedup_key) VALUES($1,'F1 synthetic cascade','f1-cascade')`, h.UUID(target))
 				require.NoError(t, err)
 				_, err = h.App().DB().Exec(`INSERT INTO heartbeat_monitors(id,service_id,name,heartbeat_interval) VALUES($1,$2,'F1 heartbeat',interval '5 minutes')`, h.UUID("f1-heartbeat"), h.UUID(target))
@@ -212,15 +212,15 @@ func TestGraphQLServiceDeleteF1Roles(t *testing.T) {
 				if target == "service-b" {
 					suffix, other = "b", "a"
 				}
-				for _, table := range []string{"integration_keys", "uik_config"} {
-					require.Zero(t, serviceManagementCount(t, h, table, h.UUID("universal-"+suffix)))
-					require.Equal(t, 1, serviceManagementCount(t, h, table, h.UUID("universal-"+other)))
+				for _, table := range []string{"integration_keys"} {
+					require.Zero(t, serviceManagementCount(t, h, table, h.UUID("extra-"+suffix)))
+					require.Equal(t, 1, serviceManagementCount(t, h, table, h.UUID("extra-"+other)))
 				}
 				require.Zero(t, serviceManagementCount(t, h, "integration_keys", h.UUID("generic-"+suffix)))
 				require.Equal(t, 1, serviceManagementCount(t, h, "services", h.UUID("service-"+other)))
 				for table := range before {
 					switch table {
-					case "services", "integration_keys", "uik_config", "alerts", "alert_logs", "alert_metrics", "heartbeat_monitors":
+					case "services", "integration_keys", "alerts", "alert_logs", "alert_metrics", "heartbeat_monitors":
 					default:
 						require.Equal(t, before[table], after[table], table)
 					}

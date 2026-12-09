@@ -12,7 +12,6 @@ import (
 	"github.com/riverqueue/river"
 	"github.com/target/goalert/config"
 	"github.com/target/goalert/engine/internal/keyexpiry"
-	"github.com/target/goalert/integrationkey"
 	"github.com/target/goalert/integrationkey/expiryrecipient"
 	"github.com/target/goalert/notification"
 	"github.com/target/goalert/notification/email"
@@ -43,15 +42,14 @@ type deliveryArgs struct {
 func (deliveryArgs) Kind() string { return "integration_key_expiry_delivery" }
 
 type Worker struct {
-	db               *sql.DB
-	config           *config.Store
-	sender           *notification.Manager
-	inserter         *river.Client[*sql.Tx]
-	universalEnabled bool
+	db       *sql.DB
+	config   *config.Store
+	sender   *notification.Manager
+	inserter *river.Client[*sql.Tx]
 }
 
-func New(db *sql.DB, config *config.Store, sender *notification.Manager, inserter *river.Client[*sql.Tx], universalEnabled bool) *Worker {
-	return &Worker{db: db, config: config, sender: sender, inserter: inserter, universalEnabled: universalEnabled}
+func New(db *sql.DB, config *config.Store, sender *notification.Manager, inserter *river.Client[*sql.Tx]) *Worker {
+	return &Worker{db: db, config: config, sender: sender, inserter: inserter}
 }
 
 func (w *Worker) Register(workers *river.Workers) {
@@ -165,7 +163,7 @@ func (w *Worker) admit(ctx context.Context, id uuid.UUID) (admission, error) {
 		return admission{}, err
 	}
 	stage, end := effectiveStage(k.expires, k.observed)
-	if stage != phase || !w.validKey(k) || attempts >= maxAttempts {
+	if stage != phase || !k.valid() || attempts >= maxAttempts {
 		state := "expired"
 		if attempts >= maxAttempts {
 			state = "uncertain"
@@ -199,7 +197,7 @@ func (w *Worker) admit(ctx context.Context, id uuid.UUID) (admission, error) {
 		return wait, nil
 	}
 	if methodID != uuid.Nil {
-		current, err := organization.LockCurrentAdministratorEmail(ctx, tx, k.orgID, k.kind == integrationkey.TypeUniversal, methodID)
+		current, err := organization.LockCurrentAdministratorEmail(ctx, tx, k.orgID, methodID)
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {
 			return admission{}, err
 		}

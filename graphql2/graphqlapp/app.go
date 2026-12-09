@@ -370,18 +370,6 @@ func (a *App) Handler() http.Handler {
 			}
 		}
 
-		var paramErr *nfydest.ActionParamError
-		if errors.As(err, &paramErr) {
-			return &gqlerror.Error{
-				Message: paramErr.Err.Error(),
-				Path:    graphql.GetPath(ctx),
-				Extensions: map[string]interface{}{
-					"code": graphql2.ErrorCodeInvalidMapFieldValue,
-					"key":  paramErr.ParamID,
-				},
-			}
-		}
-
 		err = errutil.MapDBError(err)
 		var gqlErr *gqlerror.Error
 

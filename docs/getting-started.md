@@ -307,3 +307,10 @@ Additional options are available for running GoAlert in the form of CLI flags. T
 | `--twilio-base-url`          | `GOALERT_TWILIO_BASE_URL`          | Override the Twilio API URL.                                                                                                                                                  |
 | `--ui-dir`                   | `GOALERT_UI_DIR`                   | Serve UI assets from a local directory instead of from memory.                                                                                                                |
 | `--verbose`, `-v`            | `GOALERT_VERBOSE`                  | Enable verbose logging.                                                                                                                                                       |
+
+## Standalone Signal delivery
+
+Standalone Signal delivery uses the `signals` experimental flag. Add
+`--experimental=signals` or include `signals` in `GOALERT_EXPERIMENTAL` to enable
+`sendSignal` and its queue processor. Startup rejects the retired `univ-keys`
+flag.

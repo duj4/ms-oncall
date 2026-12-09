@@ -21,12 +21,10 @@ import (
 )
 
 type expiryRecipientConfig struct {
-	id, orgID     uuid.UUID
-	organization  bool
-	addresses     []string
-	homeAddresses []string
-	actorAtHome   bool
-	revision      int
+	id, orgID    uuid.UUID
+	organization bool
+	addresses    []string
+	revision     int
 }
 
 func (c expiryRecipientConfig) result(policy expiryrecipient.Policy) *graphql2.IntegrationKeyExpiryRecipients {
@@ -104,13 +102,12 @@ func expiryRecipientTarget(ctx context.Context, tx *sql.Tx, target graphql2.Inte
 		(!a.platformAdmin && human.Role != organization.OrganizationRoleAdmin) {
 		return expiryRecipientConfig{}, integrationKeyAccessDenied()
 	}
-	c.actorAtHome = human.OrganizationID == c.orgID
 	if c.organization {
-		err = tx.QueryRowContext(ctx, `SELECT addresses,home_addresses,revision FROM organization_expiry_recipients
-			WHERE organization_id=$1`, id).Scan(pq.Array(&c.addresses), pq.Array(&c.homeAddresses), &c.revision)
+		err = tx.QueryRowContext(ctx, `SELECT addresses,revision FROM organization_expiry_recipients
+			WHERE organization_id=$1`, id).Scan(pq.Array(&c.addresses), &c.revision)
 	} else {
-		err = tx.QueryRowContext(ctx, `SELECT addresses,home_addresses,revision FROM service_expiry_recipients
-			WHERE service_id=$1 AND organization_id=$2`, id, c.orgID).Scan(pq.Array(&c.addresses), pq.Array(&c.homeAddresses), &c.revision)
+		err = tx.QueryRowContext(ctx, `SELECT addresses,revision FROM service_expiry_recipients
+			WHERE service_id=$1 AND organization_id=$2`, id, c.orgID).Scan(pq.Array(&c.addresses), &c.revision)
 	}
 	if errors.Is(err, sql.ErrNoRows) {
 		return c, nil
@@ -164,13 +161,7 @@ func (m *Mutation) SetIntegrationKeyExpiryRecipients(ctx context.Context, target
 		if err != nil {
 			return validation.NewFieldError("addresses", err.Error())
 		}
-		var homeAddresses []string
-		for _, address := range next {
-			if slices.Contains(c.homeAddresses, address) || (c.actorAtHome && policy.Allows(address)) {
-				homeAddresses = append(homeAddresses, address)
-			}
-		}
-		if slices.Equal(next, c.addresses) && slices.Equal(homeAddresses, c.homeAddresses) {
+		if slices.Equal(next, c.addresses) {
 			audit.NoChange = true
 			result = c.result(policy)
 			return nil
@@ -178,17 +169,23 @@ func (m *Mutation) SetIntegrationKeyExpiryRecipients(ctx context.Context, target
 		c.addresses = next
 		c.revision++
 		stored := pq.Array(append([]string{}, next...))
-		storedHome := pq.Array(append([]string{}, homeAddresses...))
+		// Keep previously recorded Home provenance for addresses still in the list.
 		if c.organization {
 			_, err = tx.ExecContext(ctx, `INSERT INTO organization_expiry_recipients (organization_id,addresses,home_addresses,revision)
-				VALUES ($1,$2,$3,$4) ON CONFLICT (organization_id) DO UPDATE
-				SET addresses=EXCLUDED.addresses, home_addresses=EXCLUDED.home_addresses, revision=EXCLUDED.revision`,
-				c.id, stored, storedHome, c.revision)
+				VALUES ($1,$2,ARRAY[]::text[],$3) ON CONFLICT (organization_id) DO UPDATE
+				SET addresses=EXCLUDED.addresses,
+					home_addresses=ARRAY(SELECT address FROM unnest(organization_expiry_recipients.home_addresses) AS address
+						WHERE address=ANY(EXCLUDED.addresses)),
+					revision=EXCLUDED.revision`,
+				c.id, stored, c.revision)
 		} else {
 			_, err = tx.ExecContext(ctx, `INSERT INTO service_expiry_recipients (service_id,organization_id,addresses,home_addresses,revision)
-				VALUES ($1,$2,$3,$4,$5) ON CONFLICT (service_id) DO UPDATE SET organization_id=EXCLUDED.organization_id,
-				addresses=EXCLUDED.addresses, home_addresses=EXCLUDED.home_addresses, revision=EXCLUDED.revision`,
-				c.id, c.orgID, stored, storedHome, c.revision)
+				VALUES ($1,$2,$3,ARRAY[]::text[],$4) ON CONFLICT (service_id) DO UPDATE SET organization_id=EXCLUDED.organization_id,
+				addresses=EXCLUDED.addresses,
+				home_addresses=ARRAY(SELECT address FROM unnest(service_expiry_recipients.home_addresses) AS address
+					WHERE address=ANY(EXCLUDED.addresses)),
+				revision=EXCLUDED.revision`,
+				c.id, c.orgID, stored, c.revision)
 		}
 		result = c.result(policy)
 		return err

@@ -35,8 +35,4 @@ enum ErrorCode {
   """
   INVALID_MAP_FIELD_VALUE
 
-  """
-  The expr expression is too complex to be converted to a Condition.
-  """
-  EXPR_TOO_COMPLEX
 }

@@ -112,7 +112,6 @@ func TestCMNRExplicitNonHumanSourceDenied(t *testing.T) {
 	owner := uuid.New()
 	for _, sourceType := range []permission.SourceType{
 		permission.SourceTypeGQLAPIKey,
-		permission.SourceTypeUIK,
 		permission.SourceTypeContactMethod,
 		permission.SourceType(999),
 	} {

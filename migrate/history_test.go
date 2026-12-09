@@ -15,7 +15,7 @@ func TestEmbeddedCanonicalHistory(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got, want := len(history.entries), 316; got != want {
+	if got, want := len(history.entries), 318; got != want {
 		t.Fatalf("canonical entry count = %d, want %d", got, want)
 	}
 	if tail := history.entries[313]; tail.ID != "20261206154550-personal-graphql-api-key.sql" || tail.PredecessorID != "20261206115044-service-integration-key-expiry-notification.sql" {
@@ -28,6 +28,14 @@ func TestEmbeddedCanonicalHistory(t *testing.T) {
 		tail.PredecessorID != history.entries[314].ID ||
 		tail.SHA256 != "8b68d3a60efd2991b4f1d05dc972738e1c0c14fa44188e8072b3042590295782" {
 		t.Fatalf("unexpected Directory migration: %q after %q, SHA-256 %s", tail.ID, tail.PredecessorID, tail.SHA256)
+	}
+	if tail := history.entries[316]; tail.ID != "20261208184731-webhook-contact-method-private.sql" ||
+		tail.PredecessorID != history.entries[315].ID ||
+		tail.SHA256 != "a8b34e39e6d3f46ecff6df53b215842cd0629eb86f049959367bc871089c74bf" {
+		t.Fatalf("unexpected Webhook privacy migration: %q after %q, SHA-256 %s", tail.ID, tail.PredecessorID, tail.SHA256)
+	}
+	if tail := history.entries[317]; tail.Name != retiredUIKMigration || tail.PredecessorID != history.entries[316].ID {
+		t.Fatalf("unexpected UIK decommission migration: %q after %q", tail.ID, tail.PredecessorID)
 	}
 	// The exact original manifest, all 1–290 SQL digests and provenance are
 	// pinned by the append-aware A1 prefix check; no old entry is relaxed.

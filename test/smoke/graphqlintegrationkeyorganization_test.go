@@ -3,7 +3,6 @@ package smoke
 import (
 	"context"
 	"database/sql"
-	"encoding/json"
 	"fmt"
 	"strings"
 	"testing"
@@ -14,8 +13,6 @@ import (
 	"github.com/target/goalert/auth"
 	"github.com/target/goalert/auth/authtoken"
 	"github.com/target/goalert/executioncontext"
-	"github.com/target/goalert/expflag"
-	"github.com/target/goalert/graphql2"
 	"github.com/target/goalert/graphql2/graphqlapp"
 	"github.com/target/goalert/integrationkey"
 	"github.com/target/goalert/organization"
@@ -40,19 +37,14 @@ VALUES ({{uuid "service-a"}}, {{smokeOrganizationID}}, {{uuid "policy-a"}}, 'Int
        ({{uuid "service-b"}}, {{uuid "org-b"}}, {{uuid "policy-b"}}, 'Integration Key Service B');
 INSERT INTO integration_keys (id, service_id, name, type)
 VALUES ({{uuid "generic-a"}}, {{uuid "service-a"}}, 'Generic A', 'generic'),
-       ({{uuid "universal-a"}}, {{uuid "service-a"}}, 'Universal A', 'universal'),
+       ({{uuid "extra-a"}}, {{uuid "service-a"}}, 'Extra A', 'grafana'),
        ({{uuid "generic-b"}}, {{uuid "service-b"}}, 'Generic B', 'generic'),
-       ({{uuid "universal-b"}}, {{uuid "service-b"}}, 'Universal B', 'universal');
-INSERT INTO uik_config (id, config, primary_token, primary_token_hint, secondary_token, secondary_token_hint)
-VALUES ({{uuid "universal-a"}}, '{"Version":1,"V1":{"Rules":[],"DefaultActions":[]}}',
-        {{uuid "primary-a"}}, 'synthetic-primary-a', {{uuid "secondary-a"}}, 'synthetic-secondary-a'),
-       ({{uuid "universal-b"}}, '{"Version":1,"V1":{"Rules":[],"DefaultActions":[]}}',
-        {{uuid "primary-b"}}, 'synthetic-primary-b', {{uuid "secondary-b"}}, 'synthetic-secondary-b');
+       ({{uuid "extra-b"}}, {{uuid "service-b"}}, 'Extra B', 'grafana');
 `
 
 func integrationKeyOrganizationHarness(t *testing.T) *harness.Harness {
 	t.Helper()
-	h := harness.NewHarnessWithFlags(t, integrationKeyOrganizationSQL, "", expflag.FlagSet{expflag.UnivKeys})
+	h := harness.NewHarness(t, integrationKeyOrganizationSQL, "")
 	t.Cleanup(h.Close)
 	pauseStepOrganizationEngine(t, h)
 	return h
@@ -61,7 +53,7 @@ func integrationKeyOrganizationHarness(t *testing.T) *harness.Harness {
 func integrationKeyOrganizationSnapshot(t *testing.T, h *harness.Harness) map[string]string {
 	t.Helper()
 	result := make(map[string]string)
-	for _, table := range []string{"integration_keys", "uik_config", "notification_channels", "services", "escalation_policies"} {
+	for _, table := range []string{"integration_keys", "notification_channels", "services", "escalation_policies"} {
 		var rows string
 		require.NoError(t, h.App().DB().QueryRow(`SELECT coalesce(jsonb_agg(to_jsonb(r) ORDER BY to_jsonb(r)::text), '[]'::jsonb)::text FROM `+table+` r`).Scan(&rows))
 		result[table] = rows
@@ -81,7 +73,7 @@ func integrationKeyOrganizationContext(t *testing.T, h *harness.Harness) context
 	require.NoError(t, err)
 	authority, err := constructor.Construct(ctx)
 	require.NoError(t, err)
-	return expflag.Context(executioncontext.WithExecutionContext(ctx, authority), expflag.FlagSet{expflag.UnivKeys})
+	return executioncontext.WithExecutionContext(ctx, authority)
 }
 
 func integrationKeyOrganizationApp(h *harness.Harness) *graphqlapp.App {
@@ -92,11 +84,8 @@ func TestGraphQLIntegrationKeyOrganizationMaterialization(t *testing.T) {
 	h := integrationKeyOrganizationHarness(t)
 	_, err := h.App().DB().Exec(`UPDATE user_organization_assignments SET organization_role='ORG_ADMIN' WHERE user_id=$1`, h.UUID("user-a"))
 	require.NoError(t, err)
-	for _, kind := range []string{"generic", "universal"} {
+	for _, kind := range []string{"generic", "extra"} {
 		fields := "id serviceID href type"
-		if kind == "universal" {
-			fields += " tokenInfo {primaryHint secondaryHint} config {rules {id name} defaultActions {dest {type}}}"
-		}
 		query := func(id string) *stepOrganizationResponse {
 			return stepOrganizationQuery(t, h, fmt.Sprintf(`query {integrationKey(id: %q) {%s}}`, id, fields))
 		}
@@ -119,7 +108,7 @@ func TestGraphQLIntegrationKeyOrganizationMaterialization(t *testing.T) {
 		require.Empty(t, response.Errors)
 		require.Contains(t, string(response.Data), h.UUID("generic-a"))
 		require.NotContains(t, string(response.Data), h.UUID("generic-b"))
-		require.NotContains(t, string(response.Data), h.UUID("universal-b"))
+		require.NotContains(t, string(response.Data), h.UUID("extra-b"))
 	}
 	for _, forged := range []map[string]any{
 		{"OrganizationID": h.UUID("org-b"), "organization_id": h.UUID("org-b"), "organizationID": h.UUID("org-b")},
@@ -132,7 +121,7 @@ func TestGraphQLIntegrationKeyOrganizationMaterialization(t *testing.T) {
 		response := stepOrganizationQuery(t, h, fmt.Sprintf(`query {integrationKeys(input:{after:%q}) {nodes {id href}}}`, cursor))
 		require.Empty(t, response.Errors)
 		require.NotContains(t, string(response.Data), h.UUID("generic-b"))
-		require.NotContains(t, string(response.Data), h.UUID("universal-b"))
+		require.NotContains(t, string(response.Data), h.UUID("extra-b"))
 		if forged["s"] == nil {
 			require.Contains(t, string(response.Data), h.UUID("generic-a"))
 		}
@@ -146,21 +135,7 @@ func TestGraphQLIntegrationKeyOrganizationMaterialization(t *testing.T) {
 	foreign, err := app.Service().IntegrationKeys(ctx, &service.Service{ID: h.UUID("service-b")})
 	require.True(t, permission.IsPermissionError(err))
 	require.Empty(t, foreign)
-	// Even a raw IntegrationKey cannot expose configuration or token hints.
-	for _, id := range []string{h.UUID("universal-b"), h.UUID("missing")} {
-		info, err := app.IntegrationKey().TokenInfo(ctx, &integrationkey.IntegrationKey{ID: id})
-		require.True(t, permission.IsPermissionError(err))
-		require.Nil(t, info)
-		cfg, err := app.IntegrationKey().Config(ctx, &integrationkey.IntegrationKey{ID: id})
-		require.True(t, permission.IsPermissionError(err))
-		require.Nil(t, cfg)
-	}
-	info, err := app.IntegrationKey().TokenInfo(ctx, &integrationkey.IntegrationKey{ID: h.UUID("universal-a")})
-	require.NoError(t, err)
-	require.Equal(t, "synthetic-primary-a", info.PrimaryHint)
-	cfg, err := app.IntegrationKey().Config(ctx, &integrationkey.IntegrationKey{ID: h.UUID("universal-a")})
-	require.NoError(t, err)
-	require.Empty(t, cfg.Rules)
+
 }
 
 func TestGraphQLIntegrationKeyOrganizationCreate(t *testing.T) {
@@ -192,67 +167,6 @@ func TestGraphQLIntegrationKeyOrganizationCreate(t *testing.T) {
 	rejected := stepOrganizationQuery(t, h, fmt.Sprintf(`mutation {createService(input:{name:"Rejected nested key service", escalationPolicyID:%q, newIntegrationKeys:[{name:"",type:generic}]}) {id}}`, h.UUID("policy-a")))
 	require.NotEmpty(t, rejected.Errors)
 	require.Equal(t, before, integrationKeyOrganizationSnapshot(t, h))
-}
-
-func TestGraphQLIntegrationKeyOrganizationTokenConfigMutation(t *testing.T) {
-	h := integrationKeyOrganizationHarness(t)
-	ikSetAuthority(t, h, "ORG_ADMIN", false)
-	for _, operation := range []string{"generateKeyToken", "promoteSecondaryToken", "deleteSecondaryToken", "updateKeyConfig"} {
-		t.Run(operation, func(t *testing.T) {
-			request := func(id string) *stepOrganizationResponse {
-				if operation == "updateKeyConfig" {
-					return stepOrganizationQuery(t, h, fmt.Sprintf(`mutation {updateKeyConfig(input:{keyID:%q, setRuleActions:{id:%q,actions:[]}})}`, id, h.UUID("rule-missing")))
-				}
-				return stepOrganizationQuery(t, h, fmt.Sprintf(`mutation {%s(id:%q)}`, operation, id))
-			}
-			before := integrationKeyOrganizationSnapshot(t, h)
-			missing := request(h.UUID("missing"))
-			require.NotEmpty(t, missing.Errors)
-			for _, key := range []string{"universal-b", "generic-b"} {
-				require.Equal(t, missing, request(h.UUID(key)), "foreign type and token/config state must remain hidden")
-				require.Equal(t, before, integrationKeyOrganizationSnapshot(t, h))
-			}
-		})
-	}
-	// A foreign key with available token slots must not reach token generation.
-	for _, setup := range []string{
-		`UPDATE uik_config SET secondary_token=NULL,secondary_token_hint=NULL WHERE id=$1`,
-		`UPDATE uik_config SET primary_token=NULL,primary_token_hint=NULL WHERE id=$1`,
-	} {
-		_, err := h.App().DB().Exec(setup, h.UUID("universal-b"))
-		require.NoError(t, err)
-		before := integrationKeyOrganizationSnapshot(t, h)
-		response := stepOrganizationQuery(t, h, fmt.Sprintf(`mutation {generateKeyToken(id:%q)}`, h.UUID("universal-b")))
-		require.NotEmpty(t, response.Errors)
-		require.Equal(t, "null", string(response.Data))
-		require.Equal(t, before, integrationKeyOrganizationSnapshot(t, h))
-	}
-	for _, query := range []string{
-		fmt.Sprintf(`mutation {generateKeyToken(id:%q)}`, h.UUID("generic-a")),
-		fmt.Sprintf(`mutation {generateKeyToken(id:%q)}`, h.UUID("universal-a")),
-		fmt.Sprintf(`mutation {updateKeyConfig(input:{keyID:%q,setRuleActions:{id:%q,actions:[]}})}`, h.UUID("universal-a"), h.UUID("rule-missing")),
-		fmt.Sprintf(`mutation {updateKeyConfig(input:{keyID:%q,defaultActions:[{dest:{type:"not-a-destination"},params:{}}]})}`, h.UUID("universal-a")),
-	} {
-		before := integrationKeyOrganizationSnapshot(t, h)
-		response := stepOrganizationQuery(t, h, query)
-		require.NotEmpty(t, response.Errors)
-		require.Equal(t, before, integrationKeyOrganizationSnapshot(t, h))
-	}
-	require.Empty(t, stepOrganizationQuery(t, h, fmt.Sprintf(`mutation {promoteSecondaryToken(id:%q)}`, h.UUID("universal-a"))).Errors)
-	var primary, secondary sql.NullString
-	require.NoError(t, h.App().DB().QueryRow(`SELECT primary_token_hint,secondary_token_hint FROM uik_config WHERE id=$1`, h.UUID("universal-a")).Scan(&primary, &secondary))
-	require.Equal(t, "synthetic-secondary-a", primary.String)
-	require.False(t, secondary.Valid)
-	noSecondary := stepOrganizationQuery(t, h, fmt.Sprintf(`mutation {promoteSecondaryToken(id:%q)}`, h.UUID("universal-a")))
-	require.Len(t, noSecondary.Errors, 1)
-	require.Equal(t, "active universal key with a secondary token required", noSecondary.Errors[0].Message)
-	require.Empty(t, stepOrganizationQuery(t, h, fmt.Sprintf(`mutation {deleteSecondaryToken(id:%q)}`, h.UUID("universal-a"))).Errors)
-	generated := stepOrganizationQuery(t, h, fmt.Sprintf(`mutation {generateKeyToken(id:%q)}`, h.UUID("universal-a")))
-	require.Empty(t, generated.Errors)
-	var token struct{ GenerateKeyToken string }
-	require.NoError(t, json.Unmarshal(generated.Data, &token))
-	require.True(t, len(token.GenerateKeyToken) > 0, "own token generated")
-	require.Empty(t, stepOrganizationQuery(t, h, fmt.Sprintf(`mutation {updateKeyConfig(input:{keyID:%q, rules:[], defaultActions:[{dest:{type:"builtin-webhook",args:{webhook_url:"https://example.invalid/integration-key-org"}},params:{body:"'test'"}}]})}`, h.UUID("universal-a"))).Errors)
 }
 
 func TestGraphQLIntegrationKeyOrganizationDeleteAll(t *testing.T) {
@@ -364,18 +278,7 @@ func TestIntegrationKeyOrganizationStore(t *testing.T) {
 		require.NoError(t, err)
 		require.Equal(t, h.UUID("service-"+suffix), sid)
 	}
-	tokCtx := expflag.Context(compatibility, expflag.FlagSet{expflag.UnivKeys})
-	require.NoError(t, store.DeleteSecondaryToken(tokCtx, db, uuid.MustParse(h.UUID("universal-b"))))
-	token, err := store.GenerateToken(tokCtx, db, uuid.MustParse(h.UUID("universal-b")))
-	require.NoError(t, err)
-	authorized, err := store.AuthorizeUIK(expflag.Context(context.Background(), expflag.FlagSet{expflag.UnivKeys}), token)
-	require.NoError(t, err)
-	require.Equal(t, h.UUID("service-b"), permission.ServiceID(authorized))
-	cfg, err := store.Config(authorized, db, uuid.MustParse(h.UUID("universal-b")))
-	require.NoError(t, err)
-	require.NotNil(t, cfg)
-	_, err = store.AuthorizeUIK(expflag.Context(context.Background(), expflag.FlagSet{expflag.UnivKeys}), token+"invalid")
-	require.Error(t, err)
+
 }
 
 func TestIntegrationKeyOrganizationNonLockingAndCascade(t *testing.T) {
@@ -406,14 +309,8 @@ func TestIntegrationKeyOrganizationNonLockingAndCascade(t *testing.T) {
 
 func TestGraphQLIntegrationKeyOrganizationBoundaryCompatibility(t *testing.T) {
 	h := integrationKeyOrganizationHarness(t)
-	app := integrationKeyOrganizationApp(h)
-	ctx := permission.UserSourceContext(context.Background(), h.UUID("user-a"), permission.RoleUser, &permission.SourceInfo{Type: permission.SourceTypeAuthProvider, ID: uuid.NewString()})
-	before := integrationKeyOrganizationSnapshot(t, h)
-	_, err := app.Mutation().UpdateKeyConfig(ctx, graphql2.UpdateKeyConfigInput{KeyID: h.UUID("universal-a")})
-	require.True(t, permission.IsPermissionError(err))
-	require.Equal(t, before, integrationKeyOrganizationSnapshot(t, h))
 	// Heartbeat is deliberately still its existing independent compatibility path.
-	_, err = h.App().DB().Exec(`INSERT INTO heartbeat_monitors(id,service_id,name,heartbeat_interval) VALUES($1,$2,'Compatibility heartbeat','1 hour')`, h.UUID("heartbeat-b"), h.UUID("service-b"))
+	_, err := h.App().DB().Exec(`INSERT INTO heartbeat_monitors(id,service_id,name,heartbeat_interval) VALUES($1,$2,'Compatibility heartbeat','1 hour')`, h.UUID("heartbeat-b"), h.UUID("service-b"))
 	require.NoError(t, err)
 	response := stepOrganizationQuery(t, h, fmt.Sprintf(`mutation {deleteAll(input:[{type:heartbeatMonitor,id:%q}])}`, h.UUID("heartbeat-b")))
 	require.Empty(t, response.Errors)

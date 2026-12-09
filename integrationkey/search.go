@@ -37,8 +37,7 @@ var intKeySearchTemplate = template.Must(template.New("integration-key-search").
 			JOIN organizations o ON o.id = s.organization_id AND o.classification = 'NORMAL'
 			JOIN normal_organizations n ON n.organization_id = o.id AND n.organization_classification = o.classification
 			WHERE s.id = key.service_id AND s.organization_id <> :defaultOrganizationID
-			AND (key.type IN ('generic','grafana','site24x7','prometheusAlertmanager','email')
-				OR (key.type = 'universal' AND s.organization_id = :platformAdminHome))
+			AND key.type IN ('generic','grafana','site24x7','prometheusAlertmanager','email')
 		)
 	{{end}}
 	{{if .OrganizationID.Valid}}
@@ -105,7 +104,6 @@ func (opts intKeyRenderData) QueryArgs() []sql.NamedArg {
 		sql.Named("organizationID", opts.OrganizationID),
 		sql.Named("after", opts.After),
 		sql.Named("afterID", opts.AfterID),
-		sql.Named("platformAdminHome", opts.PlatformAdminHome),
 		sql.Named("defaultOrganizationID", organization.DefaultOrganizationID),
 		sql.Named("omit", sqlutil.StringArray(opts.Omit)),
 	}
@@ -118,7 +116,7 @@ func (s *Store) Search(ctx context.Context, opts *InKeySearchOptions, organizati
 // SearchForPlatformAdmin is a target constraint, not a Human authorization
 // boundary. GraphQL must establish real PA authority first. The SQL predicate
 // applies before LIMIT/cursor computation, including for pageInfo-only queries.
-// Non-UIK keys are restricted to Normal Orgs; UIK remains Home-only.
+// Keys are restricted to Normal Organizations.
 func (s *Store) SearchForPlatformAdmin(ctx context.Context, opts *InKeySearchOptions, home uuid.UUID) ([]IntegrationKey, error) {
 	if home == uuid.Nil || home.String() == organization.DefaultOrganizationID {
 		return nil, permission.NewAccessDenied("normal Organization scope is required")
@@ -158,9 +156,8 @@ func (s *Store) search(ctx context.Context, opts *InKeySearchOptions, organizati
 	return scanIntegrationKeys(rows, false)
 }
 
-// FindNonUIKByService constrains a previously authorized foreign Normal Service
-// parent without materializing foreign UIK objects through the shared list.
-func (s *Store) FindNonUIKByService(ctx context.Context, serviceID string, organizationID uuid.UUID) ([]IntegrationKey, error) {
+// FindByNormalService constrains a previously authorized cross-Organization parent.
+func (s *Store) FindByNormalService(ctx context.Context, serviceID string, organizationID uuid.UUID) ([]IntegrationKey, error) {
 	if err := permission.LimitCheckAny(ctx, permission.User); err != nil {
 		return nil, err
 	}

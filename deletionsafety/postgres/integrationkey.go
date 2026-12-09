@@ -3,7 +3,6 @@ package postgres
 import "github.com/target/goalert/util/sqlutil"
 
 // Validate ordinary Key roots without projecting credential IDs or config JSON.
-// A Universal Key without its normal config is not a supported success fixture.
 // Historical non-FK edges must resolve to a real Alert/Service in the Key's org,
 // including for a global System collector. Broken joins cannot become Complete.
 func (c *collector) validateIntegrationKeys(ids []string) error {
@@ -19,7 +18,6 @@ func (c *collector) validateIntegrationKeys(ids []string) error {
  OR NOT (o.classification='NORMAL' AND n.organization_id IS NOT NULL
  OR o.classification='DEFAULT' AND o.id='296e2656-7221-53fe-bd0a-832d24ccfd03'::uuid)
  OR k.type::text NOT IN ('email','generic','grafana','prometheusAlertmanager','site24x7')
- OR EXISTS(SELECT FROM public.uik_config cfg WHERE cfg.id=k.id)
  OR EXISTS(SELECT FROM public.alert_logs l
  LEFT JOIN public.alerts a ON a.id=l.alert_id
  LEFT JOIN public.services h ON h.id=a.service_id

@@ -26,7 +26,7 @@ func TestSendSignalOrganizationDenialNoDelivery(t *testing.T) {
 		INSERT INTO services(id,name,escalation_policy_id,organization_id)
 		VALUES({{uuid "signal-svc-b"}},'C6 Foreign Service',{{uuid "signal-ep-b"}},{{uuid "signal-org-b"}});
 	`
-	h := harness.NewHarnessWithFlags(t, signalTestSQL+foreignSQL, "", expflag.FlagSet{expflag.UnivKeys})
+	h := harness.NewHarnessWithFlags(t, signalTestSQL+foreignSQL, "", expflag.FlagSet{expflag.Signals})
 	defer h.Close()
 	channel := h.Slack().Channel("c6-denied-signals")
 	h.GraphQLToken(harness.DefaultGraphQLAdminUserID)
@@ -56,7 +56,7 @@ func TestSendSignalOrganizationDenialNoDelivery(t *testing.T) {
 	ctx := permission.UserSourceContext(context.Background(), harness.DefaultGraphQLAdminUserID, permission.RoleAdmin,
 		&permission.SourceInfo{Type: permission.SourceTypeAuthProvider, ID: uuid.NewString()})
 	app := &graphqlapp.App{DB: h.App().DB(), ServiceStore: h.App().ServiceStore, NCStore: h.App().NCStore}
-	ok, err := app.Mutation().SendSignal(expflag.Context(ctx, expflag.FlagSet{expflag.UnivKeys}), graphql2.SendSignalInput{
+	ok, err := app.Mutation().SendSignal(expflag.Context(ctx, expflag.FlagSet{expflag.Signals}), graphql2.SendSignalInput{
 		ServiceID: h.UUID("svc"), Dest: &gadb.DestV1{Type: "builtin-slack-channel", Args: map[string]string{"slack_channel_id": channel.ID()}},
 	})
 	require.False(t, ok)

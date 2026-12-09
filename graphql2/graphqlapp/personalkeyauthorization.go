@@ -16,7 +16,7 @@ func allowPersonalOperation(object, field string) error {
 			"calcRotationHandoffTimes", "timeZones", "integrationKeyTypes",
 			"integrationKey", "integrationKeys", "labels", "labelKeys", "labelValues",
 			"destinationTypes", "destinationFieldSearch", "destinationFieldValidate",
-			"destinationFieldValueName", "destinationDisplayInfo", "actionInputValidate",
+			"destinationFieldValueName", "destinationDisplayInfo",
 			"experimentalFlags", "systemLimits", "deletionPreview", "previewUpdateService",
 			"previewUpdateEscalationPolicy", "previewUpdateEscalationPolicyStep", "previewUpdateScheduleTarget",
 			"previewUpdateRotation", "previewSetTemporarySchedule", "previewClearTemporarySchedules":
@@ -24,7 +24,7 @@ func allowPersonalOperation(object, field string) error {
 		}
 	case "Mutation":
 		switch field {
-		case "revokePersonalKey", "revokeIntegrationKey", "deleteSecondaryToken", "promoteSecondaryToken", "updateKeyConfig",
+		case "revokePersonalKey", "revokeIntegrationKey",
 			"updateAlerts",
 			"createUserOverride", "updateUserOverride", "setFavorite", "updateUser",
 			"createUserContactMethod", "updateUserContactMethod", "createUserNotificationRule",
@@ -53,7 +53,7 @@ func personalField(object, field string) error {
 		}
 	case "IntegrationKey":
 		switch field {
-		case "id", "href", "tokenInfo":
+		case "id", "href":
 			return permission.NewAccessDenied("credential material requires a Human session")
 		}
 	}

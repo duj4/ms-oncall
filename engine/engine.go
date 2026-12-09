@@ -156,7 +156,7 @@ func NewEngine(ctx context.Context, db *sql.DB, c *Config) (*Engine, error) {
 		metricsMgr,
 	}
 
-	if expflag.ContextHas(ctx, expflag.UnivKeys) {
+	if expflag.ContextHas(ctx, expflag.Signals) {
 		signalMgr, err := signalmgr.NewDB(ctx, db)
 		if err != nil {
 			return nil, errors.Wrap(err, "signal manager backend")

@@ -35,7 +35,6 @@ func TestIntegrationKeySearchPlatformTargetsBeforeLimit(t *testing.T) {
 		require.Contains(t, query, "JOIN normal_organizations")
 		require.Contains(t, query, "o.classification = 'NORMAL'")
 		require.Contains(t, query, "key.type IN ('generic','grafana','site24x7','prometheusAlertmanager','email')")
-		require.Contains(t, query, "OR (key.type = 'universal' AND s.organization_id =")
 		require.Contains(t, query, "s.organization_id <>")
 		require.NotRegexp(t, `[^:]:[a-zA-Z]`, query)
 		if afterID == "" {

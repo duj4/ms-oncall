@@ -49,13 +49,6 @@ jest.mock('../admin/AdminAPIKeys', () => ({
   },
 }))
 
-jest.mock('./UniversalKey/UniversalKeyPage', () => ({
-  __esModule: true,
-  default: () => {
-    throw new Error('Universal Key page is outside this Label policy test')
-  },
-}))
-
 // Preserve Markdown source assets loaded by unrelated registered routes.
 jest.mock('../../../../docs/switchover.md', () =>
   jest

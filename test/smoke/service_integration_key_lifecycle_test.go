@@ -156,7 +156,7 @@ func TestServiceIntegrationKeyLifecycleHTTP(t *testing.T) {
 	independent, err := f.h.OutboundIsolationDB()
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, independent.Close()) })
-	other := integrationkey.NewStore(t.Context(), independent, nil, nil, nil)
+	other := integrationkey.NewStore(independent)
 	source := authtoken.Token{ID: uuid.MustParse(old.ID)}
 	authorized, err := other.Authorize(t.Context(), source, integrationkey.TypeGeneric)
 	require.NoError(t, err)
@@ -233,53 +233,6 @@ func TestServiceIntegrationKeyLifecycleHTTP(t *testing.T) {
 	ikSetAuthority(t, f.h, "ORG_MEMBER", false)
 	ikRequireDenied(t, f.h, fmt.Sprintf(`{integrationKey(id:%q){lifecycle{%s}}}`, a.ID, keyLifecycleFields))
 	ikRequireDenied(t, f.h, fmt.Sprintf(`mutation {revokeIntegrationKey(id:%q)}`, b.ID))
-}
-
-func TestServiceIntegrationKeyLifecycleUIK(t *testing.T) {
-	f := newKeyLifecycleFixture(t)
-	const route = "/api/v2/uik"
-	key := f.issue(t, "Universal lifecycle", "universal", ",lifetimeDays:30")
-	generate := func() string {
-		t.Helper()
-		reply := f.query(t, fmt.Sprintf(`mutation {generateKeyToken(id:%q)}`, key.ID))
-		require.Empty(t, reply.Errors)
-		var data struct{ GenerateKeyToken string }
-		require.NoError(t, json.Unmarshal(reply.Data, &data))
-		require.NotEmpty(t, data.GenerateKeyToken)
-		return data.GenerateKeyToken
-	}
-	config := f.query(t, fmt.Sprintf(`mutation {updateKeyConfig(input:{keyID:%q,
-		defaultActions:[{dest:{type:"builtin-alert"},params:{summary:"req.body.summary",dedup:"req.body.summary"}}]})}`, key.ID))
-	require.Empty(t, config.Errors)
-	primary, secondary := generate(), generate()
-	f.http(t, route, primary, "Initial UIK primary", http.StatusNoContent)
-	f.http(t, route, secondary, "Initial UIK secondary", http.StatusNoContent)
-	f.expectAlert(t, "Initial UIK primary", 1)
-	f.expectAlert(t, "Initial UIK secondary", 1)
-
-	promote := func() *stepOrganizationResponse {
-		return f.query(t, fmt.Sprintf(`mutation {promoteSecondaryToken(id:%q)}`, key.ID))
-	}
-	require.Empty(t, promote().Errors)
-	require.NotEmpty(t, promote().Errors, "no secondary must preserve current primary")
-	f.http(t, route, primary, "Removed UIK primary", http.StatusUnauthorized)
-	f.http(t, route, secondary, "Promoted UIK accepted", http.StatusNoContent)
-	f.expectAlert(t, "Removed UIK primary", 0)
-
-	newSecondary := generate()
-	ikSetAuthority(t, f.h, "ORG_MEMBER", false)
-	ikRequireDenied(t, f.h, fmt.Sprintf(`mutation {generateKeyToken(id:%q)}`, key.ID))
-	ikSetAuthority(t, f.h, "ORG_ADMIN", false)
-	f.setClock(t, key.Lifecycle.ExpiresAt)
-	f.http(t, route, secondary, "Expired UIK primary", http.StatusUnauthorized)
-	f.http(t, route, newSecondary, "Expired UIK secondary", http.StatusUnauthorized)
-	require.NotEmpty(t, promote().Errors)
-	require.Empty(t, f.query(t, fmt.Sprintf(`mutation {deleteSecondaryToken(id:%q)}`, key.ID)).Errors)
-	require.NotEmpty(t, f.query(t, fmt.Sprintf(`mutation {generateKeyToken(id:%q)}`, key.ID)).Errors)
-	require.Empty(t, f.query(t, fmt.Sprintf(`mutation {updateKeyConfig(input:{keyID:%q,rules:[]})}`, key.ID)).Errors)
-	f.http(t, route, secondary, "Expired despite config update", http.StatusUnauthorized)
-	f.expectAlert(t, "Expired despite config update", 0)
-	require.Equal(t, key.Lifecycle.ExpiresAt, f.load(t, key.ID).Lifecycle.ExpiresAt)
 }
 
 func TestServiceIntegrationKeyLifecycleSMTP(t *testing.T) {

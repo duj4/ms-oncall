@@ -128,15 +128,11 @@ var suites = map[string]suiteSpec{
 	"service-integration-key-lifecycle": {target: "./test/smoke", tests: map[string][]string{
 		"TestServiceIntegrationKeyMigration":                   nil,
 		"TestServiceIntegrationKeyLifecycleHTTP":               nil,
-		"TestServiceIntegrationKeyLifecycleUIK":                nil,
 		"TestServiceIntegrationKeyLifecycleSMTP":               nil,
 		"TestIntegrationKeyDeleteAuditHTTPIdentity":            {"org_admin", "platform_admin", "multiple_orgs", "default_pa"},
-		"TestGraphQLIntegrationKeyAuthorizationUIKDefaultOff":  nil,
+		"TestUniversalIntegrationKeyRetired":                   nil,
 		"TestSMTPLifecycleOrdinaryACK":                         nil,
 		"TestGraphQLIntegrationKeyOrganizationMaterialization": nil,
-		"TestGraphQLIntegrationKeyOrganizationTokenConfigMutation": {
-			"generateKeyToken", "promoteSecondaryToken", "deleteSecondaryToken", "updateKeyConfig",
-		},
 	}},
 	"service-integration-key-expiry": {target: "./test/smoke", tests: map[string][]string{
 		"TestServiceIntegrationKeyMigration":        nil,
@@ -144,7 +140,6 @@ var suites = map[string]suiteSpec{
 		"TestServiceIntegrationKeyExpiryDelivery":   nil,
 		"TestSMTPLifecycleOrdinaryACK":              nil,
 		"TestServiceIntegrationKeyLifecycleHTTP":    nil,
-		"TestServiceIntegrationKeyLifecycleUIK":     nil,
 		"TestIntegrationKeyDeleteAuditHTTPIdentity": {"org_admin", "platform_admin", "multiple_orgs", "default_pa"},
 	}},
 	"harness": {target: "./test/smoke/harness", tests: map[string][]string{

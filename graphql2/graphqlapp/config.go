@@ -10,7 +10,6 @@ import (
 	"github.com/google/uuid"
 	"github.com/target/goalert/config"
 	"github.com/target/goalert/executioncontext"
-	"github.com/target/goalert/expflag"
 	"github.com/target/goalert/graphql2"
 	"github.com/target/goalert/integrationkey/expiryrecipient"
 	"github.com/target/goalert/organization"
@@ -27,10 +26,6 @@ func (a *Query) IntegrationKeyTypes(ctx context.Context) ([]graphql2.Integration
 		{ID: "grafana", Name: "Grafana", Label: "Grafana Webhook URL", Enabled: true},
 		{ID: "site24x7", Name: "Site 24x7", Label: "Site24x7 Webhook URL", Enabled: true},
 		{ID: "prometheusAlertmanager", Label: "Alertmanager Webhook URL", Name: "Prometheus Alertmanager", Enabled: true},
-	}
-
-	if expflag.ContextHas(ctx, expflag.UnivKeys) {
-		typeInfo = append(typeInfo, graphql2.IntegrationKeyTypeInfo{ID: "universal", Label: "Universal Integration Key URL", Name: "Universal Integration Key", Enabled: true})
 	}
 
 	return typeInfo, nil

@@ -16,26 +16,12 @@ import (
 	"github.com/target/goalert/permission"
 	"github.com/target/goalert/productaudit"
 	"github.com/target/goalert/search"
-	"github.com/target/goalert/validation"
 	"github.com/target/goalert/validation/validate"
 )
 
 type IntegrationKey App
 
-type KeyConfig App
-
 func (a *App) IntegrationKey() graphql2.IntegrationKeyResolver { return (*IntegrationKey)(a) }
-func (a *App) KeyConfig() graphql2.KeyConfigResolver           { return (*KeyConfig)(a) }
-
-func (k *KeyConfig) OneRule(ctx context.Context, key *gadb.UIKConfigV1, ruleID string) (*gadb.UIKRuleV1, error) {
-	for _, r := range key.Rules {
-		if r.ID.String() == ruleID {
-			return &r, nil
-		}
-	}
-
-	return nil, validation.NewFieldError("RuleID", "not found")
-}
 
 func (q *Query) IntegrationKey(ctx context.Context, id string) (*integrationkey.IntegrationKey, error) {
 	authority, err := integrationKeyManagementAuthority(ctx)
@@ -47,197 +33,6 @@ func (q *Query) IntegrationKey(ctx context.Context, id string) (*integrationkey.
 		return nil, err
 	}
 	return q.IntKeyStore.FindOne(ctx, id, organizationID)
-}
-
-func (q *Query) ActionInputValidate(ctx context.Context, input gadb.UIKActionV1) (bool, error) {
-	err := (*App)(q).ValidateDestination(ctx, "input.dest", &input.Dest)
-	if err != nil {
-		return false, err
-	}
-
-	return true, nil
-}
-
-// authorizeUIK also covers direct operations and raw/cached GraphQL parents.
-func authorizeUIK(ctx context.Context, dbtx gadb.DBTX, id uuid.UUID) error {
-	authority, err := integrationKeyManagementAuthority(ctx)
-	if err != nil {
-		return err
-	}
-	var kind integrationkey.Type
-	if tx, ok := dbtx.(*sql.Tx); ok {
-		_, kind, err = authority.lockKeyTarget(ctx, tx, id.String())
-	} else {
-		_, kind, err = authority.keyTarget(ctx, dbtx, id.String())
-	}
-	if err != nil {
-		return err
-	}
-	if kind != integrationkey.TypeUniversal {
-		return integrationKeyAccessDenied()
-	}
-	return nil
-}
-
-func (m *Mutation) GenerateKeyToken(ctx context.Context, keyID string) (string, error) {
-	if err := permission.CheckCredentialIssuer(ctx); err != nil {
-		return "", err
-	}
-	if _, err := integrationKeyManagementAuthority(ctx); err != nil {
-		return "", err
-	}
-	id, err := validate.ParseUUID("ID", keyID)
-	if err != nil {
-		return "", err
-	}
-	var token string
-	err = withContextTx(ctx, m.DB, func(ctx context.Context, tx *sql.Tx) error {
-		if err := authorizeUIK(ctx, tx, id); err != nil {
-			return err
-		}
-		token, err = m.IntKeyStore.GenerateToken(ctx, tx, id)
-		return err
-	})
-	if err != nil {
-		return "", err
-	}
-	return token, nil
-}
-
-func (m *Mutation) DeleteSecondaryToken(ctx context.Context, keyID string) (bool, error) {
-	return m.updateIntegrationKeyToken(ctx, keyID, m.IntKeyStore.DeleteSecondaryToken)
-}
-
-func (m *Mutation) PromoteSecondaryToken(ctx context.Context, keyID string) (bool, error) {
-	return m.updateIntegrationKeyToken(ctx, keyID, m.IntKeyStore.PromoteSecondaryToken)
-}
-
-func (m *Mutation) updateIntegrationKeyToken(ctx context.Context, keyID string, update func(context.Context, gadb.DBTX, uuid.UUID) error) (bool, error) {
-	if _, err := integrationKeyManagementAuthority(ctx); err != nil {
-		return false, err
-	}
-	id, err := validate.ParseUUID("ID", keyID)
-	if err != nil {
-		return false, err
-	}
-	err = withContextTx(ctx, m.DB, func(ctx context.Context, tx *sql.Tx) error {
-		if err := authorizeUIK(ctx, tx, id); err != nil {
-			return err
-		}
-		return update(ctx, tx, id)
-	})
-	return err == nil, err
-}
-
-func (key *IntegrationKey) TokenInfo(ctx context.Context, raw *integrationkey.IntegrationKey) (*graphql2.TokenInfo, error) {
-	id, err := validate.ParseUUID("ID", raw.ID)
-	if err != nil {
-		return nil, err
-	}
-
-	if err := authorizeUIK(ctx, key.DB, id); err != nil {
-		return nil, err
-	}
-	prim, sec, err := key.IntKeyStore.TokenHints(ctx, key.DB, id)
-	if err != nil {
-		return nil, err
-	}
-
-	return &graphql2.TokenInfo{
-		PrimaryHint:   prim,
-		SecondaryHint: sec,
-	}, nil
-}
-
-func (m *Mutation) UpdateKeyConfig(ctx context.Context, input graphql2.UpdateKeyConfigInput) (bool, error) {
-	if _, err := integrationKeyManagementAuthority(ctx); err != nil {
-		return false, err
-	}
-	err := withContextTx(ctx, m.DB, func(ctx context.Context, tx *sql.Tx) error {
-		id, err := validate.ParseUUID("IntegrationKey.ID", input.KeyID)
-		if err != nil {
-			return err
-		}
-
-		if err := authorizeUIK(ctx, tx, id); err != nil {
-			return err
-		}
-		cfg, err := m.IntKeyStore.Config(ctx, tx, id)
-		if err != nil {
-			return err
-		}
-
-		if input.Rules != nil {
-			cfg.Rules = input.Rules
-		}
-
-		if input.SetRule != nil {
-			if input.SetRule.ID == uuid.Nil {
-				// Since we don't have a rule ID, we're need to create a new rule.
-				cfg.Rules = append(cfg.Rules, *input.SetRule)
-			} else {
-				var found bool
-				for i, r := range cfg.Rules {
-					if r.ID == input.SetRule.ID {
-						cfg.Rules[i] = *input.SetRule
-						found = true
-						break
-					}
-				}
-				if !found {
-					return validation.NewFieldError("SetRule.ID", "not found")
-				}
-			}
-		}
-		if input.SetRuleActions != nil {
-			var found bool
-			for i, r := range cfg.Rules {
-				if r.ID != input.SetRuleActions.ID {
-					continue
-				}
-
-				cfg.Rules[i].Actions = input.SetRuleActions.Actions
-				found = true
-				break
-			}
-			if !found {
-				return validation.NewFieldError("SetRuleActions.RuleID", "not found")
-			}
-		}
-
-		if input.DeleteRule != nil {
-			for i, r := range cfg.Rules {
-				if r.ID.String() == *input.DeleteRule {
-					cfg.Rules = append(cfg.Rules[:i], cfg.Rules[i+1:]...)
-					break
-				}
-			}
-		}
-		if input.SetRuleOrder != nil {
-			rules := make(map[string]gadb.UIKRuleV1, len(cfg.Rules))
-			for _, r := range cfg.Rules {
-				rules[r.ID.String()] = r
-			}
-			cfg.Rules = cfg.Rules[:0]
-			for _, id := range input.SetRuleOrder {
-				if r, ok := rules[id]; ok {
-					cfg.Rules = append(cfg.Rules, r)
-				}
-			}
-		}
-
-		if input.DefaultActions != nil {
-			cfg.DefaultActions = input.DefaultActions
-		}
-
-		err = m.IntKeyStore.SetConfig(ctx, tx, id, cfg)
-		return err
-	})
-	if err != nil {
-		return false, err
-	}
-
-	return true, nil
 }
 
 func (m *Mutation) CreateIntegrationKey(ctx context.Context, input graphql2.CreateIntegrationKeyInput) (key *integrationkey.IntegrationKey, err error) {
@@ -360,18 +155,6 @@ func (key *IntegrationKey) Lifecycle(ctx context.Context, raw *integrationkey.In
 	return result, nil
 }
 
-func (key *IntegrationKey) Config(ctx context.Context, raw *integrationkey.IntegrationKey) (*gadb.UIKConfigV1, error) {
-	id, err := validate.ParseUUID("IntegrationKey.ID", raw.ID)
-	if err != nil {
-		return nil, err
-	}
-
-	if err := authorizeUIK(ctx, key.DB, id); err != nil {
-		return nil, err
-	}
-	return key.IntKeyStore.Config(ctx, key.DB, id)
-}
-
 func (key *IntegrationKey) Type(ctx context.Context, raw *integrationkey.IntegrationKey) (graphql2.IntegrationKeyType, error) {
 	return graphql2.IntegrationKeyType(raw.Type), nil
 }
@@ -423,7 +206,7 @@ func (key *IntegrationKey) AuditResourceID(ctx context.Context, raw *integration
 		return "", integrationKeyAccessDenied()
 	}
 	if err := validate.OneOf("Type", kind, integrationkey.TypeGeneric, integrationkey.TypeGrafana,
-		integrationkey.TypeSite24x7, integrationkey.TypePrometheusAlertmanager, integrationkey.TypeEmail, integrationkey.TypeUniversal); err != nil {
+		integrationkey.TypeSite24x7, integrationkey.TypePrometheusAlertmanager, integrationkey.TypeEmail); err != nil {
 		return "", integrationKeyAccessDenied()
 	}
 	if _, err := authority.targetOrganization(orgID, kind); err != nil {
@@ -458,8 +241,6 @@ func (key *IntegrationKey) Href(ctx context.Context, raw *integrationkey.Integra
 			return "", nil
 		}
 		return "mailto:" + raw.ID + "@" + cfg.EmailIngressDomain(), nil
-	case integrationkey.TypeUniversal:
-		return cfg.CallbackURL("/api/v2/uik"), nil
 	}
 
 	return "", nil

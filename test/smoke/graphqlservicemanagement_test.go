@@ -168,7 +168,6 @@ func TestGraphQLServiceManagementMemberNestedAndFields(t *testing.T) {
 		{"favorite", fmt.Sprintf(`escalationPolicyID:%q,favorite:true`, h.UUID("policy-a"))},
 		{"heartbeat", fmt.Sprintf(`escalationPolicyID:%q,newHeartbeatMonitors:[{name:"Denied heartbeat",timeoutMinutes:15}]`, h.UUID("policy-a"))},
 		{"traditional_key", fmt.Sprintf(`escalationPolicyID:%q,newIntegrationKeys:[{name:"Denied key",type:generic}]`, h.UUID("policy-a"))},
-		{"universal_key", fmt.Sprintf(`escalationPolicyID:%q,newIntegrationKeys:[{name:"Denied UIK",type:universal}]`, h.UUID("policy-a"))},
 		{"mixed", `newEscalationPolicy:{name:"Denied mixed EP",favorite:true,steps:[{delayMinutes:1}]},favorite:true,newHeartbeatMonitors:[{name:"Denied heartbeat",timeoutMinutes:15}],newIntegrationKeys:[{name:"Denied key",type:generic}]`},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -280,7 +279,7 @@ func TestGraphQLServiceManagementCascade(t *testing.T) {
 				require.Empty(t, r.Errors)
 			}
 			after := serviceManagementSnapshot(t, h)
-			for _, c := range []struct{ table, name string }{{"services", "service-a"}, {"integration_keys", "generic-a"}, {"uik_config", "universal-a"}, {"heartbeat_monitors", "heartbeat"}} {
+			for _, c := range []struct{ table, name string }{{"services", "service-a"}, {"integration_keys", "generic-a"}, {"heartbeat_monitors", "heartbeat"}} {
 				want := 1
 				if actor.allow {
 					want = 0
@@ -288,7 +287,7 @@ func TestGraphQLServiceManagementCascade(t *testing.T) {
 				require.Equal(t, want, serviceManagementCount(t, h, c.table, h.UUID(c.name)), c.table)
 			}
 			if !actor.allow {
-				require.Equal(t, before, after, "denial retains active Alert/data, UIK, Key, Heartbeat and Favorite")
+				require.Equal(t, before, after, "denial retains active Alert/data, Integration Key, Heartbeat and Favorite")
 			} else {
 				for _, table := range []string{"alerts", "alert_data", "user_favorites"} {
 					require.JSONEq(t, `[]`, after[table], table)

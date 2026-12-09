@@ -108,8 +108,7 @@ export default function IntegrationKeyExpiryRecipients({
           <Typography variant='body2'>
             Configure additional email addresses for expiry reminders. Eligible
             administrators and configured recipients at other applicable levels
-            also receive reminders. Universal key reminders use addresses
-            configured by administrators in the key’s Home Organization.
+            also receive reminders.
           </Typography>
           {error && (
             <Alert severity='warning'>

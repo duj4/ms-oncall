@@ -51,7 +51,7 @@ func (a *Mutation) SendSignal(ctx context.Context, input graphql2.SendSignalInpu
 		return false, err
 	}
 
-	if !expflag.ContextHas(ctx, expflag.UnivKeys) {
+	if !expflag.ContextHas(ctx, expflag.Signals) {
 		return false, errors.New("feature not enabled")
 	}
 

@@ -307,7 +307,6 @@ const (
 	EnumIntegrationKeysTypeGrafana                EnumIntegrationKeysType = "grafana"
 	EnumIntegrationKeysTypePrometheusAlertmanager EnumIntegrationKeysType = "prometheusAlertmanager"
 	EnumIntegrationKeysTypeSite24x7               EnumIntegrationKeysType = "site24x7"
-	EnumIntegrationKeysTypeUniversal              EnumIntegrationKeysType = "universal"
 )
 
 func (e *EnumIntegrationKeysType) Scan(src interface{}) error {
@@ -1869,15 +1868,6 @@ type TwilioVoiceError struct {
 	OccurredAt   time.Time
 	Outgoing     bool
 	PhoneNumber  string
-}
-
-type UikConfig struct {
-	Config             UIKConfig
-	ID                 uuid.UUID
-	PrimaryToken       uuid.NullUUID
-	PrimaryTokenHint   sql.NullString
-	SecondaryToken     uuid.NullUUID
-	SecondaryTokenHint sql.NullString
 }
 
 type User struct {

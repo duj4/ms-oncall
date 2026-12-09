@@ -80,7 +80,7 @@ func rotationRuleDeleteActor(t *testing.T, h *harness.Harness) string {
 func rotationRuleDeleteSnapshot(t *testing.T, h *harness.Harness) map[string]string {
 	t.Helper()
 	out := epB1Snapshot(t, h)
-	for _, table := range []string{"schedule_data", "schedule_on_call_users", "user_overrides", "integration_keys", "uik_config"} {
+	for _, table := range []string{"schedule_data", "schedule_on_call_users", "user_overrides", "integration_keys"} {
 		out[table] = epB1Scalar(t, h, `SELECT coalesce(jsonb_agg(to_jsonb(r) ORDER BY to_jsonb(r)::text),'[]'::jsonb)::text FROM `+table+` r`)
 	}
 	return out

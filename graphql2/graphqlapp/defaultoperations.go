@@ -53,7 +53,7 @@ func humanOperationAdmission(ctx context.Context) (humanAdmission, error) {
 		case permission.SourceTypeNotificationCallback, permission.SourceTypeIntegrationKey,
 			permission.SourceTypeContactMethod, permission.SourceTypeHeartbeat,
 			permission.SourceTypeNotificationChannel, permission.SourceTypeCalendarSubscription,
-			permission.SourceTypeGQLAPIKey, permission.SourceTypeUIK:
+			permission.SourceTypeGQLAPIKey:
 			if source.ID != "" && permission.All(ctx) {
 				return nonHumanAdmission, nil
 			}

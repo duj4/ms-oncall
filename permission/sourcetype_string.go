@@ -16,18 +16,25 @@ func _() {
 	_ = x[SourceTypeNotificationChannel-5]
 	_ = x[SourceTypeCalendarSubscription-6]
 	_ = x[SourceTypeGQLAPIKey-7]
-	_ = x[SourceTypeUIK-8]
 	_ = x[SourceTypePersonalKey-9]
 }
 
-const _SourceType_name = "SourceTypeNotificationCallbackSourceTypeIntegrationKeySourceTypeAuthProviderSourceTypeContactMethodSourceTypeHeartbeatSourceTypeNotificationChannelSourceTypeCalendarSubscriptionSourceTypeGQLAPIKeySourceTypeUIKSourceTypePersonalKey"
+const (
+	_SourceType_name_0 = "SourceTypeNotificationCallbackSourceTypeIntegrationKeySourceTypeAuthProviderSourceTypeContactMethodSourceTypeHeartbeatSourceTypeNotificationChannelSourceTypeCalendarSubscriptionSourceTypeGQLAPIKey"
+	_SourceType_name_1 = "SourceTypePersonalKey"
+)
 
-var _SourceType_index = [...]uint8{0, 30, 54, 76, 99, 118, 147, 177, 196, 209, 230}
+var (
+	_SourceType_index_0 = [...]uint8{0, 30, 54, 76, 99, 118, 147, 177, 196}
+)
 
 func (i SourceType) String() string {
-	idx := int(i) - 0
-	if i < 0 || idx >= len(_SourceType_index)-1 {
+	switch {
+	case 0 <= i && i <= 7:
+		return _SourceType_name_0[_SourceType_index_0[i]:_SourceType_index_0[i+1]]
+	case i == 9:
+		return _SourceType_name_1
+	default:
 		return "SourceType(" + strconv.FormatInt(int64(i), 10) + ")"
 	}
-	return _SourceType_name[_SourceType_index[idx]:_SourceType_index[idx+1]]
 }

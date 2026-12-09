@@ -48,7 +48,6 @@ func TestNRMutationExplicitNonHumanSourceBeforeDatabase(t *testing.T) {
 	owner, cmID, nrID := uuid.NewString(), uuid.New(), uuid.NewString()
 	for _, sourceType := range []permission.SourceType{
 		permission.SourceTypeGQLAPIKey,
-		permission.SourceTypeUIK,
 		permission.SourceTypeContactMethod,
 		permission.SourceType(999),
 	} {
