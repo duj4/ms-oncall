@@ -1,25 +1,25 @@
 # MS OnCall Core instructions
 
-Read the task authorization and applicable product contracts. For
-project-governed work, adopt the ordinary workflow below only after explicit
-Owner activation. Until then, follow the effective workspace policy and the
-[previous Core instructions](https://github.com/duj4/ms-oncall/blob/0a1ef186374cbdc5e9e4f3fcf6472545971be49a/AGENTS.md).
+Read the Owner authorization and applicable product contracts through the
+workspace `AGENTS.md`. Use the Project Engineering Workflow
+(`ENGINEERING_WORKFLOW.md`) identified there as the sole general workflow
+once the Owner confirms its effective conditions. Until then, follow the
+effective workspace policy.
 
-- Work on the approved branch and base in an independently writable checkout.
-  Keep official checkouts, other tasks, archives and credentials outside its
-  write scope. See the [workspace guide](docs/isolated-workspace-initialization.md).
-- Implement the authorized change, obtain independent review and run the
-  applicable non-modifying checks. Recheck affected results and obtain
-  incremental review for substantive revisions.
-- Use normal Git within the task checkout. Stage reviewed paths, verify the
-  resulting commit and tree, and push or open a Draft only as authorized.
-  Verify the remote candidate. The Owner controls Ready and merge after
-  Coordinator acceptance and applicable Hosted CI.
-- Use the approved [private PostgreSQL runner](docs/private-postgresql-smoke.md)
-  for authorized database tests. Keep secret material and private evidence out
-  of commits, public PRs and logs.
-- At closure, retain essential review, validation, identity and incident
-  evidence. Clean up authorized task-owned resources after checking consumers.
-  Stop for unauthorized access or changes, material identity differences,
-  missing required evidence or actual security risks. Preserve the evidence
-  and obtain disposition before recovery.
+- Preserve the GoAlert module and import paths, tenant boundaries and the
+  Core/Gateway data boundary. Keep credentials and private evidence out of
+  commits, public PRs and logs.
+- For applicable local validation, use the pinned Bun and the same
+  non-modifying entry points as [Node CI](.github/workflows/main.yml).
+  Run `bun run lint:eslint`, `bun run lint:stylelint` and `bun run check` as
+  applicable. Both linters cover the full repository with zero errors or
+  warnings. Use the version pinned in [Go lint CI](.github/workflows/golangci-lint.yml)
+  and the applicable Go build and test entry points in the [Makefile](Makefile).
+- Run authorized database tests through the
+  [private PostgreSQL Runner and Harness](docs/private-postgresql-smoke.md).
+- Publish reviewed Core changes as a Draft against the authorized base.
+  Verify the remote identity. After Coordinator acceptance, the Owner
+  controls Ready and Normal Merge. Required Hosted CI must pass before merge.
+
+See the [workspace guide](docs/isolated-workspace-initialization.md) for the
+Core checkout and tool entry points.
