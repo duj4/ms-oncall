@@ -125,6 +125,7 @@ export default [
     files: [
       'test/smoke/testdata/directory-browser.cjs',
       'test/smoke/testdata/universal-integration-key-retired-browser.cjs',
+      'test/smoke/testdata/integration-key-security-projection-browser.cjs',
     ],
 
     rules: {
