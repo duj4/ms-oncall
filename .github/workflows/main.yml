@@ -1,4 +1,4 @@
-name: reviewdog
+name: Node validation
 
 on:
   pull_request:
@@ -18,17 +18,13 @@ jobs:
         with:
           key: key
           path: ~/.bun/install/cache
-      - run: make node_modules
-      - uses: reviewdog/action-eslint@v1
-        with:
-          reporter: github-pr-review
-          level: warning
-          fail_level: warning
-      - uses: reviewdog/action-stylelint@v1
-        with:
-          github_token: ${{ secrets.github_token }}
-          reporter: github-pr-review
-          level: warning
-          fail_level: warning
+      - name: Install locked dependencies
+        run: |
+          go tool gettool -t bun -v "$(cat bun.version)" -o ./bin/tools/bun
+          ./bin/tools/bun install --frozen-lockfile --ignore-scripts --backend=copyfile
+      - name: ESLint
+        run: ./bin/tools/bun run lint:eslint
+      - name: Stylelint
+        run: ./bin/tools/bun run lint:stylelint
       - name: tsc
         run: ./bin/tools/bun run check
