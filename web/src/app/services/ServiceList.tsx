@@ -1,4 +1,4 @@
-import React, { Suspense, useState } from 'react'
+import React, { Suspense, useEffect, useState } from 'react'
 import { gql, useQuery } from 'urql'
 import {
   useTargetOrganizationID,
@@ -6,7 +6,10 @@ import {
 } from '../main/OrganizationManagement'
 import { GenericError } from '../error-pages'
 import { useURLParam } from '../actions'
-import getServiceFilters from '../util/getServiceFilters'
+import getServiceFilters, {
+  stripLegacyIntegrationKeySearch,
+} from '../util/getServiceFilters'
+import { labelsDisabled } from '../util/labelProductPolicy'
 import IntegrationKeyExpiryRecipients from './IntegrationKeyExpiryRecipients'
 import ServiceCreateDialog from './ServiceCreateDialog'
 import ServiceFilterContainer from './ServiceFilterContainer'
@@ -35,8 +38,12 @@ const query = gql`
 `
 const context = { suspense: false }
 export default function ServiceList(): JSX.Element {
-  const [search, setSearch] = useURLParam<string>('search', '')
-  const { labelKey, labelValue, integrationKey } = getServiceFilters(search)
+  const [urlSearch, setSearch] = useURLParam<string>('search', '')
+  const search = stripLegacyIntegrationKeySearch(urlSearch)
+  useEffect(() => {
+    if (urlSearch !== search) setSearch(search)
+  }, [urlSearch, search])
+  const { labelKey, labelValue } = getServiceFilters(search)
   const [create, setCreate] = useState(false)
   const scope = useOrganizationManagement()
   const canCreate = scope?.canCreate ?? true
@@ -90,24 +97,17 @@ export default function ServiceList(): JSX.Element {
         slots={{
           search: (
             <Search
+              normalizeSearch={stripLegacyIntegrationKeySearch}
               endAdornment={
-                <ServiceFilterContainer
-                  value={{ labelKey, labelValue, integrationKey }}
-                  onChange={({ labelKey, labelValue, integrationKey }) => {
-                    const labelSearch = labelKey
-                      ? labelKey + '=' + labelValue
-                      : ''
-                    const intKeySearch = integrationKey
-                      ? 'token=' + integrationKey
-                      : ''
-                    const searchStr =
-                      intKeySearch && labelSearch
-                        ? intKeySearch + ' ' + labelSearch
-                        : intKeySearch + labelSearch
-                    setSearch(searchStr)
-                  }}
-                  onReset={() => setSearch('')}
-                />
+                !labelsDisabled() && (
+                  <ServiceFilterContainer
+                    value={{ labelKey, labelValue }}
+                    onChange={({ labelKey, labelValue }) => {
+                      setSearch(labelKey ? labelKey + '=' + labelValue : '')
+                    }}
+                    onReset={() => setSearch('')}
+                  />
+                )
               }
             />
           ),

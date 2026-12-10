@@ -44,104 +44,53 @@ type SearchOptions struct {
 	// Limit will limit the number of results.
 	Limit int `json:"-"`
 
-	After SearchCursor `json:"a,omitempty"`
-}
-
-type SearchCursor struct {
-	Name       string `json:"n"`
-	IsFavorite bool   `json:"f"`
+	// AfterID is the Service ID of the last eligible result on the previous page.
+	AfterID string
 }
 
 var searchTemplate = template.Must(template.New("search").Funcs(search.Helpers()).Parse(`
-	SELECT{{if .LabelKey}} DISTINCT ON ({{ .OrderBy }}){{end}}
-		svc.id,
-		svc.organization_id,
-		svc.name,
-		svc.description,
-		svc.escalation_policy_id,
-		fav IS DISTINCT FROM NULL,
-		svc.maintenance_expires_at
-	FROM services svc
-	{{if not .FavoritesOnly }}LEFT {{end}}JOIN user_favorites fav ON svc.id = fav.tgt_service_id AND {{if .FavoritesUserID}}fav.user_id = :favUserID{{else}}false{{end}}
-	{{if and .IntegrationKey}}
-		JOIN integration_keys intKey ON
-			intKey.service_id = svc.id AND
-			intKey.id = :integrationKey
-	{{end}}
-	{{if and .LabelKey (not .LabelNegate)}}
-		JOIN labels l ON
-			l.tgt_service_id = svc.id AND
-			l.key = :labelKey
-			{{if ne .LabelValue "*"}} AND value = :labelValue{{end}}
-	{{end}}
-	WHERE true
-	{{if .OrganizationScoped}}
-		AND svc.organization_id = :organizationID
-	{{end}}
-	{{if .Omit}}
-		AND not svc.id = any(:omit)
-	{{end}}
-	{{if .Only}}
-		AND svc.id = any(:only)
-	{{end}}
-	{{- if and .LabelKey .LabelNegate}}
-		AND svc.id NOT IN (
-			SELECT tgt_service_id
-			FROM labels
-			WHERE
-				tgt_service_id NOTNULL AND
-				key = :labelKey
-				{{if ne .LabelValue "*"}} AND value = :labelValue{{end}}
-		)
-	{{end}}
-	{{- if and .Search (not .LabelKey) (not .IntegrationKey)}}
-		AND ({{orderedPrefixSearch "search" "svc.name"}} OR {{contains "search" "svc.description"}} OR {{contains "search" "svc.name"}})
-	{{- end}}
-	{{- if .After.Name}}
-		AND
-		{{if not .FavoritesFirst}}
-			lower(svc.name) > lower(:afterName)
-		{{else if .After.IsFavorite}}
-			((fav IS DISTINCT FROM NULL AND lower(svc.name) > lower(:afterName)) OR fav isnull)
-		{{else}}
-			(fav isnull AND lower(svc.name) > lower(:afterName))
+	WITH eligible AS NOT MATERIALIZED (
+		SELECT
+			svc.id, svc.organization_id, svc.name, svc.description, svc.escalation_policy_id,
+			fav IS DISTINCT FROM NULL AS is_favorite, svc.maintenance_expires_at
+		FROM services svc
+		{{if not .FavoritesOnly}}LEFT {{end}}JOIN user_favorites fav ON svc.id = fav.tgt_service_id AND {{if .FavoritesUserID}}fav.user_id = :favUserID{{else}}false{{end}}
+		WHERE true
+		{{if .OrganizationScoped}}
+			AND svc.organization_id = :organizationID
 		{{end}}
-	{{- end}}
-	ORDER BY {{ .OrderBy }}
+		{{if .Omit}}
+			AND NOT svc.id = ANY(:omit)
+		{{end}}
+		{{if .Only}}
+			AND svc.id = ANY(:only)
+		{{end}}
+		{{if .LabelKey}}
+			AND {{if .LabelNegate}}NOT {{end}}EXISTS (
+				SELECT FROM labels l WHERE l.tgt_service_id = svc.id AND l.key = :labelKey
+				{{if ne .LabelValue "*"}}AND l.value = :labelValue{{end}}
+			)
+		{{else if .Search}}
+			AND ({{orderedPrefixSearch "search" "svc.name"}} OR {{contains "search" "svc.description"}} OR {{contains "search" "svc.name"}})
+		{{end}}
+	)
+	SELECT svc.*
+	FROM eligible svc
+	{{if .AfterID}}
+		JOIN eligible anchor ON anchor.id = :afterID
+		WHERE ({{if .FavoritesFirst}}NOT svc.is_favorite, {{end}}lower(svc.name), svc.id) >
+		      ({{if .FavoritesFirst}}NOT anchor.is_favorite, {{end}}lower(anchor.name), anchor.id)
+	{{end}}
+	ORDER BY {{if .FavoritesFirst}}NOT svc.is_favorite, {{end}}lower(svc.name), svc.id
 	LIMIT {{.Limit}}
 `))
 
 type renderData SearchOptions
 
-func (opts renderData) OrderBy() string {
-	if opts.FavoritesFirst {
-		return "fav isnull, lower(svc.name)"
-	}
-
-	return "lower(svc.name)"
-}
-
 func (opts renderData) OrganizationScoped() bool { return opts.OrganizationID != uuid.Nil }
 
-func (opts renderData) IntegrationKey() string {
-	if !strings.Contains(opts.Search, "token=") || len(opts.Search) < 42 {
-		return ""
-	}
-	return opts.Search[6:42]
-}
-
-func (opts renderData) labelSearch() string {
-	searchStr := opts.Search
-	if strings.Contains(opts.Search, "token=") && len(opts.Search) >= 42 {
-		// strip token string
-		searchStr = opts.Search[42:]
-		searchStr = strings.TrimSpace(searchStr)
-	}
-	return searchStr
-}
-
 func (opts renderData) LabelKey() string {
-	searchStr := opts.labelSearch()
+	searchStr := opts.Search
 	idx := strings.IndexByte(searchStr, '=')
 	if idx == -1 {
 		return ""
@@ -149,7 +98,7 @@ func (opts renderData) LabelKey() string {
 	return strings.TrimSuffix(searchStr[:idx], "!") // if `!=`` is used
 }
 func (opts renderData) LabelValue() string {
-	searchStr := opts.labelSearch()
+	searchStr := opts.Search
 	idx := strings.IndexByte(searchStr, '=')
 	if idx == -1 {
 		return ""
@@ -193,17 +142,14 @@ func (opts renderData) Normalize() (*renderData, error) {
 		validate.ManyUUID("Omit", opts.Omit, 50),
 		validate.ManyUUID("Only", opts.Only, 50),
 	)
-	if opts.After.Name != "" {
-		err = validate.Many(err, validate.IDName("After.Name", opts.After.Name))
+	if opts.AfterID != "" {
+		err = validate.Many(err, validate.UUID("AfterID", opts.AfterID))
 	}
 	if opts.FavoritesOnly || opts.FavoritesFirst || opts.FavoritesUserID != "" {
 		err = validate.Many(err, validate.UUID("FavoritesUserID", opts.FavoritesUserID))
 	}
 	if err != nil {
 		return nil, err
-	}
-	if opts.IntegrationKey() != "" {
-		err = validate.Search("IntegrationKey", opts.IntegrationKey())
 	}
 	if opts.LabelKey() != "" {
 		err = validate.Search("LabelKey", opts.LabelKey())
@@ -224,12 +170,10 @@ func (opts renderData) QueryArgs() []sql.NamedArg {
 	return []sql.NamedArg{
 		sql.Named("organizationID", opts.OrganizationID),
 		sql.Named("favUserID", opts.FavoritesUserID),
-		sql.Named("integrationKey", opts.IntegrationKey()),
 		sql.Named("labelKey", opts.LabelKey()),
 		sql.Named("labelValue", opts.LabelValue()),
-		sql.Named("labelNegate", opts.LabelNegate()),
 		sql.Named("search", opts.Search),
-		sql.Named("afterName", opts.After.Name),
+		sql.Named("afterID", opts.AfterID),
 		sql.Named("omit", sqlutil.UUIDArray(opts.Omit)),
 		sql.Named("only", sqlutil.UUIDArray(opts.Only)),
 	}
@@ -280,5 +224,5 @@ func (s *Store) Search(ctx context.Context, opts *SearchOptions) ([]Service, err
 		result = append(result, s)
 	}
 
-	return result, nil
+	return result, rows.Err()
 }

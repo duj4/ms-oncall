@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"net/url"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -12,10 +13,10 @@ import (
 	"github.com/target/goalert/gadb"
 	"github.com/target/goalert/graphql2"
 	"github.com/target/goalert/integrationkey"
-	"github.com/target/goalert/organization"
 	"github.com/target/goalert/permission"
 	"github.com/target/goalert/productaudit"
 	"github.com/target/goalert/search"
+	"github.com/target/goalert/validation"
 	"github.com/target/goalert/validation/validate"
 )
 
@@ -28,17 +29,11 @@ func (q *Query) IntegrationKey(ctx context.Context, id string) (*integrationkey.
 	if err != nil {
 		return nil, err
 	}
-	organizationID, _, err := authority.keyTarget(ctx, q.DB, id)
-	if err != nil {
-		return nil, err
-	}
-	return q.IntKeyStore.FindOne(ctx, id, organizationID)
+	_, key, err := authority.keyTarget(ctx, q.DB, id)
+	return key, err
 }
 
 func (m *Mutation) CreateIntegrationKey(ctx context.Context, input graphql2.CreateIntegrationKeyInput) (key *integrationkey.IntegrationKey, err error) {
-	if err := permission.CheckCredentialIssuer(ctx); err != nil {
-		return nil, err
-	}
 	authority, err := integrationKeyManagementAuthority(ctx)
 	if err != nil {
 		return nil, err
@@ -57,8 +52,7 @@ func (m *Mutation) CreateIntegrationKey(ctx context.Context, input graphql2.Crea
 		if input.ExternalSystemName != nil {
 			key.ExternalSystemName = *input.ExternalSystemName
 		}
-		// Keep local input validation ahead of target lookup. Human capability
-		// was already checked before opening this transaction.
+		// Validate local input before resolving the persistent Service target.
 		if _, err := key.Normalize(); err != nil {
 			return err
 		}
@@ -93,12 +87,17 @@ func (m *Mutation) RevokeIntegrationKey(ctx context.Context, keyID string) (bool
 		return false, err
 	}
 	err = withProductAuditTx(ctx, m.DB, productaudit.IntegrationKeyRevoke, func(ctx context.Context, tx *sql.Tx, target *productAuditTarget) error {
-		scope, _, err := authority.lockKeyTarget(ctx, tx, keyID)
+		scope, key, err := authority.lockKeyTarget(ctx, tx, keyID)
 		if err != nil {
 			return err
 		}
+		if permission.IsPersonalKey(ctx) {
+			if err := integrationkey.CheckPersonalKeyManagementTx(ctx, tx, scope); err != nil {
+				return err
+			}
+		}
 		row, err := gadb.New(tx).IntKeyRevoke(ctx, gadb.IntKeyRevokeParams{
-			ID: uuid.MustParse(keyID), OrganizationID: nullableIntegrationKeyOrganization(scope),
+			ID: uuid.MustParse(key.ID), OrganizationID: nullableIntegrationKeyOrganization(scope),
 		})
 		if errors.Is(err, sql.ErrNoRows) {
 			target.NoChange = true
@@ -121,16 +120,12 @@ func nullableIntegrationKeyOrganization(scope *uuid.UUID) uuid.NullUUID {
 }
 
 func (key *IntegrationKey) Lifecycle(ctx context.Context, raw *integrationkey.IntegrationKey) (*graphql2.IntegrationKeyLifecycle, error) {
-	authority, err := integrationKeyManagementAuthority(ctx)
-	if err != nil || raw == nil {
-		return nil, integrationKeyAccessDenied()
-	}
-	scope, _, err := authority.keyTarget(ctx, key.DB, raw.ID)
+	scope, current, err := key.currentTarget(ctx, raw)
 	if err != nil {
 		return nil, err
 	}
 	row, err := gadb.New(key.DB).IntKeyLifecycle(ctx, gadb.IntKeyLifecycleParams{
-		ID: uuid.MustParse(raw.ID), OrganizationID: nullableIntegrationKeyOrganization(scope),
+		ID: uuid.MustParse(current.ID), OrganizationID: nullableIntegrationKeyOrganization(scope),
 	})
 	if err != nil {
 		return nil, err
@@ -160,74 +155,43 @@ func (key *IntegrationKey) Type(ctx context.Context, raw *integrationkey.Integra
 }
 
 func (key *IntegrationKey) ID(ctx context.Context, raw *integrationkey.IntegrationKey) (string, error) {
-	authority, err := integrationKeyManagementAuthority(ctx)
+	_, current, err := key.currentTarget(ctx, raw)
 	if err != nil {
 		return "", err
 	}
-	if _, _, err := authority.keyTarget(ctx, key.DB, raw.ID); err != nil {
-		return "", err
-	}
-	return raw.ID, nil
+	return current.AuditResourceID, nil
 }
 
-// AuditResourceID reauthorizes even raw/cached parents. Read identity, ownership
-// and type in one statement so authorization and the returned identity refer to
-// the same DB record. No audit identity is stored on the serializable Key model.
 func (key *IntegrationKey) AuditResourceID(ctx context.Context, raw *integrationkey.IntegrationKey) (string, error) {
-	authority, err := integrationKeyManagementAuthority(ctx)
-	if err != nil {
-		return "", err
-	}
-	if raw == nil {
-		return "", integrationKeyAccessDenied()
-	}
-	id, err := uuid.Parse(raw.ID)
-	if err != nil || id == uuid.Nil {
-		return "", integrationKeyAccessDenied()
-	}
-	serviceID, err := uuid.Parse(raw.ServiceID)
-	if err != nil || serviceID == uuid.Nil {
-		return "", integrationKeyAccessDenied()
-	}
+	return key.ID(ctx, raw)
+}
 
-	var actualID, auditID, actualServiceID, orgID uuid.UUID
-	var kind integrationkey.Type
-	err = key.DB.QueryRowContext(ctx, `
-		SELECT k.id, k.audit_resource_id, k.service_id, s.organization_id, k.type
-		FROM integration_keys k
-		JOIN services s ON s.id = k.service_id
-	`+integrationKeyNormalServiceJoin+`
-		WHERE k.id = $1 AND s.organization_id <> $2
-	`, id, organization.DefaultOrganizationID).Scan(&actualID, &auditID, &actualServiceID, &orgID, &kind)
-	// Never expose SQL errors/parameters or distinguish missing, broken and
-	// unauthorized mappings. In particular, never substitute the legacy ID.
-	if err != nil || actualID != id || auditID == uuid.Nil || auditID == id ||
-		actualServiceID != serviceID || orgID == uuid.Nil || orgID.String() == organization.DefaultOrganizationID || kind != raw.Type {
-		return "", integrationKeyAccessDenied()
+// currentTarget reauthorizes independently of the parent resolver. In
+// particular Href never trusts a supplied credential, Service or type.
+func (key *IntegrationKey) currentTarget(ctx context.Context, raw *integrationkey.IntegrationKey) (*uuid.UUID, *integrationkey.IntegrationKey, error) {
+	authority, err := integrationKeyManagementAuthority(ctx)
+	if err != nil || raw == nil {
+		return nil, nil, integrationKeyAccessDenied()
 	}
-	if err := validate.OneOf("Type", kind, integrationkey.TypeGeneric, integrationkey.TypeGrafana,
-		integrationkey.TypeSite24x7, integrationkey.TypePrometheusAlertmanager, integrationkey.TypeEmail); err != nil {
-		return "", integrationKeyAccessDenied()
+	scope, current, err := authority.keyTarget(ctx, key.DB, raw.AuditResourceID)
+	if err != nil {
+		return nil, nil, err
 	}
-	if _, err := authority.targetOrganization(orgID, kind); err != nil {
-		return "", integrationKeyAccessDenied()
+	if current.ID != raw.ID || current.ServiceID != raw.ServiceID || current.Type != raw.Type {
+		return nil, nil, integrationKeyAccessDenied()
 	}
-	return auditID.String(), nil
+	return scope, current, nil
 }
 
 func (key *IntegrationKey) Href(ctx context.Context, raw *integrationkey.IntegrationKey) (string, error) {
-	authority, err := integrationKeyManagementAuthority(ctx)
-	if err != nil {
-		return "", err
-	}
-	_, kind, err := authority.keyTarget(ctx, key.DB, raw.ID)
+	_, current, err := key.currentTarget(ctx, raw)
 	if err != nil {
 		return "", err
 	}
 	cfg := config.FromContext(ctx)
 	q := make(url.Values)
-	q.Set("token", raw.ID)
-	switch kind {
+	q.Set("token", current.ID)
+	switch current.Type {
 	case integrationkey.TypeGeneric:
 		return cfg.CallbackURL("/api/v2/generic/incoming", q), nil
 	case integrationkey.TypeGrafana:
@@ -240,7 +204,7 @@ func (key *IntegrationKey) Href(ctx context.Context, raw *integrationkey.Integra
 		if !cfg.EmailIngressEnabled() {
 			return "", nil
 		}
-		return "mailto:" + raw.ID + "@" + cfg.EmailIngressDomain(), nil
+		return "mailto:" + current.ID + "@" + cfg.EmailIngressDomain(), nil
 	}
 
 	return "", nil
@@ -261,9 +225,9 @@ func (q *Query) IntegrationKeys(ctx context.Context, input *graphql2.Integration
 	}
 	opts.Omit = input.Omit
 	if input.After != nil && *input.After != "" {
-		err = search.ParseCursor(*input.After, &opts)
+		opts.AfterID, err = managementPageAnchor(*input.After, "integration-key-v1:")
 		if err != nil {
-			return conn, err
+			return nil, err
 		}
 	}
 	if input.First != nil {
@@ -273,8 +237,11 @@ func (q *Query) IntegrationKeys(ctx context.Context, input *graphql2.Integration
 		opts.Limit = 15
 	}
 
+	if err := validate.Range("First", opts.Limit, 1, search.MaxResults-1); err != nil {
+		return nil, err
+	}
 	opts.Limit++
-	// Cursor state contains search criteria only; authority is a separate argument.
+	// The anchor is resolved again among candidates eligible for the current filters and authority.
 	var intKeys []integrationkey.IntegrationKey
 	if authority.platformAdmin {
 		intKeys, err = q.IntKeyStore.SearchForPlatformAdmin(ctx, &opts, *authority.home)
@@ -291,16 +258,20 @@ func (q *Query) IntegrationKeys(ctx context.Context, input *graphql2.Integration
 		conn.PageInfo.HasNextPage = true
 	}
 	if len(intKeys) > 0 {
-		lastKey := intKeys[len(intKeys)-1]
-		opts.After = lastKey.Name
-		opts.AfterID = lastKey.SearchCursorID
-
-		cur, err := search.Cursor(opts)
-		if err != nil {
-			return nil, err
-		}
-		conn.PageInfo.EndCursor = &cur
+		cursor := "integration-key-v1:" + intKeys[len(intKeys)-1].AuditResourceID
+		conn.PageInfo.EndCursor = &cursor
 	}
 	conn.Nodes = intKeys
 	return conn, err
+}
+
+// Only a versioned non-secret anchor is accepted. Search arguments are taken
+// from the current request, never from client-supplied pagination state.
+func managementPageAnchor(cursor, prefix string) (string, error) {
+	raw, ok := strings.CutPrefix(cursor, prefix)
+	id, err := uuid.Parse(raw)
+	if !ok || err != nil || id == uuid.Nil || raw != id.String() {
+		return "", validation.NewFieldError("Cursor", "invalid cursor; restart pagination")
+	}
+	return raw, nil
 }

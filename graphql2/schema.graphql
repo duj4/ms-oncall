@@ -308,7 +308,9 @@ input LabelValueSearchOptions {
 input IntegrationKeySearchOptions {
   first: Int = 15
   after: String = ""
+  """Prefix of a Key name or management identifier."""
   search: String = ""
+  """Management identifiers to exclude."""
   omit: [String!]
 }
 
@@ -1237,18 +1239,14 @@ type Label {
 }
 
 type IntegrationKey {
+  """Non-credential identifier for Integration Key management."""
   id: ID!
-  """
-  Non-credential resource identity used by Deletion Safety, protected by existing
-  Integration Key management authority. Distinct from id, which remains the
-  legacy selector. Do not pass this identity to legacy Key management operations.
-  An unavailable or inconsistent mapping produces an error, never a fallback.
-  This identity alone does not establish that the Key can be safely deleted.
-  """
+  """The same management identifier as id, also used for deletion impact and audit."""
   auditResourceID: ID!
   serviceID: ID!
   type: IntegrationKeyType!
   name: String!
+  """The credential-bearing integration URL, available to authorized administrators."""
   href: String!
 
   """

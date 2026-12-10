@@ -96,45 +96,29 @@ func (c ikIdentityConn) QueryContext(_ context.Context, query string, args []dri
 	q := strings.Join(strings.Fields(query), " ")
 	arg := func(i int) string { return fmt.Sprint(args[i].Value) }
 	rows := func(cols ...string) *ikIdentityRows { return &ikIdentityRows{cols: cols} }
-	if strings.HasPrefix(q, "SELECT k.id, k.audit_resource_id,") {
+	if strings.HasPrefix(q, "SELECT k.id, k.service_id, s.organization_id, k.type, k.name, k.external_system_name") {
 		f.auditReads.Add(1)
 		// Check bounded predicates, ownership joins, and parameterization separately
 		// from the fixture's record lookup. Never select a fixture by name/order.
 		if !strings.Contains(q, "JOIN services s ON s.id = k.service_id") ||
 			!strings.Contains(q, "JOIN organizations o ON o.id = s.organization_id AND o.classification = 'NORMAL'") ||
 			!strings.Contains(q, "JOIN normal_organizations n ON n.organization_id = o.id AND n.organization_classification = o.classification") ||
-			!strings.Contains(q, "WHERE k.id = $1 AND s.organization_id <> $2") ||
-			len(args) != 2 || arg(1) != organization.DefaultOrganizationID {
+			!strings.Contains(q, "WHERE k.audit_resource_id = $1") ||
+			len(args) != 1 {
 			return nil, errors.New("identity query must retain its ownership predicates")
 		}
 		if f.queryError != nil {
 			return nil, f.queryError
 		}
-		r := rows("id", "audit_resource_id", "service_id", "organization_id", "type")
+		r := rows("id", "service_id", "organization_id", "type", "name", "external_system_name")
 		for _, k := range f.keys {
 			org, exists := f.services[k.serviceID]
-			if k.id == arg(0) && exists && !f.brokenJoin && org.String() != organization.DefaultOrganizationID {
+			if k.audit == arg(0) && exists && !f.brokenJoin && org.String() != organization.DefaultOrganizationID {
 				var id driver.Value = k.id
 				if f.projectedID != nil {
 					id = f.projectedID
 				}
-				r.rows = append(r.rows, []driver.Value{id, k.audit, k.serviceID, org.String(), string(k.kind)})
-			}
-		}
-		return r, nil
-	}
-	if strings.HasPrefix(q, "SELECT s.organization_id, k.type FROM integration_keys k") || strings.HasPrefix(q, "SELECT type FROM integration_keys WHERE") {
-		r := rows("organization_id", "type")
-		for _, k := range f.keys {
-			if k.id == arg(0) {
-				if org, ok := f.services[k.serviceID]; ok && !f.brokenJoin {
-					if len(args) == 1 {
-						r.cols = []string{"type"}
-						r.rows = append(r.rows, []driver.Value{string(k.kind)})
-					} else {
-						r.rows = append(r.rows, []driver.Value{org.String(), string(k.kind)})
-					}
-				}
+				r.rows = append(r.rows, []driver.Value{id, k.serviceID, org.String(), string(k.kind), "same synthetic name", k.external})
 			}
 		}
 		return r, nil
@@ -146,8 +130,8 @@ func (c ikIdentityConn) QueryContext(_ context.Context, query string, args []dri
 		}
 		return r, nil
 	}
-	if strings.Contains(q, "-- name: IntKeyFindOne") || strings.Contains(q, "-- name: IntKeyFindByService") || strings.HasPrefix(q, "SELECT k.id, k.name, k.type, k.service_id, k.external_system_name") {
-		r := rows("id", "name", "type", "service_id", "external_system_name")
+	if strings.Contains(q, "-- name: IntKeyFindOne") || strings.Contains(q, "-- name: IntKeyFindByService") || strings.HasPrefix(q, "SELECT k.id, k.name, k.type, k.service_id, k.audit_resource_id, k.external_system_name") {
+		r := rows("id", "name", "type", "service_id", "external_system_name", "audit_resource_id")
 		one := strings.Contains(q, "-- name: IntKeyFindOne")
 		for _, k := range f.keys {
 			match := k.serviceID == arg(0)
@@ -162,7 +146,11 @@ func (c ikIdentityConn) QueryContext(_ context.Context, query string, args []dri
 			if k.external != "" {
 				ext = k.external
 			}
-			r.rows = append(r.rows, []driver.Value{k.id, "same synthetic name", string(k.kind), k.serviceID, ext})
+			if strings.HasPrefix(q, "SELECT k.id, k.name, k.type, k.service_id, k.audit_resource_id") {
+				r.rows = append(r.rows, []driver.Value{k.id, "same synthetic name", string(k.kind), k.serviceID, k.audit, ext})
+			} else {
+				r.rows = append(r.rows, []driver.Value{k.id, "same synthetic name", string(k.kind), k.serviceID, ext, k.audit})
+			}
 		}
 		return r, nil
 	}
@@ -189,7 +177,7 @@ func ikIdentityHarness(t *testing.T, role organization.OrganizationRole, pa bool
 	return ctx, &App{DB: db, IntKeyStore: integrationkey.NewStore(db), ServiceStore: store}, f, admission
 }
 func (k ikIdentityRecord) parent() *integrationkey.IntegrationKey {
-	return &integrationkey.IntegrationKey{ID: k.id, ServiceID: k.serviceID, Type: k.kind}
+	return &integrationkey.IntegrationKey{ID: k.id, AuditResourceID: k.audit.(string), ServiceID: k.serviceID, Type: k.kind}
 }
 func ikIdentityDenied(t *testing.T, got string, err error, private ...string) {
 	t.Helper()
@@ -519,23 +507,23 @@ func TestIntegrationKeyAuditResourceIDGraphQLHTTP(t *testing.T) {
 	require.Equal(t, "ID!", schema.Types["IntegrationKey"].Fields.ForName("auditResourceID").Type.String())
 	k := f.keys[0]
 	for _, query := range []string{
-		fmt.Sprintf(`{integrationKey(id:%q){id auditResourceID}}`, k.id),
-		fmt.Sprintf(`{alias:integrationKey(id:%q){...Identity}} fragment Identity on IntegrationKey{legacy:id audit:auditResourceID}`, k.id),
+		fmt.Sprintf(`{integrationKey(id:%q){id auditResourceID}}`, k.audit.(string)),
+		fmt.Sprintf(`{alias:integrationKey(id:%q){...Identity}} fragment Identity on IntegrationKey{legacy:id audit:auditResourceID}`, k.audit.(string)),
 		fmt.Sprintf(`{service(id:%q){integrationKeys{id auditResourceID}}}`, k.serviceID),
 		fmt.Sprintf(`{s:service(id:%q){keys:integrationKeys{...Identity}}} fragment Identity on IntegrationKey{legacy:id audit:auditResourceID}`, k.serviceID),
 	} {
 		_, errs, body := ikIdentityHTTP(t, ctx, app, query)
 		require.Empty(t, errs)
-		require.Contains(t, body, k.id)
+		require.NotContains(t, body, k.id)
 		require.Contains(t, body, k.audit.(string))
 	}
 	before := f.auditReads.Load()
-	data, errs, body := ikIdentityHTTP(t, ctx, app, fmt.Sprintf(`{integrationKey(id:%q){id type serviceID name externalSystemName}}`, k.id))
+	data, errs, body := ikIdentityHTTP(t, ctx, app, fmt.Sprintf(`{integrationKey(id:%q){id type serviceID name externalSystemName}}`, k.audit.(string)))
 	require.Empty(t, errs)
-	require.Equal(t, k.id, data["integrationKey"].(map[string]any)["id"])
+	require.Equal(t, k.audit, data["integrationKey"].(map[string]any)["id"])
 	require.NotContains(t, body, "auditResourceID")
-	require.NotContains(t, body, k.audit.(string))
-	require.Equal(t, before, f.auditReads.Load(), "unselected field must not read the mapping")
+	require.NotContains(t, body, k.id)
+	require.Greater(t, f.auditReads.Load(), before, "the management object and ID are reauthorized")
 	// Multiple same-name records arrive in a different order. Match each pair
 	// by its actual legacy selector, including an externally managed Key.
 	f.keys = append([]ikIdentityRecord{{id: uuid.NewString(), serviceID: k.serviceID, audit: uuid.NewString(), kind: integrationkey.TypeGrafana, external: "synthetic-provisioner"}}, f.keys...)
@@ -545,10 +533,10 @@ func TestIntegrationKeyAuditResourceIDGraphQLHTTP(t *testing.T) {
 	require.Len(t, parents, 2)
 	for i, parent := range parents {
 		p := parent.(map[string]any)
-		require.Equal(t, f.keys[i].id, p["id"])
+		require.Equal(t, f.keys[i].audit, p["id"])
 		require.Equal(t, f.keys[i].audit, p["auditResourceID"])
 	}
-	for _, id := range []string{"", "invalid-private-selector", uuid.Nil.String(), uuid.NewString(), k.audit.(string)} {
+	for _, id := range []string{"", "invalid-private-selector", uuid.Nil.String(), uuid.NewString(), k.id} {
 		_, errs, body := ikIdentityHTTP(t, ctx, app, fmt.Sprintf(`{integrationKey(id:%q){auditResourceID}}`, id))
 		require.NotEmpty(t, errs)
 		require.NotContains(t, body, k.audit.(string))
@@ -567,7 +555,7 @@ func TestIntegrationKeyAuditResourceIDGraphQLHTTP(t *testing.T) {
 			case "broken relationship":
 				f.brokenJoin = true
 			}
-			_, errs, body := ikIdentityHTTP(t, ctx, app, fmt.Sprintf(`{integrationKey(id:%q){a:auditResourceID}}`, k.id))
+			_, errs, body := ikIdentityHTTP(t, ctx, app, fmt.Sprintf(`{integrationKey(id:%q){a:auditResourceID}}`, k.audit.(string)))
 			require.NotEmpty(t, errs)
 			require.Contains(t, errs[0], "access denied")
 			require.NotContains(t, body, k.id)
@@ -592,7 +580,7 @@ func TestIntegrationKeyAuditResourceIDGraphQLHTTPAuthority(t *testing.T) {
 			}
 			k := f.keys[0]
 			for _, nested := range []bool{false, true} {
-				query := fmt.Sprintf(`{x:integrationKey(id:%q){...F}} fragment F on IntegrationKey{a:auditResourceID}`, k.id)
+				query := fmt.Sprintf(`{x:integrationKey(id:%q){...F}} fragment F on IntegrationKey{a:auditResourceID}`, k.audit.(string))
 				if nested {
 					query = fmt.Sprintf(`{x:service(id:%q){keys:integrationKeys{...F}}} fragment F on IntegrationKey{a:auditResourceID}`, k.serviceID)
 				}

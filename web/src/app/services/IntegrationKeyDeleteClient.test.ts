@@ -15,8 +15,7 @@ import {
   expectedIdentity,
   identityResult,
   keyPreview,
-  legacyID,
-  auditID,
+  managementID,
   serviceID,
 } from './integrationKeyDeletionFixtures'
 import { GraphQLClient } from '../apollo'
@@ -128,7 +127,7 @@ test.each([
                   : [
                       {
                         __typename: 'IntegrationKey',
-                        id: legacyID,
+                        id: managementID,
                         name: 'Synthetic key',
                       },
                     ],
@@ -193,7 +192,7 @@ test.each([
         const pending = client
           .query(
             integrationKeyDeletionQuery,
-            { id: legacyID },
+            { id: managementID },
             { requestPolicy: 'network-only', suspense: false },
           )
           .toPromise()
@@ -203,7 +202,7 @@ test.each([
       expect(identities).toBe(2)
       const loading = loadDeletionPreview(
         profile,
-        binding!.auditID,
+        binding!.id,
         (v) =>
           client
             .query(deletionPreviewQuery, v, {
@@ -220,7 +219,7 @@ test.each([
       const pending = client
         .mutation(
           deletionMutation,
-          deleteVariables(profile, legacyID, preview, true, binding!),
+          deleteVariables(profile, managementID, preview, true, binding!),
           { additionalTypenames: [...profile.additionalTypenames!] },
         )
         .toPromise()
@@ -238,14 +237,14 @@ test.each([
       expect(previews.map((r) => r.variables.input)).toEqual(
         Array(2).fill({
           operation: 'DELETE_RESOURCES',
-          targets: [{ type: 'INTEGRATION_KEY', id: auditID }],
+          targets: [{ type: 'INTEGRATION_KEY', id: managementID }],
         }),
       )
       expect(previews.map((r) => r.variables.after)).toEqual([null, 'cursor-0'])
       expect(
         requests.find((r) => r.query.includes('mutation'))!.variables,
       ).toEqual({
-        input: [{ type: 'integrationKey', id: legacyID }],
+        input: [{ type: 'integrationKey', id: managementID }],
         confirmation: {
           expectedImpactVersion: preview.impactVersion,
           acknowledgeImpacts: true,
@@ -266,3 +265,47 @@ test.each([
     }
   },
 )
+
+test('the active Integration URL response does not populate the document cache', async () => {
+  const integrationKeyList = gql`
+    query ServiceIntegrationKeyList {
+      service(id: "synthetic") {
+        integrationKeys {
+          href
+        }
+      }
+    }
+  `
+  let authenticated = true
+  let hits = 0
+  global.fetch = jest.fn(async () => {
+    hits++
+    const payload = authenticated
+      ? { data: { service: { integrationKeys: [{ href: 'synthetic URL' }] } } }
+      : { data: { service: null }, errors: [{ message: 'Denied' }] }
+    return new Response(JSON.stringify(payload), {
+      headers: { 'Content-Type': 'application/json' },
+    })
+  }) as typeof fetch
+  const client = newClient('https://deletion-safety.invalid/api/graphql')
+  try {
+    const first = client
+      .query(integrationKeyList, {}, { requestPolicy: 'cache-first' })
+      .toPromise()
+    await jest.runAllTimersAsync()
+    expect((await first).data.service.integrationKeys[0].href).toBe(
+      'synthetic URL',
+    )
+    authenticated = false
+    const second = client
+      .query(integrationKeyList, {}, { requestPolicy: 'cache-first' })
+      .toPromise()
+    await jest.runAllTimersAsync()
+    const result = await second
+    expect(result.error).toBeDefined()
+    expect(result.data.service).toBeNull()
+    expect(hits).toBe(2)
+  } finally {
+    disposeClient(client)
+  }
+})

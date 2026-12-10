@@ -24,7 +24,7 @@ func allowPersonalOperation(object, field string) error {
 		}
 	case "Mutation":
 		switch field {
-		case "revokePersonalKey", "revokeIntegrationKey",
+		case "revokePersonalKey", "revokeIntegrationKey", "createIntegrationKey",
 			"updateAlerts",
 			"createUserOverride", "updateUserOverride", "setFavorite", "updateUser",
 			"createUserContactMethod", "updateUserContactMethod", "createUserNotificationRule",
@@ -50,11 +50,6 @@ func personalField(object, field string) error {
 	case "Alert":
 		if field == "noiseReason" {
 			return permission.NewAccessDenied("alert feedback is outside approved Personal API Key delegation")
-		}
-	case "IntegrationKey":
-		switch field {
-		case "id", "href":
-			return permission.NewAccessDenied("credential material requires a Human session")
 		}
 	}
 	return nil

@@ -88,7 +88,13 @@ export default function ServiceDetails(props: {
   serviceID: string
 }): JSX.Element {
   const { serviceID } = props
-  const global = !!useOrganizationManagement()?.foreign
+  const scope = useOrganizationManagement()
+  const global = !!scope?.foreign
+  const canManageIntegrationKeys =
+    scope?.identity.isPlatformAdmin ||
+    (!global &&
+      scope?.identity.homeClassification === 'NORMAL' &&
+      scope.identity.homeOrgRole === 'ORG_ADMIN')
   const [showEdit, setShowEdit] = useState(false)
   const [showDelete, setShowDelete] = useState(false)
   const [showMaintMode, setShowMaintMode] = useState(false)
@@ -198,11 +204,15 @@ export default function ServiceDetails(props: {
               status: hbStatus(data?.service?.heartbeatMonitors),
               subText: 'Manage endpoints monitored for you',
             },
-            {
-              label: 'Integration Keys',
-              url: 'integration-keys',
-              subText: 'Manage keys used to create alerts',
-            },
+            ...(canManageIntegrationKeys
+              ? [
+                  {
+                    label: 'Integration Keys',
+                    url: 'integration-keys',
+                    subText: 'Manage keys used to create alerts',
+                  },
+                ]
+              : []),
             ...(!labelsDisabled()
               ? [
                   {

@@ -15,6 +15,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
+	"github.com/target/goalert/migrate"
 	"github.com/target/goalert/permission"
 	"github.com/target/goalert/test/smoke/harness"
 )
@@ -43,11 +44,12 @@ func newProductAuditFixture(t *testing.T) productAuditFixtureApp {
 	pauseStepOrganizationEngine(t, h)
 	a := productAuditFixtureApp{h, h.App().DB(), h.UUID("org-admin"), h.UUID("user-a"), h.UUID("admin-a"), harness.SmokeOrganizationID}
 	a.exec(t, `UPDATE user_organization_assignments SET organization_role='ORG_ADMIN' WHERE user_id=$1`, a.oa)
-	var n int
+	var auditMigrationApplied bool
 	var tail, system string
-	require.NoError(t, a.db.QueryRowContext(t.Context(), `SELECT count(*),max(id),(pg_control_system()).system_identifier::text FROM gorp_migrations`).Scan(&n, &tail, &system))
-	require.Equal(t, 310, n)
-	require.Equal(t, "20261129115415-product-audit-v1.sql", tail)
+	require.NoError(t, a.db.QueryRowContext(t.Context(), `SELECT bool_or(id='20261129115415-product-audit-v1.sql'),
+		max(id),(pg_control_system()).system_identifier::text FROM gorp_migrations`).Scan(&auditMigrationApplied, &tail, &system))
+	require.True(t, auditMigrationApplied)
+	require.Equal(t, migrate.LatestID(), tail)
 	require.NotEmpty(t, system)
 	t.Logf("application PostgreSQL system SHA-256 %x", sha256.Sum256([]byte(system)))
 	return a

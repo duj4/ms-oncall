@@ -2,7 +2,6 @@ package smoke
 
 import (
 	"context"
-	"database/sql"
 	"fmt"
 	"strings"
 	"testing"
@@ -12,6 +11,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"github.com/target/goalert/auth"
 	"github.com/target/goalert/auth/authtoken"
+	"github.com/target/goalert/deletionsafety"
 	"github.com/target/goalert/executioncontext"
 	"github.com/target/goalert/graphql2/graphqlapp"
 	"github.com/target/goalert/integrationkey"
@@ -48,6 +48,14 @@ func integrationKeyOrganizationHarness(t *testing.T) *harness.Harness {
 	t.Cleanup(h.Close)
 	pauseStepOrganizationEngine(t, h)
 	return h
+}
+
+func ikManagementID(t *testing.T, h *harness.Harness, credential string) string {
+	t.Helper()
+	var id string
+	require.NoError(t, h.App().DB().QueryRowContext(t.Context(),
+		"SELECT audit_resource_id FROM integration_keys WHERE id=$1", credential).Scan(&id))
+	return id
 }
 
 func integrationKeyOrganizationSnapshot(t *testing.T, h *harness.Harness) map[string]string {
@@ -89,10 +97,10 @@ func TestGraphQLIntegrationKeyOrganizationMaterialization(t *testing.T) {
 		query := func(id string) *stepOrganizationResponse {
 			return stepOrganizationQuery(t, h, fmt.Sprintf(`query {integrationKey(id: %q) {%s}}`, id, fields))
 		}
-		own := query(h.UUID(kind + "-a"))
+		own := query(ikManagementID(t, h, h.UUID(kind+"-a")))
 		require.Empty(t, own.Errors)
 		require.Contains(t, string(own.Data), h.UUID(kind+"-a"))
-		foreign := query(h.UUID(kind + "-b"))
+		foreign := query(ikManagementID(t, h, h.UUID(kind+"-b")))
 		missing := query(h.UUID("missing"))
 		require.Equal(t, missing, foreign)
 		require.NotEmpty(t, foreign.Errors)
@@ -119,12 +127,10 @@ func TestGraphQLIntegrationKeyOrganizationMaterialization(t *testing.T) {
 		cursor, err := search.Cursor(forged)
 		require.NoError(t, err)
 		response := stepOrganizationQuery(t, h, fmt.Sprintf(`query {integrationKeys(input:{after:%q}) {nodes {id href}}}`, cursor))
-		require.Empty(t, response.Errors)
+		require.NotEmpty(t, response.Errors)
+		require.Contains(t, response.Errors[0].Message, "invalid cursor")
 		require.NotContains(t, string(response.Data), h.UUID("generic-b"))
 		require.NotContains(t, string(response.Data), h.UUID("extra-b"))
-		if forged["s"] == nil {
-			require.Contains(t, string(response.Data), h.UUID("generic-a"))
-		}
 	}
 	// A raw Service parent is deliberately supplied without scoped materialization.
 	app := integrationKeyOrganizationApp(h)
@@ -172,6 +178,8 @@ func TestGraphQLIntegrationKeyOrganizationCreate(t *testing.T) {
 func TestGraphQLIntegrationKeyOrganizationDeleteAll(t *testing.T) {
 	h := integrationKeyOrganizationHarness(t)
 	ikSetAuthority(t, h, "ORG_ADMIN", false)
+	own := ikManagementID(t, h, h.UUID("generic-a"))
+	foreignID := ikManagementID(t, h, h.UUID("generic-b"))
 	request := func(ids ...string) *stepOrganizationResponse {
 		targets := make([]string, len(ids))
 		for i, id := range ids {
@@ -180,8 +188,8 @@ func TestGraphQLIntegrationKeyOrganizationDeleteAll(t *testing.T) {
 		return stepOrganizationQuery(t, h, `mutation {deleteAll(input:[`+strings.Join(targets, ",")+`])}`)
 	}
 	before := integrationKeyOrganizationSnapshot(t, h)
-	for _, prefix := range [][]string{nil, {h.UUID("generic-a")}} {
-		foreign := request(append(append([]string{}, prefix...), h.UUID("generic-b"))...)
+	for _, prefix := range [][]string{nil, {own}} {
+		foreign := request(append(append([]string{}, prefix...), foreignID)...)
 		missing := request(append(append([]string{}, prefix...), h.UUID("missing"))...)
 		require.NotEmpty(t, foreign.Errors)
 		require.Equal(t, missing, foreign)
@@ -191,12 +199,14 @@ func TestGraphQLIntegrationKeyOrganizationDeleteAll(t *testing.T) {
 	// also roll back that earlier group without changing DeleteAll ordering.
 	_, err := h.App().DB().Exec(`INSERT INTO schedules(id,organization_id,name,time_zone) VALUES($1,$2,'Rollback schedule','Etc/UTC')`, h.UUID("rollback-schedule"), harness.SmokeOrganizationID)
 	require.NoError(t, err)
-	rolledBack := stepOrganizationQuery(t, h, fmt.Sprintf(`mutation {deleteAll(input:[{type:schedule,id:%q},{type:integrationKey,id:%q}])}`, h.UUID("rollback-schedule"), h.UUID("generic-b")))
+	rolledBack := stepOrganizationQuery(t, h, fmt.Sprintf(`mutation {deleteAll(input:[{type:schedule,id:%q},{type:integrationKey,id:%q}])}`, h.UUID("rollback-schedule"), foreignID))
 	require.NotEmpty(t, rolledBack.Errors)
 	var remaining int
 	require.NoError(t, h.App().DB().QueryRow(`SELECT count(*) FROM schedules WHERE id=$1`, h.UUID("rollback-schedule")).Scan(&remaining))
 	require.Equal(t, 1, remaining)
-	require.Empty(t, request(h.UUID("generic-a"), h.UUID("generic-a")).Errors)
+	mutation := fmt.Sprintf(`mutation{deleteAll(input:[{type:integrationKey,id:%q},{type:integrationKey,id:%q}])}`, own, own)
+	mutation = nativeConfirmedQuery(t, h, h.UUID("user-a"), "INTEGRATION_KEY", []string{own}, mutation)
+	require.Empty(t, stepOrganizationQuery(t, h, mutation).Errors)
 	var exists bool
 	require.NoError(t, h.App().DB().QueryRow(`SELECT EXISTS(SELECT 1 FROM integration_keys WHERE id=$1)`, h.UUID("generic-a")).Scan(&exists))
 	require.False(t, exists)
@@ -255,19 +265,25 @@ func TestIntegrationKeyOrganizationStore(t *testing.T) {
 			}
 		}
 	}
-	for _, other := range []string{"generic-b", "missing"} {
-		require.ErrorIs(t, store.DeleteMany(ctx, db, []string{h.UUID("generic-a"), h.UUID(other)}, &org), sql.ErrNoRows)
-		require.Equal(t, before, integrationKeyOrganizationSnapshot(t, h), "Store autocommit deletion is all-or-nothing")
+	ownID := ikManagementID(t, h, h.UUID("generic-a"))
+	foreignID := ikManagementID(t, h, h.UUID("generic-b"))
+	for _, other := range []string{foreignID, h.UUID("missing")} {
+		var unavailable *deletionsafety.DeletionSafetyError
+		require.ErrorAs(t, store.DeleteMany(ctx, db, []string{ownID, other}, &org), &unavailable)
+		require.Equal(t, deletionsafety.DeletionUnavailable, unavailable.Code)
+		require.Equal(t, before, integrationKeyOrganizationSnapshot(t, h), "Store cannot delete without D09 transaction admission")
 	}
 	zero := uuid.Nil
 	_, err := store.FindOne(ctx, h.UUID("generic-a"), &zero)
 	require.Error(t, err)
-	// A nil scope keeps the explicit existing Store behavior, including missing
-	// deletes and foreign-Service creation for bounded non-human callers.
+	// A nil scope retains foreign-Service creation for bounded non-human
+	// callers and requires a D09 transaction for deletion.
 	compatibility := permission.UserSourceContext(context.Background(), h.UUID("user-a"), permission.RoleUser, &permission.SourceInfo{Type: permission.SourceTypeGQLAPIKey, ID: uuid.NewString()})
 	_, err = store.Create(compatibility, db, &integrationkey.IntegrationKey{ServiceID: h.UUID("service-b"), Name: "Compatibility", Type: integrationkey.TypeGeneric}, nil)
 	require.NoError(t, err)
-	require.NoError(t, store.DeleteMany(compatibility, db, []string{h.UUID("missing")}, nil))
+	var unavailable *deletionsafety.DeletionSafetyError
+	require.ErrorAs(t, store.DeleteMany(compatibility, db, []string{h.UUID("missing")}, nil), &unavailable)
+	require.Equal(t, deletionsafety.DeletionUnavailable, unavailable.Code)
 	// Ingress uses its existing Service identity without a human Requester.
 	for _, suffix := range []string{"a", "b"} {
 		keyID := uuid.MustParse(h.UUID("generic-" + suffix))

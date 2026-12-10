@@ -13,7 +13,6 @@ import (
 	"github.com/target/goalert/auth/authtoken"
 	"github.com/target/goalert/integrationkey"
 	"github.com/target/goalert/permission"
-	"github.com/target/goalert/search"
 	"github.com/target/goalert/test/smoke/harness"
 )
 
@@ -21,8 +20,9 @@ const keyLifecycleFields = "createdAt expiresAt revokedAt status remainingSecond
 const keyLifecycleDay = 24 * time.Hour
 
 type lifecycleKey struct {
-	ID        string
-	Lifecycle struct {
+	ID         string
+	Credential string
+	Lifecycle  struct {
 		CreatedAt        time.Time
 		ExpiresAt        time.Time
 		RevokedAt        *time.Time
@@ -75,6 +75,9 @@ func (f keyLifecycleFixture) issue(t *testing.T, name, kind, lifetime string) li
 	var data struct{ CreateIntegrationKey lifecycleKey }
 	require.NoError(t, json.Unmarshal(response.Data, &data))
 	require.NotEmpty(t, data.CreateIntegrationKey.ID)
+	require.NoError(t, f.h.App().DB().QueryRowContext(t.Context(),
+		"SELECT id FROM integration_keys WHERE audit_resource_id=$1", data.CreateIntegrationKey.ID).Scan(&data.CreateIntegrationKey.Credential))
+	require.NotEqual(t, data.CreateIntegrationKey.ID, data.CreateIntegrationKey.Credential)
 	return data.CreateIntegrationKey
 }
 
@@ -85,6 +88,8 @@ func (f keyLifecycleFixture) load(t *testing.T, id string) lifecycleKey {
 	var data struct{ IntegrationKey lifecycleKey }
 	require.NoError(t, json.Unmarshal(response.Data, &data))
 	require.Equal(t, id, data.IntegrationKey.ID)
+	require.NoError(t, f.h.App().DB().QueryRowContext(t.Context(),
+		"SELECT id FROM integration_keys WHERE audit_resource_id=$1", id).Scan(&data.IntegrationKey.Credential))
 	return data.IntegrationKey
 }
 
@@ -133,8 +138,10 @@ func TestServiceIntegrationKeyLifecycleHTTP(t *testing.T) {
 	require.Contains(t, string(nested.Data), b.Lifecycle.ExpiresAt.Format(time.RFC3339))
 	require.Zero(t, sd8Scalar(t, f.h, "SELECT count(*) FROM services WHERE name='Invalid nested'"))
 
-	f.http(t, generic, a.ID, "Original accepted", http.StatusNoContent)
-	f.http(t, generic, b.ID, "Replacement accepted", http.StatusNoContent)
+	f.http(t, generic, a.Credential, "Original accepted", http.StatusNoContent)
+	f.http(t, generic, b.Credential, "Replacement accepted", http.StatusNoContent)
+	f.http(t, generic, a.ID, "Management ID refused", http.StatusUnauthorized)
+	f.expectAlert(t, "Management ID refused", 0)
 	f.expectAlert(t, "Original accepted", 1)
 	f.expectAlert(t, "Replacement accepted", 1)
 	require.Equal(t, a, f.load(t, a.ID))
@@ -146,10 +153,10 @@ func TestServiceIntegrationKeyLifecycleHTTP(t *testing.T) {
 	require.Equal(t, "expiring", f.load(t, a.ID).Lifecycle.Status)
 	f.setClock(t, expiry.Add(-time.Microsecond))
 	require.Equal(t, 1, f.load(t, a.ID).Lifecycle.RemainingSeconds)
-	f.http(t, "/v1/api/alerts", a.ID, "Last microsecond", http.StatusNoContent)
+	f.http(t, "/v1/api/alerts", a.Credential, "Last microsecond", http.StatusNoContent)
 	f.setClock(t, expiry)
 	require.Equal(t, "expired", f.load(t, a.ID).Lifecycle.Status)
-	f.http(t, generic, a.ID, "Expired rejected", http.StatusUnauthorized)
+	f.http(t, generic, a.Credential, "Expired rejected", http.StatusUnauthorized)
 	f.expectAlert(t, "Expired rejected", 0)
 
 	old := f.issue(t, "Early revocation", "generic", "")
@@ -157,7 +164,7 @@ func TestServiceIntegrationKeyLifecycleHTTP(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, independent.Close()) })
 	other := integrationkey.NewStore(independent)
-	source := authtoken.Token{ID: uuid.MustParse(old.ID)}
+	source := authtoken.Token{ID: uuid.MustParse(old.Credential)}
 	authorized, err := other.Authorize(t.Context(), source, integrationkey.TypeGeneric)
 	require.NoError(t, err)
 	require.Equal(t, f.h.UUID("service-a"), permission.ServiceID(authorized))
@@ -176,7 +183,7 @@ func TestServiceIntegrationKeyLifecycleHTTP(t *testing.T) {
 	waitAuditFailure()
 	_, err = f.h.App().DB().ExecContext(t.Context(), "DROP TRIGGER test_revoke_failure ON product_audit_events")
 	require.NoError(t, err)
-	f.http(t, generic, old.ID, "Rollback keeps original valid", http.StatusNoContent)
+	f.http(t, generic, old.Credential, "Rollback keeps original valid", http.StatusNoContent)
 
 	// Two callers may race, with exactly one committed audit fact.
 	requestBody, err := json.Marshal(map[string]string{
@@ -200,13 +207,13 @@ func TestServiceIntegrationKeyLifecycleHTTP(t *testing.T) {
 	}
 	require.Equal(t, int64(1), sd8Scalar(t, f.h, `SELECT count(*) FROM product_audit_events
 		WHERE operation='integration_key.revoke' AND outcome='committed'
-		AND target_id=(SELECT audit_resource_id FROM integration_keys WHERE id=$1)`, old.ID))
+		AND target_id=$1`, old.ID))
 	require.Equal(t, "revoked", f.load(t, old.ID).Lifecycle.Status)
 	require.Equal(t, b.Lifecycle.ExpiresAt, f.load(t, b.ID).Lifecycle.ExpiresAt)
 	_, err = other.Authorize(t.Context(), source, integrationkey.TypeGeneric)
 	require.True(t, permission.IsPermissionError(err))
-	f.http(t, generic, old.ID, "Revoked rejected", http.StatusUnauthorized)
-	f.http(t, generic, b.ID, "Replacement unaffected", http.StatusNoContent)
+	f.http(t, generic, old.Credential, "Revoked rejected", http.StatusUnauthorized)
+	f.http(t, generic, b.Credential, "Replacement unaffected", http.StatusNoContent)
 	f.expectAlert(t, "Revoked rejected", 0)
 	require.NotEmpty(t, f.revoke(t, f.h.UUID("generic-b")).Errors)
 
@@ -222,9 +229,8 @@ func TestServiceIntegrationKeyLifecycleHTTP(t *testing.T) {
 		}
 	}
 	require.NoError(t, json.Unmarshal(page.Data, &list))
-	var cursor integrationkey.InKeySearchOptions
-	require.NoError(t, search.ParseCursor(list.IntegrationKeys.PageInfo.EndCursor, &cursor))
-	require.NotEqual(t, list.IntegrationKeys.Nodes[0].ID, cursor.AfterID)
+	require.Equal(t, "integration-key-v1:"+list.IntegrationKeys.Nodes[0].ID, list.IntegrationKeys.PageInfo.EndCursor)
+	require.NotContains(t, list.IntegrationKeys.PageInfo.EndCursor, a.Credential)
 	require.True(t, list.IntegrationKeys.PageInfo.HasNextPage)
 	next := f.query(t, fmt.Sprintf(`{integrationKeys(input:{first:1,after:%q}){nodes{id}}}`, list.IntegrationKeys.PageInfo.EndCursor))
 	require.Empty(t, next.Errors)
@@ -238,7 +244,7 @@ func TestServiceIntegrationKeyLifecycleHTTP(t *testing.T) {
 func TestServiceIntegrationKeyLifecycleSMTP(t *testing.T) {
 	f := newKeyLifecycleFixture(t)
 	key := f.issue(t, "SMTP lifecycle", "email", ",lifetimeDays:1")
-	to := key.ID + "@" + f.h.Config().EmailIngressDomain()
+	to := key.Credential + "@" + f.h.Config().EmailIngressDomain()
 	f.h.SendMail("sender@example.invalid", to, "SMTP key accepted", "synthetic")
 	f.expectAlert(t, "SMTP key accepted", 1)
 	f.setClock(t, key.Lifecycle.ExpiresAt)

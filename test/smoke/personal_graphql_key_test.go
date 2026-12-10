@@ -324,9 +324,6 @@ func TestPersonalGraphQLKeyAuthority(t *testing.T) {
 
 	for _, op := range []string{
 		`mutation{masked:createPersonalKey(name:"Nested") {key{id}}}`,
-		fmt.Sprintf(`mutation{masked:createIntegrationKey(input:{name:"Blocked",type:generic,serviceID:%q}){name}}`, f.h.UUID("svc-a")),
-		fmt.Sprintf(`mutation{masked:createService(input:{name:"Blocked nested",escalationPolicyID:%q,newIntegrationKeys:[{name:"Bad",type:generic}]}){id}}`, f.h.UUID("ep-a")),
-
 		`mutation{masked:endAllAuthSessionsByCurrentUser}`,
 		fmt.Sprintf(`mutation {masked:createBasicAuth(input:{username:"synthetic",password:"synthetic credential input",userID:%q})}`, f.h.UUID("om")),
 		fmt.Sprintf(`mutation {masked:addAuthSubject(input:{providerID:"basic",subjectID:"synthetic",userID:%q})}`, f.h.UUID("om")),

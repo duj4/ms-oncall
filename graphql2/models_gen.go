@@ -580,10 +580,12 @@ type IntegrationKeyLifecycle struct {
 }
 
 type IntegrationKeySearchOptions struct {
-	First  *int     `json:"first,omitempty"`
-	After  *string  `json:"after,omitempty"`
-	Search *string  `json:"search,omitempty"`
-	Omit   []string `json:"omit,omitempty"`
+	First *int    `json:"first,omitempty"`
+	After *string `json:"after,omitempty"`
+	// Prefix of a Key name or management identifier.
+	Search *string `json:"search,omitempty"`
+	// Management identifiers to exclude.
+	Omit []string `json:"omit,omitempty"`
 }
 
 type IntegrationKeyTypeInfo struct {

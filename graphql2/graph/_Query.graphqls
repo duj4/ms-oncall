@@ -48,7 +48,7 @@ type Query {
   service(id: ID!): Service
 
   """
-  Returns a single integration key with the given ID.
+  Returns a single integration key by management ID.
   """
   integrationKey(id: ID!): IntegrationKey
 

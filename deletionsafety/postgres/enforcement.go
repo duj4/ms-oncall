@@ -11,9 +11,8 @@ import (
 	"github.com/target/goalert/validation/validate"
 )
 
-// Selector preserves the legacy DeleteAll selection. IntegrationKey uses its
-// legacy credential selector ONLY as a SQL predicate, never as a plan identity.
-// Do not log or serialize selectors.
+// Selector is the explicit DeleteAll selection. Integration Key selectors
+// are their non-credential management identities.
 type Selector = guard.Selector
 
 // Enforce joins the existing READ COMMITTED transaction. It never begins,

@@ -47,7 +47,8 @@ const useStyles = makeStyles((theme) => {
  * On a larger screen, the field will always be present to use in the app bar.
  */
 export default function Search(props) {
-  const [searchParam, setSearchParam] = useURLParam('search', '')
+  const [urlSearch, setSearchParam] = useURLParam('search', '')
+  const searchParam = props.normalizeSearch?.(urlSearch) ?? urlSearch
   // track the last value so we know if it changed externally
   // or from a local event so we don't lose typed characters.
   const [prevParamValue, setPrevParamValue] = useState(searchParam)
@@ -66,8 +67,10 @@ export default function Search(props) {
   // When typing, we setup a debounce before updating the URL.
   useEffect(() => {
     const t = setTimeout(() => {
-      setSearchParam(search)
-      setPrevParamValue(search)
+      const normalized = props.normalizeSearch?.(search) ?? search
+      setSearchParam(normalized)
+      if (normalized !== search) setSearch(normalized)
+      setPrevParamValue(normalized)
     }, DEBOUNCE_DELAY)
 
     return () => clearTimeout(t)
@@ -167,6 +170,7 @@ export default function Search(props) {
 
 Search.propTypes = {
   endAdornment: p.node,
+  normalizeSearch: p.func,
   transition: p.bool,
   fullWidth: p.bool,
 }

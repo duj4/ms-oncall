@@ -34,7 +34,7 @@ import IntegrationKeyExpiryRecipients from './IntegrationKeyExpiryRecipients'
 import { useOrganizationManagement } from '../main/OrganizationManagement'
 
 export const integrationKeyListQuery = gql`
-  query ($serviceID: ID!) {
+  query ServiceIntegrationKeyList($serviceID: ID!) {
     service(id: $serviceID) {
       id # need to tie the result to the correct record
       integrationKeys {
@@ -103,7 +103,17 @@ export function IntegrationKeyDetails(props: {
     )
   }
 
-  return <CopyText title={'Copy ' + props.label} value={props.href} asURL />
+  return (
+    <React.Fragment>
+      <Typography variant='body2' sx={{ overflowWrap: 'anywhere' }}>
+        {props.href}
+      </Typography>
+      <CopyText
+        title={'Copy ' + props.label}
+        value={props.href.replace(/^mailto:/, '')}
+      />
+    </React.Fragment>
+  )
 }
 
 export default function IntegrationKeyList(props: {
@@ -127,8 +137,9 @@ export default function IntegrationKeyList(props: {
   } | null>(null)
   const queryContext = useMemo(() => ({ suspense: false }), [])
 
-  const [{ fetching, error, data }, refresh] = useQuery({
+  const [{ fetching, stale, error, data }, refresh] = useQuery({
     query: integrationKeyListQuery,
+    requestPolicy: 'network-only',
     variables: { serviceID: props.serviceID },
     context: queryContext,
   })
@@ -143,7 +154,7 @@ export default function IntegrationKeyList(props: {
     types.find((t) => t.id === type)?.label || type
 
   const keys: IntegrationKey[] =
-    data?.service?.id === props.serviceID
+    !stale && !error && data?.service?.id === props.serviceID
       ? data.service.integrationKeys || []
       : []
   const currentKey = keys.find((key) => key.id === deleteSelection?.id)
@@ -347,6 +358,7 @@ export default function IntegrationKeyList(props: {
           <IntegrationKeyCreateDialog
             serviceID={props.serviceID}
             onClose={(): void => setCreate(false)}
+            onSuccess={(): void => refresh({ requestPolicy: 'network-only' })}
           />
         )}
       </Suspense>

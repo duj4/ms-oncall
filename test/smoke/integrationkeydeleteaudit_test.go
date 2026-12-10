@@ -15,6 +15,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"github.com/target/goalert/assignment"
 	ds "github.com/target/goalert/deletionsafety"
+	"github.com/target/goalert/graphql2"
 	"github.com/target/goalert/graphql2/graphqlapp"
 	"github.com/target/goalert/organization"
 	"github.com/target/goalert/test/smoke/harness"
@@ -69,7 +70,7 @@ func TestIntegrationKeyDeleteAuditHTTPIdentity(t *testing.T) {
 				require.NoError(t, err)
 				sd3Alert(t, h, root, "closed")
 			}
-			query := nativeConfirmedQuery(t, h, h.UUID("user-a"), "INTEGRATION_KEY", previewIDs, sd4Query(append(keys, keys[0])))
+			query := nativeConfirmedQuery(t, h, h.UUID("user-a"), "INTEGRATION_KEY", previewIDs, nativeDelete("integrationKey", append(previewIDs, previewIDs[0])...))
 			response := stepOrganizationQuery(t, h, query)
 			require.Empty(t, response.Errors)
 			require.Equal(t, len(roots), sd4Count(t, h))
@@ -106,7 +107,7 @@ func TestIntegrationKeyDeleteAuditHTTPIdentity(t *testing.T) {
 			// selection after deletion, with no second Audit success.
 			response = stepOrganizationQuery(t, h, query)
 			require.NotEmpty(t, response.Errors)
-			require.Equal(t, "DELETION_DEPENDENCY_CHANGED", response.Errors[0].Extensions["code"])
+			require.Equal(t, "DELETION_UNAVAILABLE", response.Errors[0].Extensions["code"])
 			require.Equal(t, len(roots), sd4Count(t, h))
 			require.NotContains(t, sd4Rows(t, h), keys[0].String())
 		})
@@ -385,7 +386,18 @@ func TestIntegrationKeyDeleteAuditControlledCommitOverPostgres(t *testing.T) {
 			logger := log.NewLogger()
 			logger.SetOutput(&output)
 			ctx := log.WithLogger(sd3System(), logger)
-			ok, err := smokeDeleteAll(t, h, app, ctx, []assignment.RawTarget{sd3Target(assignment.TargetTypeIntegrationKey, key.String())})
+			managementID := ikManagementID(t, h, key.String())
+			previewApp := &graphqlapp.App{DB: db, PreviewSigner: h.App().SessionKeyring}
+			preview, err := previewApp.Query().DeletionPreview(ctx, graphql2.DeletionPlanInput{
+				Operation: graphql2.DeletionOperationDeleteResources,
+				Targets:   []graphql2.DeletionResourceInput{{Type: graphql2.DeletionTargetTypeIntegrationKey, ID: managementID}},
+			}, nil, nil)
+			require.NoError(t, err)
+			require.True(t, preview.Complete && preview.CanProceed)
+			require.NotEmpty(t, preview.ImpactVersion)
+			ok, err := app.Mutation().DeleteAll(ctx,
+				[]assignment.RawTarget{sd3Target(assignment.TargetTypeIntegrationKey, managementID)},
+				&graphql2.DeletionSafetyConfirmationInput{ExpectedImpactVersion: preview.ImpactVersion, AcknowledgeImpacts: true})
 			require.Error(t, err)
 			require.False(t, ok)
 			require.False(t, strings.Contains(err.Error(), "SYNTHETIC_"))

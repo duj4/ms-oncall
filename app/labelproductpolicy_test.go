@@ -231,15 +231,16 @@ func TestLabelProductPolicySearchAndPostgresLocks(t *testing.T) {
 	}
 	for _, predicate := range []string{"policy/key=dormant", "policy/key!=dormant", "policy/key=*", "policy/key!=*", "policy/key=", "policy/key!=", "token=" + token + " policy/key=dormant", "token=" + token + " policy/key!=*"} {
 		labelDisabledResult(t, h.query(h.users[0], fmt.Sprintf(`{services(input:{search:%q}){nodes{id}}}`, predicate)))
-		for _, state := range []any{service.SearchOptions{Search: predicate, After: service.SearchCursor{Name: "old"}}, map[string]any{"s": predicate, "a": map[string]any{"n": "forged", "f": false}}} {
+		for _, state := range []any{service.SearchOptions{Search: predicate, AfterID: uuid.NewString()}, map[string]any{"s": predicate, "a": map[string]any{"n": "forged", "f": false}}} {
 			cursor, err := search.Cursor(state)
 			require.NoError(t, err)
-			labelDisabledResult(t, h.query(h.users[0], fmt.Sprintf(`{services(input:{after:%q}){nodes{id}}}`, cursor)))
+			old := h.query(h.users[0], fmt.Sprintf(`{services(input:{after:%q}){nodes{id}}}`, cursor))
+			require.NotEmpty(t, old.Errors)
+			require.Contains(t, old.Errors[0].Message, "invalid cursor")
 		}
 	}
 	r := h.query(h.users[0], fmt.Sprintf(`{services(input:{search:%q}){nodes{id}}}`, "token="+token))
-	require.Empty(t, r.Errors)
-	require.Contains(t, string(r.Data["services"]), targets[0].id)
+	labelDisabledResult(t, r)
 	// Put a second authorized Service after the first to require pagination.
 	r = h.query(actor, `mutation{createService(input:{name:"ZZ C5 Normal",newEscalationPolicy:{name:"ZZ C5 Normal Policy"}}){id}}`)
 	require.Empty(t, r.Errors)

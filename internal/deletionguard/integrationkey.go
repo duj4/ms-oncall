@@ -12,8 +12,8 @@ import (
 
 const integrationKeyProfile = "integration-key-only-v1"
 
-// StabilizeIntegrationKey keeps credential selectors private. Only the existing
-// SD4 audit identity enters targets, the plan, and the effective witness hash.
+// StabilizeIntegrationKey locks a complete selection of management IDs. Only
+// the private mapping used for the final DELETE contains the credential UUID.
 // Every lock after a Key lock is NOWAIT: real status writers can hold an Alert
 // before requesting the Key, and Service deletion holds the parent first.
 func StabilizeIntegrationKey(ctx context.Context, tx *sql.Tx, raw []Selector) (context.Context, []ds.Resource, error) {
@@ -25,17 +25,20 @@ func StabilizeIntegrationKey(ctx context.Context, tx *sql.Tx, raw []Selector) (c
 	var ids []string
 	for _, sel := range raw {
 		id, err := uuid.Parse(sel.ID)
-		if err != nil || sel.Kind != s.kind {
+		if err != nil || id == uuid.Nil || sel.Kind != s.kind {
 			return ctx, nil, unavailable()
 		}
 		ids = append(ids, id.String())
 	}
 	ids = mergeIDs(ids)
 	r := stableReader{ctx: ctx, tx: tx}
-	const query = `SELECT audit_resource_id::text,service_id::text,type::text FROM public.integration_keys WHERE id=ANY($1::uuid[]) ORDER BY audit_resource_id LIMIT 10001`
+	const query = `SELECT audit_resource_id::text,service_id::text,type::text FROM public.integration_keys WHERE audit_resource_id=ANY($1::uuid[]) ORDER BY audit_resource_id LIMIT 10001`
 	roots, err := r.lockChildren(query, pq.Array(ids))
 	if err != nil {
 		return ctx, nil, err
+	}
+	if len(roots) != len(ids) {
+		return ctx, nil, unavailable()
 	}
 	parents := column(roots, 1)
 	services, err := r.read(`SELECT id::text,organization_id::text FROM public.services WHERE id=ANY($1::uuid[]) ORDER BY id LIMIT 10001 FOR SHARE NOWAIT`, pq.Array(parents))
@@ -77,8 +80,8 @@ func StabilizeIntegrationKey(ctx context.Context, tx *sql.Tx, raw []Selector) (c
 	if err = r.charge(normals); err != nil {
 		return ctx, nil, err
 	}
-	// Fresh RC facts after every scope lock. Include missing selectors in this
-	// comparison; a later insertion stays outside the certified mapping forever.
+	// Fresh RC facts after every scope lock. The complete selected set must
+	// still refer to the locked targets.
 	fresh, err := r.read(query, pq.Array(ids))
 	if err != nil || !sameRows(roots, fresh) {
 		return ctx, nil, unavailable()
@@ -86,7 +89,7 @@ func StabilizeIntegrationKey(ctx context.Context, tx *sql.Tx, raw []Selector) (c
 	for _, row := range roots {
 		var credential string
 		// This is a private SQL predicate mapping, never a resource projection.
-		if err = tx.QueryRowContext(ctx, `SELECT id::text FROM public.integration_keys WHERE audit_resource_id=$1 AND id=ANY($2::uuid[]) AND id<>audit_resource_id AND id<>'00000000-0000-0000-0000-000000000000'::uuid AND audit_resource_id<>'00000000-0000-0000-0000-000000000000'::uuid`, row[0], pq.Array(ids)).Scan(&credential); err != nil {
+		if err = tx.QueryRowContext(ctx, `SELECT id::text FROM public.integration_keys WHERE audit_resource_id=$1 AND id<>audit_resource_id AND id<>'00000000-0000-0000-0000-000000000000'::uuid AND audit_resource_id<>'00000000-0000-0000-0000-000000000000'::uuid`, row[0]).Scan(&credential); err != nil {
 			return ctx, nil, unavailable()
 		}
 		s.keySelectors[row[0]] = credential
@@ -110,8 +113,7 @@ func StableIntegrationKey(ctx context.Context, tx *sql.Tx, root ds.Resource) boo
 	return s != nil && s.kind == root.Kind && s.profile == integrationKeyProfile && slices.Contains(s.targets, root) && s.witness(ctx, tx, "locked")
 }
 
-// IntegrationKeyTargets returns private predicates only for certified existing
-// identities. The controller uses this before scope and SD4 capture.
+// IntegrationKeyTargets returns the certified management IDs for scope and SD4 capture.
 func IntegrationKeyTargets(ctx context.Context, tx *sql.Tx, ids []string) ([]string, error) {
 	return certifiedTargets(ctx, tx, ds.ResourceIntegrationKey, ids, false)
 }

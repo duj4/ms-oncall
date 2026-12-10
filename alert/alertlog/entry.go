@@ -24,6 +24,7 @@ type Entry struct {
 		userName             sql.NullString
 		integrationKeyID     uuid.NullUUID
 		integrationKeyName   sql.NullString
+		integrationKeyType   sql.NullString
 		heartbeatMonitorID   uuid.NullUUID
 		heartbeatMonitorName sql.NullString
 		channelID            uuid.NullUUID
@@ -139,7 +140,14 @@ func escalationMsg(m *EscalationMetaData) string {
 	return msg
 }
 
+// String renders an operational event for readers without Key management authority.
 func (e Entry) String(ctx context.Context) string {
+	return e.StringWithIntegrationName(ctx, "")
+}
+
+// StringWithIntegrationName adds a name supplied by a caller that has checked
+// current authority over the real Integration Key and its parent Service.
+func (e Entry) StringWithIntegrationName(ctx context.Context, name string) string {
 	var msg string
 	var infinitive bool
 	switch e.Type() {
@@ -176,10 +184,21 @@ func (e Entry) String(ctx context.Context) string {
 		return "Error"
 	}
 
-	// include subject, if available
-	msg += subjectString(infinitive, e.Subject())
+	subject := e.Subject()
+	if subject == nil || subject.Type != SubjectTypeIntegrationKey {
+		return msg + subjectString(infinitive, subject)
+	}
 
-	return msg
+	provider := e.integrationProvider(subject)
+	if name != "" && e.subject.integrationKeyType.Valid {
+		return msg + subjectString(infinitive, &Subject{
+			Type: SubjectTypeIntegrationKey, Name: name, Classifier: provider,
+		})
+	}
+	if provider == "" {
+		return msg + " via integration"
+	}
+	return msg + " via " + provider + " integration"
 }
 
 func (e *Entry) scanWith(scan func(...interface{}) error) error {
@@ -194,6 +213,7 @@ func (e *Entry) scanWith(scan func(...interface{}) error) error {
 		&e.subject.userName,
 		&e.subject.integrationKeyID,
 		&e.subject.integrationKeyName,
+		&e.subject.integrationKeyType,
 		&e.subject.heartbeatMonitorID,
 		&e.subject.heartbeatMonitorName,
 		&e.subject.channelID,
@@ -201,4 +221,25 @@ func (e *Entry) scanWith(scan func(...interface{}) error) error {
 		&e.subject.classifier,
 		&e.meta,
 	)
+}
+
+func (e Entry) integrationProvider(subject *Subject) string {
+	if e.subject._type == SubjectTypeNone {
+		// The legacy parser supplies only exact, hard-coded source labels.
+		return subject.Classifier
+	}
+	switch e.subject.integrationKeyType.String {
+	case "generic":
+		return "Generic API"
+	case "grafana":
+		return "Grafana"
+	case "site24x7":
+		return "Site24x7"
+	case "prometheusAlertmanager":
+		return "Prometheus Alertmanager"
+	case "email":
+		return "Email"
+	default:
+		return ""
+	}
 }

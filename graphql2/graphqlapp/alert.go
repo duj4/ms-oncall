@@ -74,8 +74,32 @@ func (a *AlertLogEntry) Message(ctx context.Context, obj *alertlog.Entry) (strin
 	if err := (*App)(a).authorizeAlert(ctx, obj.AlertID()); err != nil {
 		return "", err
 	}
-	e := *obj
-	return e.String(ctx), nil
+	subject := obj.Subject()
+	if subject != nil && subject.Type == alertlog.SubjectTypeIntegrationKey && subject.ID != "" {
+		if authority, err := integrationKeyManagementAuthority(ctx); err == nil {
+			_, key, err := authority.keyTarget(ctx, a.DB, subject.ID)
+			if err == nil {
+				// Tie the current authorized Key to the persisted log and Alert.
+				// Unknown, deleted, or mismatched historical subjects stay generic.
+				var related bool
+				err = a.DB.QueryRowContext(ctx, `
+					SELECT EXISTS (
+						SELECT FROM alert_logs l JOIN alerts a ON a.id = l.alert_id
+						JOIN integration_keys k ON k.audit_resource_id = $4 AND k.id = $5
+						                         AND k.service_id = a.service_id
+						WHERE l.id = $1 AND a.id = $2 AND a.service_id = $3
+						AND l.sub_type = 'integration_key'
+						AND ((l.sub_integration_key_audit_id = $4
+						      AND (l.sub_integration_key_id IS NULL OR l.sub_integration_key_id = $5))
+						     OR (l.sub_integration_key_audit_id IS NULL AND l.sub_integration_key_id = $5))
+					)`, obj.ID(), obj.AlertID(), key.ServiceID, key.AuditResourceID, key.ID).Scan(&related)
+				if err == nil && related {
+					return obj.StringWithIntegrationName(ctx, key.Name), nil
+				}
+			}
+		}
+	}
+	return obj.String(ctx), nil
 }
 
 func notificationStateFromSendResult(s notification.Status, formattedSrc string) *graphql2.NotificationState {
@@ -540,10 +564,13 @@ func (a *App) RecentAlertEvents(ctx context.Context, opts *graphql2.AlertRecentE
 	}
 
 	if opts.After != nil && *opts.After != "" {
-		err := search.ParseCursor(*opts.After, &s)
-		if err != nil {
+		var cursor struct {
+			After alertlog.SearchCursor `json:"a"`
+		}
+		if err := search.ParseCursor(*opts.After, &cursor); err != nil {
 			return nil, err
 		}
+		s.After = cursor.After
 	}
 
 	if opts.Limit != nil {
@@ -568,8 +595,9 @@ func (a *App) RecentAlertEvents(ctx context.Context, opts *graphql2.AlertRecentE
 	}
 	if len(logs) > 0 {
 		last := logs[len(logs)-1]
-		s.After.ID = last.ID()
-		cur, err := search.Cursor(s)
+		cur, err := search.Cursor(struct {
+			After alertlog.SearchCursor `json:"a"`
+		}{After: alertlog.SearchCursor{ID: last.ID()}})
 		if err != nil {
 			return nil, err
 		}

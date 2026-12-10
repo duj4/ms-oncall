@@ -56,16 +56,16 @@ func integrationKeyManagementAuthority(ctx context.Context) (*integrationKeyAuth
 // targetOrganization returns a concrete Store constraint for every Human
 // target. Platform Administrators can manage supported keys across Normal Organizations.
 func (a *integrationKeyAuthority) targetOrganization(id uuid.UUID, kind integrationkey.Type) (*uuid.UUID, error) {
-	if a.system { // Explicit System compatibility, established above.
-		return nil, nil
-	}
-	if a.home == nil || id == uuid.Nil || id.String() == organization.DefaultOrganizationID {
+	if id == uuid.Nil || id.String() == organization.DefaultOrganizationID {
 		return nil, integrationKeyAccessDenied()
 	}
 	switch kind {
 	case integrationkey.TypeGeneric, integrationkey.TypeGrafana, integrationkey.TypeSite24x7,
 		integrationkey.TypePrometheusAlertmanager, integrationkey.TypeEmail:
-		if a.platformAdmin || id == *a.home {
+		if a.system {
+			return nil, nil
+		}
+		if a.home != nil && (a.platformAdmin || id == *a.home) {
 			return &id, nil
 		}
 	}
@@ -78,50 +78,59 @@ const integrationKeyNormalServiceJoin = `
 		AND n.organization_classification = o.classification
 `
 
-// keyTarget resolves the actual DB-owned type and Key -> Service -> Normal Org
-// relationship. raw.Type and raw.ServiceID are never authorization evidence.
-func (a *integrationKeyAuthority) keyTarget(ctx context.Context, dbtx gadb.DBTX, id string) (*uuid.UUID, integrationkey.Type, error) {
-	keyID, err := uuid.Parse(id)
-	if err != nil || keyID == uuid.Nil {
-		return nil, "", integrationKeyAccessDenied()
+// keyTarget resolves only the management identity and loads the current Key,
+// Service and Organization together. The credential UUID stays in the Store model.
+func (a *integrationKeyAuthority) keyTarget(ctx context.Context, dbtx gadb.DBTX, managementID string) (*uuid.UUID, *integrationkey.IntegrationKey, error) {
+	id, err := uuid.Parse(managementID)
+	if err != nil || id == uuid.Nil {
+		return nil, nil, integrationKeyAccessDenied()
 	}
-	var org uuid.UUID
-	var kind integrationkey.Type
-	if a.system {
-		err = dbtx.QueryRowContext(ctx, `SELECT type FROM integration_keys WHERE id = $1`, keyID).Scan(&kind)
-	} else {
-		err = dbtx.QueryRowContext(ctx, `
-		SELECT s.organization_id, k.type FROM integration_keys k
+	var org, credential, serviceID uuid.UUID
+	var external sql.NullString
+	var key integrationkey.IntegrationKey
+	query := `
+		SELECT k.id, k.service_id, s.organization_id, k.type, k.name, k.external_system_name
+		FROM integration_keys k
 		JOIN services s ON s.id = k.service_id
-	`+integrationKeyNormalServiceJoin+`
-		WHERE k.id = $1 AND s.organization_id <> $2
-	`, keyID, organization.DefaultOrganizationID).Scan(&org, &kind)
+	`
+	err = dbtx.QueryRowContext(ctx, query+integrationKeyNormalServiceJoin+" WHERE k.audit_resource_id = $1", id).
+		Scan(&credential, &serviceID, &org, &key.Type, &key.Name, &external)
+	if err != nil || credential == uuid.Nil || credential == id || serviceID == uuid.Nil {
+		return nil, nil, integrationKeyAccessDenied()
 	}
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil, "", integrationKeyAccessDenied()
-	}
+	scope, err := a.targetOrganization(org, key.Type)
 	if err != nil {
-		return nil, "", err
+		return nil, nil, err
 	}
-	scope, err := a.targetOrganization(org, kind)
-	return scope, kind, err
+	key.ID = credential.String()
+	key.AuditResourceID = id.String()
+	key.ServiceID = serviceID.String()
+	key.ExternalSystemName = external.String
+	return scope, &key, nil
 }
 
-// lockKeyTarget checks authority before acquiring a row lock, then repeats
-// it after a possible wait. A stale type or owner never authorizes a write.
-func (a *integrationKeyAuthority) lockKeyTarget(ctx context.Context, tx *sql.Tx, id string) (*uuid.UUID, integrationkey.Type, error) {
-	if _, _, err := a.keyTarget(ctx, tx, id); err != nil {
-		return nil, "", err
+// lockKeyTarget rechecks authority following a possible lock wait.
+func (a *integrationKeyAuthority) lockKeyTarget(ctx context.Context, tx *sql.Tx, managementID string) (*uuid.UUID, *integrationkey.IntegrationKey, error) {
+	_, initial, err := a.keyTarget(ctx, tx, managementID)
+	if err != nil {
+		return nil, nil, err
 	}
 	var locked uuid.UUID
-	err := tx.QueryRowContext(ctx, "SELECT id FROM integration_keys WHERE id = $1 FOR UPDATE", id).Scan(&locked)
+	err = tx.QueryRowContext(ctx, "SELECT id FROM integration_keys WHERE audit_resource_id = $1 FOR UPDATE", managementID).Scan(&locked)
 	if errors.Is(err, sql.ErrNoRows) {
-		return nil, "", integrationKeyAccessDenied()
+		return nil, nil, integrationKeyAccessDenied()
 	}
 	if err != nil {
-		return nil, "", err
+		return nil, nil, err
 	}
-	return a.keyTarget(ctx, tx, id)
+	scope, current, err := a.keyTarget(ctx, tx, managementID)
+	if err != nil {
+		return nil, nil, err
+	}
+	if current.ID != initial.ID || current.ID != locked.String() {
+		return nil, nil, integrationKeyAccessDenied()
+	}
+	return scope, current, nil
 }
 
 // serviceTarget uses the caller's transaction so a newly created parent is
