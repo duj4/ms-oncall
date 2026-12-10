@@ -1,12 +1,14 @@
 # Private PostgreSQL smoke tests
 
-Run authorized database tests on Linux from the isolated Core checkout. For
-project-governed tasks, use the effective workspace procedure identified in the
-[workspace guide](isolated-workspace-initialization.md) and complete the
-temporary-directory and Go cache write preflight before building or running the
-harness. Use PostgreSQL 17.11 and the version in `mailpit.version`. Prepare the
-locked Mailpit in a task-owned path using a trusted source and the verified
-version. For example:
+Run authorized database tests on Linux from the Core checkout under the
+effective [workspace procedure](isolated-workspace-initialization.md). The
+Runner requires an absolute `TMPDIR` pointing to an existing writable
+directory. Use the configured location or an authorized location for the
+Runner if none is configured. Keep inherited Go cache and work-directory
+settings. Use an approved task-owned directory for runner artifacts and
+receipts. Use PostgreSQL 17.11 and the version in `mailpit.version`. Reuse
+trusted Mailpit at that verified version if available. To prepare it locally,
+use a trusted source and the verified version.
 
 ```sh
 go tool gettool -t mailpit -v "$(cat mailpit.version)" \
