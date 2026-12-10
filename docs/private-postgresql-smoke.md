@@ -1,12 +1,22 @@
 # Private PostgreSQL smoke tests
 
-Run on Linux from the Core root after completing the workspace preservation and
-temporary-directory/cache preflight. Use PostgreSQL 17.11 and the Mailpit
-version in `mailpit.version`. Use the existing locked-tool preparation in the
-[isolated workspace guide](isolated-workspace-initialization.md). The runner
-checks `initdb`, `postgres`, `pg_ctl`, `pg_controldata`, the Go toolchain,
-and the installed Mailpit version with `version --no-release-check`.
-PostgreSQL runs as an unprivileged user.
+Run authorized database tests on Linux from the isolated Core checkout. For
+project-governed tasks, use the effective workspace procedure identified in the
+[workspace guide](isolated-workspace-initialization.md) and complete the
+temporary-directory and Go cache write preflight before building or running the
+harness. Use PostgreSQL 17.11 and the version in `mailpit.version`. Prepare the
+locked Mailpit in a task-owned path using a trusted source and the verified
+version. For example:
+
+```sh
+go tool gettool -t mailpit -v "$(cat mailpit.version)" \
+  -c "$task_root/tool-cache" -o "$task_root/tools/mailpit"
+```
+
+The runner checks `initdb`, `postgres`, `pg_ctl`, `pg_controldata`, the Go
+toolchain and Mailpit (`version --no-release-check`). PostgreSQL runs as an
+unprivileged user and the private cluster uses a Unix socket with TCP disabled.
+Other authorized local test servers must listen on loopback only.
 
 ```sh
 go build -buildvcs=false -o "$task_root/pgtest" ./devtools/pgtest/cmd/pgtest

@@ -1,29 +1,25 @@
-# MS OnCall Core execution instructions
+# MS OnCall Core instructions
 
-## Preservation and isolated checkouts
+Read the task authorization and applicable product contracts. For
+project-governed work, adopt the ordinary workflow below only after explicit
+Owner activation. Until then, follow the effective workspace policy and the
+[previous Core instructions](https://github.com/duj4/ms-oncall/blob/0a1ef186374cbdc5e9e4f3fcf6472545971be49a/AGENTS.md).
 
-Apply the workspace initialization rules and the effective Project Preservation
-Policy. Read the [isolated workspace guide](docs/isolated-workspace-initialization.md)
-before creating a Core clone, replay, or review checkout.
-
-Complete the formal Preservation START before task writes. For every new clone,
-the first post-clone phase captures and durably saves the clone's own raw Index
-and complete non-Git filesystem evidence. Only then may guarded Git verify
-Parent, Tree, branch, and working-tree status. Use the per-task Bootstrap when
-the approved source and workspace match its supported layout. A failed,
-interrupted, or unprovable original capture requires STOP and retention of the
-original evidence.
-
-Review Makefile expansion, generated includes, version stamping, downloads, and
-implicit Git before tool preparation. Explicitly admit the expected writes and
-every Git invocation before executing a reviewed command. Prefer a separately
-verified locked-version download for standalone tools. Finish with both formal
-Preservation END and an independent checkout END.
-
-## Private PostgreSQL smoke tests
-
-For Codex private PostgreSQL validation, use the accepted version of
-[the PostgreSQL test runner](docs/private-postgresql-smoke.md). Ordinary
-business tasks use the runner's connection and lifecycle implementation. When
-a new test requires a capability outside the supported suites, submit the
-smallest needed runner extension for review before using it.
+- Work on the approved branch and base in an independently writable checkout.
+  Keep official checkouts, other tasks, archives and credentials outside its
+  write scope. See the [workspace guide](docs/isolated-workspace-initialization.md).
+- Implement the authorized change, obtain independent review and run the
+  applicable non-modifying checks. Recheck affected results and obtain
+  incremental review for substantive revisions.
+- Use normal Git within the task checkout. Stage reviewed paths, verify the
+  resulting commit and tree, and push or open a Draft only as authorized.
+  Verify the remote candidate. The Owner controls Ready and merge after
+  Coordinator acceptance and applicable Hosted CI.
+- Use the approved [private PostgreSQL runner](docs/private-postgresql-smoke.md)
+  for authorized database tests. Keep secret material and private evidence out
+  of commits, public PRs and logs.
+- At closure, retain essential review, validation, identity and incident
+  evidence. Clean up authorized task-owned resources after checking consumers.
+  Stop for unauthorized access or changes, material identity differences,
+  missing required evidence or actual security risks. Preserve the evidence
+  and obtain disposition before recovery.
