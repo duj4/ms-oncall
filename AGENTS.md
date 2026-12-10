@@ -6,9 +6,9 @@ workspace `AGENTS.md`. Use the Project Engineering Workflow
 once the Owner confirms its effective conditions. Until then, follow the
 effective workspace policy.
 
-- Preserve the GoAlert module and import paths, upstream compatibility, tenant
-  boundaries and the Core/Gateway data boundary. Keep credentials and private
-  evidence out of commits, public PRs and logs.
+- Preserve the GoAlert module and import paths, tenant boundaries and the
+  Core/Gateway data boundary. Keep credentials and private evidence out of
+  commits, public PRs and logs.
 - For applicable local validation, use the pinned Bun and the same
   non-modifying entry points as [Node CI](.github/workflows/main.yml).
   Run `bun run lint:eslint`, `bun run lint:stylelint` and `bun run check` as
