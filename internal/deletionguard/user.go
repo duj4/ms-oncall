@@ -110,7 +110,6 @@ func (r *stableReader) lockUserClosure(ids []string) error {
  EXISTS(SELECT FROM public.user_verification_codes WHERE contact_method_id=ANY($2::uuid[])) OR
  EXISTS(SELECT FROM public.alert_status_subscriptions WHERE contact_method_id=ANY($2::uuid[])) OR
  EXISTS(SELECT FROM public.user_calendar_subscriptions WHERE user_id=ANY($1::uuid[])) OR
- EXISTS(SELECT FROM public.user_slack_data WHERE id=ANY($1::uuid[])) OR
  EXISTS(SELECT FROM public.gql_api_keys WHERE created_by=ANY($1::uuid[]) OR updated_by=ANY($1::uuid[]) OR deleted_by=ANY($1::uuid[])) OR
  EXISTS(SELECT FROM public.users WHERE alert_status_log_contact_method_id=ANY($2::uuid[]) AND NOT(id=ANY($1::uuid[])))`, pq.Array(ids), pq.Array(cmIDs)).Scan(&unsupported); err != nil || unsupported {
 		return unavailable()

@@ -120,18 +120,14 @@ func (r *stableReader) lockServiceClosure(roots [][]string) error {
 	if err != nil {
 		return err
 	}
-	// Messages and Signals have WARNING deletion policy, but the frozen D09
+	// Messages have WARNING deletion policy, but the frozen D09
 	// Service envelope cannot record their effects. Preserve them until a new
 	// audit contract is approved; never delete them as generic owned children.
 	messages, err := r.lockChildren(`SELECT id::text FROM public.outgoing_messages WHERE service_id=ANY($1::uuid[]) OR alert_id=ANY($2::bigint[]) OR cycle_id=ANY($3::uuid[]) ORDER BY id LIMIT 10001`, pq.Array(ids), pq.Array(aids), pq.Array(column(cycles, 0)))
 	if err != nil {
 		return err
 	}
-	signals, err := r.lockChildren(`SELECT id::text FROM public.pending_signals WHERE service_id=ANY($1::uuid[]) ORDER BY id LIMIT 10001`, pq.Array(ids))
-	if err != nil {
-		return err
-	}
-	if len(messages) != 0 || len(signals) != 0 {
+	if len(messages) != 0 {
 		return unavailable()
 	}
 	// Historical status bundles lack an FK. The only current manager writing

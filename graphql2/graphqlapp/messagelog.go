@@ -116,7 +116,7 @@ func msgTypeFriendlyName(msgType gadb.EnumOutgoingMessagesType) string {
 	case gadb.EnumOutgoingMessagesTypeScheduleOnCallNotification:
 		return "On-Call Notification"
 	case gadb.EnumOutgoingMessagesTypeSignalMessage:
-		return "Signal Message"
+		return "Signal Message (retired)"
 	case gadb.EnumOutgoingMessagesTypeAlertStatusUpdateBundle:
 		return "Status Bundle" // deprecated
 	case gadb.EnumOutgoingMessagesTypeTestNotification:

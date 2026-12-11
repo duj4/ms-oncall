@@ -12,9 +12,9 @@ func TestSMTPAlerts(t *testing.T) {
 	t.Parallel()
 
 	sql := `
-	insert into users (id, name, email) 
+	insert into users (id, name, email, role)
 	values 
-		({{uuid "user"}}, 'bob', 'joe');
+		({{uuid "user"}}, 'bob', 'joe', 'user');
 	insert into user_contact_methods (id, user_id, name, type, value) 
 	values
 		({{uuid "cm1"}}, {{uuid "user"}}, 'personal', 'SMS', {{phone "1"}});
@@ -41,7 +41,7 @@ func TestSMTPAlerts(t *testing.T) {
 	values
 		({{uuid "intkey"}}, 'email', {{uuid "sid"}}, 'intkey');
 `
-	h := harness.NewHarness(t, sql, "ms-oncall-resource-root-organization-ownership-persistence-v1")
+	h := harness.NewHarness(t, sql, "")
 	defer h.Close()
 
 	h.SendMail("foo@example.com", h.UUID("intkey")+"@"+h.Config().EmailIngressDomain(), "test alert", "details")

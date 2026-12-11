@@ -17,12 +17,13 @@ import (
 // TestOnCallNotify will validate that on-change notifications are sent for schedules.
 func TestOnCallNotify(t *testing.T) {
 	t.Parallel()
+	baseURL, messages := recordedWebhookChannels(t, "/test1", "/test2")
 
 	sql := `
-	insert into users (id, name, email)
+	insert into users (id, name, email, role)
 	values
-		({{uuid "uid"}}, 'bob', 'bob@example.com'),
-		({{uuid "uid2"}}, 'joe', 'joe@example.com');
+		({{uuid "uid"}}, 'bob', 'bob@example.com', 'user'),
+		({{uuid "uid2"}}, 'joe', 'joe@example.com', 'user');
 
 	insert into schedules (id, name, time_zone, organization_id)
 	values
@@ -34,18 +35,18 @@ func TestOnCallNotify(t *testing.T) {
 
 	insert into notification_channels (id, type, name, value)
 	values
-		({{uuid "chan1"}}, 'SLACK', '#test1', {{slackChannelID "test1"}}),
-		({{uuid "chan2"}}, 'SLACK', '#test2', {{slackChannelID "test2"}});
+		({{uuid "chan1"}}, 'WEBHOOK', '#test1', '` + baseURL + `/test1'),
+		({{uuid "chan2"}}, 'WEBHOOK', '#test2', '` + baseURL + `/test2');
 
 	insert into schedule_data (schedule_id, data)
 	values
-		({{uuid "sid"}}, '{"V1":{"OnCallNotificationRules": [{"ChannelID": {{uuidJSON "chan1"}} }, {"ChannelID": {{uuidJSON "chan2"}} }]}}');
+		({{uuid "sid"}}, ('{"V1":{"TemporarySchedules":null,"OnCallNotificationRules": [{"ID":"' || {{uuid "sid"}} || ':0", "ChannelID": {{uuidJSON "chan1"}} }, {"ID":"' || {{uuid "sid"}} || ':1", "ChannelID": {{uuidJSON "chan2"}} }]}}')::jsonb);
 `
 	h := harness.NewHarness(t, sql, "ms-oncall-resource-root-organization-ownership-persistence-v1")
 	defer h.Close()
 
-	h.Slack().Channel("test1").ExpectMessage("on-call", "testschedule", "bob")
-	h.Slack().Channel("test2").ExpectMessage("on-call", "testschedule", "bob")
+	expectWebhookOnCall(t, messages["/test1"], "testschedule", "bob")
+	expectWebhookOnCall(t, messages["/test2"], "testschedule", "bob")
 
 	h.FastForward(time.Hour)
 
@@ -58,6 +59,6 @@ func TestOnCallNotify(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	h.Slack().Channel("test1").ExpectMessage("on-call", "testschedule", "bob", "joe")
-	h.Slack().Channel("test2").ExpectMessage("on-call", "testschedule", "bob", "joe")
+	expectWebhookOnCall(t, messages["/test1"], "testschedule", "bob", "joe")
+	expectWebhookOnCall(t, messages["/test2"], "testschedule", "bob", "joe")
 }

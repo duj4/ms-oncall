@@ -353,7 +353,6 @@ Migration: %s (#%d)
 			serviceList := []service{
 				{name: "Twilio", baseUrl: "https://api.twilio.com/2010-04-01"},
 				{name: "Mailgun", baseUrl: "https://api.mailgun.net/v3"},
-				{name: "Slack", baseUrl: "https://slack.com/api/api.test"},
 			}
 
 			if cfg.OIDC.Enable {
@@ -757,7 +756,6 @@ func getConfig(ctx context.Context) (Config, error) {
 
 		HTTPPrefix: viper.GetString("http-prefix"),
 
-		SlackBaseURL:  viper.GetString("slack-base-url"),
 		TwilioBaseURL: viper.GetString("twilio-base-url"),
 
 		DBURL:     viper.GetString("db-url"),
@@ -796,8 +794,8 @@ func getConfig(ctx context.Context) (Config, error) {
 		s = strings.Split(s[0], ",")
 	}
 	for _, f := range s {
-		if f == "univ-keys" {
-			return cfg, errors.New("experimental flag univ-keys has been retired")
+		if f == "univ-keys" || f == "signals" {
+			return cfg, errors.Errorf("experimental flag %s has been retired", f)
 		}
 		if strict && expflag.Description(expflag.Flag(f)) == "" {
 			return cfg, errors.Errorf("unknown experimental flag: %s", f)
@@ -910,7 +908,6 @@ func init() {
 	RootCmd.Flags().String("github-base-url", "", "Base URL for GitHub auth and API calls.")
 
 	RootCmd.Flags().String("twilio-base-url", def.TwilioBaseURL, "Override the Twilio API URL.")
-	RootCmd.Flags().String("slack-base-url", def.SlackBaseURL, "Override the Slack base URL.")
 
 	RootCmd.Flags().String("region-name", def.RegionName, "Name of region for message processing (case sensitive). Only one instance per-region-name will process outgoing messages.")
 

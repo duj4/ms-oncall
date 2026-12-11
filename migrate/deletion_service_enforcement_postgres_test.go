@@ -204,14 +204,12 @@ func TestPostgresDeletionEnforcementServiceUnsupported(t *testing.T) {
 	ctx, _, db := boundedAuditDB(t, len(Names()))
 	ctx = permission.SystemContext(ctx, "ServiceProfileTest")
 	app := enforcementApp(t, ctx, db)
-	for _, shape := range []string{"signal", "pending_message", "historical_message", "label", "external_status_bundle"} {
+	for _, shape := range []string{"pending_message", "historical_message", "label", "external_status_bundle"} {
 		t.Run(shape, func(t *testing.T) {
 			f, good := newServiceProfileFixture(t, ctx, db), newServiceProfileFixture(t, ctx, db)
 			channel := uuid.New()
 			enforcementExec(t, ctx, db, `INSERT INTO notification_channels(id,name,type,value,dest) VALUES($1,($1::uuid)::text,'WEBHOOK',($1::uuid)::text,jsonb_build_object('type','synthetic','id',($1::uuid)::text))`, channel)
 			switch shape {
-			case "signal":
-				enforcementExec(t, ctx, db, `INSERT INTO pending_signals(service_id,dest_id,params) VALUES($1,$2,'{}')`, f.service, channel)
 			case "pending_message":
 				enforcementExec(t, ctx, db, `INSERT INTO outgoing_messages(service_id,channel_id,message_type) VALUES($1,$2,'test_notification')`, f.service, channel)
 			case "historical_message":
@@ -620,7 +618,6 @@ func serviceProfileRelatedWrites(t *testing.T, ctx context.Context, db *sql.DB, 
 		sqlWrite("execution_delete", `DELETE FROM escalation_policy_state WHERE id=$1`, state),
 		sqlWrite("alert_metadata", `INSERT INTO alert_data(alert_id,metadata) VALUES($1,'{}')`, aid),
 		sqlWrite("alert_subscription", `INSERT INTO alert_status_subscriptions(alert_id,channel_id,last_alert_status) VALUES($1,$2,'closed')`, aid, channel),
-		sqlWrite("signal_insert", `INSERT INTO pending_signals(service_id,dest_id,params) VALUES($1,$2,'{}')`, f.service, channel),
 		sqlWrite("message_insert", `INSERT INTO outgoing_messages(service_id,channel_id,message_type) VALUES($1,$2,'test_notification')`, f.service, channel),
 		{"log_alert", func(c context.Context, tx *sql.Tx) error {
 			return gadb.New(tx).AlertLog_InsertMany(c, gadb.AlertLog_InsertManyParams{AlertIds: []int64{aid}, Event: gadb.EnumAlertLogEventClosed, Message: "synthetic"})
@@ -693,8 +690,8 @@ func TestPostgresDeletionEnforcementServiceWriterFirst(t *testing.T) {
 			enforceCode(t, err, ds.DeletionUnavailable)
 			require.NoError(t, tx.Rollback())
 			require.NoError(t, writer.Commit())
-			// Unsupported Config/Message/Signal remain unavailable after commit.
-			if w.name == "message_insert" || w.name == "signal_insert" {
+			// Unsupported Config/Message remain unavailable after commit.
+			if w.name == "message_insert" {
 				return
 			}
 			fresh := serviceProfileVersion(t, ctx, db, f.service)

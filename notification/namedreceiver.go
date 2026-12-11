@@ -3,7 +3,6 @@ package notification
 import (
 	"context"
 
-	"github.com/target/goalert/auth/authlink"
 	"github.com/target/goalert/gadb"
 )
 
@@ -28,11 +27,6 @@ func (nr *namedReceiver) SetMessageStatus(ctx context.Context, externalID string
 	return nr.r.SetSendResult(ctx, res)
 }
 
-// AuthLinkURL calls the underlying AuthLinkURL method.
-func (nr *namedReceiver) AuthLinkURL(ctx context.Context, providerID, subjectID string, meta authlink.Metadata) (string, error) {
-	return nr.r.AuthLinkURL(ctx, providerID, subjectID, meta)
-}
-
 // Start implements the Receiver interface by calling the underlying Receiver.Start method.
 func (nr *namedReceiver) Start(ctx context.Context, d gadb.DestV1) error {
 	metricRecvTotal.WithLabelValues(d.Type, "START")
@@ -49,10 +43,4 @@ func (nr *namedReceiver) Stop(ctx context.Context, d gadb.DestV1) error {
 func (nr *namedReceiver) Receive(ctx context.Context, callbackID string, result Result) error {
 	metricRecvTotal.WithLabelValues(nr.destType, result.String())
 	return nr.r.Receive(ctx, callbackID, result)
-}
-
-// Receive implements the Receiver interface by calling the underlying Receiver.ReceiveSubject method.
-func (nr *namedReceiver) ReceiveSubject(ctx context.Context, providerID, subjectID, callbackID string, result Result) error {
-	metricRecvTotal.WithLabelValues(nr.destType, result.String())
-	return nr.r.ReceiveSubject(ctx, providerID, subjectID, callbackID, result)
 }

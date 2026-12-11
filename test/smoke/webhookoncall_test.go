@@ -54,10 +54,10 @@ func TestWebhookOnCallNotification(t *testing.T) {
 	defer ts.Close()
 
 	sql := `
-	insert into users (id, name, email) 
-	values 
-		({{uuid "user"}}, 'bob', 'joe');
-	
+	insert into users (id, name, email, role)
+	values
+		({{uuid "user"}}, 'bob', 'joe', 'user');
+
 	insert into schedules (id, name, time_zone, organization_id)
 	values
 		({{uuid "sid"}}, 'testschedule', 'UTC', {{smokeOrganizationID}});
@@ -65,14 +65,14 @@ func TestWebhookOnCallNotification(t *testing.T) {
 	insert into schedule_rules (id, schedule_id, sunday, monday, tuesday, wednesday, thursday, friday, saturday, start_time, end_time, tgt_user_id)
 	values
 		({{uuid "ruleID"}}, {{uuid "sid"}}, true, true, true, true, true, true, true, '00:00:00', '00:00:00', {{uuid "user"}});
-	
+
 	insert into notification_channels (id, type, name, value)
 	values
 		({{uuid "webhook"}}, 'WEBHOOK', 'url', '` + ts.URL + `');
 
 	insert into schedule_data (schedule_id, data)
 	values
-		({{uuid "sid"}}, '{"V1":{"OnCallNotificationRules": [{"ChannelID": {{uuidJSON "webhook"}}, "Time": "00:00" }]}}');
+		({{uuid "sid"}}, ('{"V1":{"TemporarySchedules":null,"OnCallNotificationRules": [{"ID":"' || {{uuid "sid"}} || ':0", "ChannelID": {{uuidJSON "webhook"}}, "Time": "00:00" }]}}')::jsonb);
 	`
 
 	h := harness.NewHarness(t, sql, "ms-oncall-resource-root-organization-ownership-persistence-v1")

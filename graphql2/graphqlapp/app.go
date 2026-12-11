@@ -37,7 +37,6 @@ import (
 	"github.com/target/goalert/notice"
 	"github.com/target/goalert/notification"
 	"github.com/target/goalert/notification/nfydest"
-	"github.com/target/goalert/notification/slack"
 	"github.com/target/goalert/notification/twilio"
 	"github.com/target/goalert/notificationchannel"
 	"github.com/target/goalert/oncall"
@@ -92,7 +91,6 @@ type App struct {
 	OverrideStore     *override.Store
 	ConfigStore       *config.Store
 	LimitStore        *limit.Store
-	SlackStore        *slack.ChannelSender
 	HeartbeatStore    *heartbeat.Store
 	NoticeStore       *notice.Store
 	APIKeyStore       *apikey.Store

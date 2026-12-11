@@ -19,7 +19,6 @@ import (
 	"time"
 
 	"github.com/target/goalert/auth"
-	"github.com/target/goalert/devtools/mockslack"
 	"github.com/target/goalert/devtools/mocktwilio"
 )
 
@@ -64,12 +63,6 @@ func TestHarnessProviderDiagnostics(t *testing.T) {
 		{"email-mismatch", "timeout waiting for email; unread messages: 1", 1},
 		{"mailpit-no-headers", "mailpit request failed: timed out", 1},
 		{"mailpit-stalled-body", "failed to read mailpit response: timed out", 1},
-		{"slack-match", "matched Slack message", 0},
-		{"slack-mismatch", "Slack message does not contain expected text", 1},
-		{"slack-reverse", "Slack message contains disallowed text", 1},
-		{"slack-action", "found Slack action", 0},
-		{"slack-action-missing", "expected Slack action was absent", 1},
-		{"slack-action-transport", "perform Slack action: failed", 1},
 		{"twilio-sms", "received Twilio SMS", 0},
 		{"twilio-sms-mismatch", "Twilio: timeout waiting for SMS", 1},
 		{"twilio-sms-error", "send Twilio SMS: failed", 1},
@@ -154,8 +147,6 @@ func runProviderProbe(t *testing.T, mode string) {
 	switch {
 	case strings.HasPrefix(mode, "email-") || strings.HasPrefix(mode, "mailpit-"):
 		probeMailpit(t, mode)
-	case strings.HasPrefix(mode, "slack-"):
-		probeSlack(t, mode)
 	case strings.HasPrefix(mode, "twilio-"):
 		probeTwilio(t, mode)
 	case strings.HasPrefix(mode, "graphql-"):
@@ -228,55 +219,6 @@ func probeMailpit(t *testing.T, mode string) {
 	default:
 	}
 	t.Error("mailpit expected mark-read operation missing")
-}
-
-func probeSlack(t *testing.T, mode string) {
-	t.Helper()
-	h := &Harness{t: t}
-	h.initSlack()
-	defer h.slackS.Close()
-	defer h.cancelSlackHTTP()
-	action := mockslack.Action{Text: fixtureSecret + "action", URL: "http://" + fixtureSecret + "host.invalid"}
-	msg := &slackMessage{h: h, Message: mockslack.Message{Text: fixtureSecret + "slack_body", Actions: []mockslack.Action{action}}}
-	switch mode {
-	case "slack-mismatch":
-		msg.AssertText(fixtureSecret + "expected_slack")
-	case "slack-reverse":
-		msg.AssertNotText(fixtureSecret + "slack_body")
-	case "slack-action":
-		msg.AssertActions(action.Text)
-		if msg.Action(action.Text).URL() != action.URL {
-			t.Fatal("Slack action URL changed")
-		}
-	case "slack-action-missing":
-		msg.Action(fixtureSecret + "missing_action")
-	case "slack-action-transport":
-		h.slack.SetActionURL(h.slackApp.ClientID, "http://["+fixtureSecret+"invalid")
-		msg.Actions[0].AppID = h.slackApp.ClientID
-		msg.Action(action.Text).Click()
-	default:
-		msg.AssertText(fixtureSecret + "slack_body")
-		msg.AssertNotText(fixtureSecret + "absent")
-		channel := h.slack.Channel("synthetic").(*slackChannel)
-		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
-		defer cancel()
-		data := url.Values{"channel": {channel.id}, "text": {msg.Text}}
-		req, err := http.NewRequestWithContext(ctx, http.MethodPost, h.slackS.URL+"/api/chat.postMessage", strings.NewReader(data.Encode()))
-		if err != nil {
-			t.Fatal("construct Slack probe request")
-		}
-		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-		req.Header.Set("Authorization", "Bearer "+h.slackApp.AccessToken)
-		resp, err := http.DefaultClient.Do(req)
-		if err != nil {
-			t.Fatal("send Slack probe request")
-		}
-		resp.Body.Close()
-		match := channel.takeMatchingMessage(func(mockslack.Message) bool { return true }, []string{msg.Text})
-		if match == nil || len(h.slack.Messages(channel.id)) != 0 {
-			t.Fatal("Slack matching or removal failed")
-		}
-	}
 }
 
 func probeTwilio(t *testing.T, mode string) {

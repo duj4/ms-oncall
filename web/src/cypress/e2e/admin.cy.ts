@@ -172,31 +172,6 @@ function testAdmin(): void {
       cy.get('input[name="Auth.RefererURLs-2"]').should('have.value', domain3)
       cy.get('input[name="Auth.RefererURLs-new-item"]').should('have.value', '')
     })
-
-    it('should generate a slack manifest', () => {
-      const publicURL = cfg.General.PublicURL
-      cy.get('[id="accordion-Slack"]').click()
-      cy.get('button').contains('App Manifest').click()
-      cy.dialogTitle('App Manifest')
-
-      // verify data integrity from pulled values
-      cy.dialogContains("name: 'GoAlert'")
-      cy.dialogContains(
-        `request_url: '${publicURL}/api/v2/slack/message-action'`,
-      )
-      cy.dialogContains(
-        `message_menu_options_url: '${publicURL}/api/v2/slack/menu-options'`,
-      )
-      cy.dialogContains(
-        `'${publicURL}/api/v2/identity/providers/oidc/callback'`,
-      )
-      cy.dialogContains("display_name: 'GoAlert'")
-
-      // verify button routing to slack config page
-      cy.get('[data-cy="configure-in-slack"]')
-        .should('have.attr', 'href')
-        .and('contain', 'https://api.slack.com/apps?new_app=1&manifest_yaml=')
-    })
   })
 
   describe('Admin Alert Count Page', () => {

@@ -76,8 +76,6 @@ func (app *App) startup(ctx, runCtx context.Context) error {
 	app.initStartup(
 		ctx, "Startup.Twilio", app.initTwilio)
 
-	app.initStartup(ctx, "Startup.Slack", app.initSlack)
-
 	app.initStartup(ctx, "Startup.Engine", app.initEngine)
 	app.initStartup(ctx, "Startup.Auth", app.initAuth)
 	app.initStartup(ctx, "Startup.GraphQL", app.initGraphQL)
@@ -97,9 +95,6 @@ func (app *App) startup(ctx, runCtx context.Context) error {
 	app.DestRegistry.RegisterProvider(ctx, app.ScheduleStore)
 	app.DestRegistry.RegisterProvider(ctx, app.UserStore)
 	app.DestRegistry.RegisterProvider(ctx, app.RotationStore)
-	app.DestRegistry.RegisterProvider(ctx, app.slackChan)
-	app.DestRegistry.RegisterProvider(ctx, app.slackChan.DMSender())
-	app.DestRegistry.RegisterProvider(ctx, app.slackChan.UserGroupSender())
 	app.DestRegistry.RegisterProvider(ctx, webhook.NewSender(ctx, app.httpClient))
 	if app.cfg.StubNotifiers {
 		app.DestRegistry.StubNotifiers()

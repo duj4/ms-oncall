@@ -68,7 +68,6 @@ func newDeletionFixture(t *testing.T, ctx context.Context, db *sql.DB) deletionF
 	exec(`INSERT INTO notification_policy_cycles(user_id,alert_id) VALUES($1,$2)`, f.user, acknowledged)
 	exec(`INSERT INTO outgoing_messages(id,user_id,contact_method_id,service_id,schedule_id,escalation_policy_id,alert_id,message_type) VALUES($1,$2,$3,$4,$5,$6,$7,'test_notification')`, uuid.New(), f.user, f.cm, f.service, f.schedule, f.policy, f.closed)
 	exec(`INSERT INTO notification_channels(id,name,type,value,dest) VALUES($1,($1::uuid)::text,'WEBHOOK',($1::uuid)::text,jsonb_build_object('type','synthetic','id',($1::uuid)::text))`, f.channel)
-	exec(`INSERT INTO pending_signals(service_id,dest_id,params) VALUES($1,$2,'{"private":"SYNTHETIC_PRIVATE_SIGNAL"}')`, f.service, f.channel)
 	exec(`INSERT INTO user_favorites(user_id,tgt_rotation_id) VALUES($1,$2)`, f.actor, f.rotation)
 	exec(`INSERT INTO schedule_on_call_users(schedule_id,user_id,start_time) VALUES($1,$2,$3)`, f.schedule, f.user, f.now.Add(-time.Hour))
 	exec(`INSERT INTO ep_step_on_call_users(ep_step_id,user_id,start_time) VALUES($1,$2,$3)`, f.step, f.user, f.now.Add(-time.Hour))
@@ -217,7 +216,7 @@ func TestPostgresDeletionCollectorsRootGraphs(t *testing.T) {
 			}
 			raw, err := json.Marshal(result)
 			require.NoError(t, err)
-			for _, private := range []string{f.key.String(), f.session.String(), "SYNTHETIC_PRIVATE_ALERT", "SYNTHETIC_PRIVATE_SIGNAL", "SYNTHETIC_NOT_A_REAL_PASSWORD_HASH"} {
+			for _, private := range []string{f.key.String(), f.session.String(), "SYNTHETIC_PRIVATE_ALERT", "SYNTHETIC_NOT_A_REAL_PASSWORD_HASH"} {
 				require.NotContains(t, string(raw), private)
 			}
 		})

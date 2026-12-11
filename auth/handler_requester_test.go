@@ -550,10 +550,10 @@ func TestWrapHandlerClearsInheritedRequesterBeforeAuthenticationBranches(t *test
 			},
 		},
 		{
-			name:        "Slack bypass",
+			name:        "retired callback checks session instead of bypassing auth",
 			path:        "/api/v2/slack/events",
-			present:     true,
-			wantLookups: 0,
+			present:     false,
+			wantLookups: 1,
 			cookie: func(t *testing.T, sessionKeyring *requesterTestKeyring) string {
 				return signedRequesterTestToken(t, sessionKeyring, authtoken.Token{Version: 1, Type: authtoken.TypeSession, ID: oldSessionID})
 			},

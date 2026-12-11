@@ -18,7 +18,6 @@ import (
 	"github.com/target/goalert/label"
 	"github.com/target/goalert/limit"
 	"github.com/target/goalert/notification"
-	"github.com/target/goalert/notification/slack"
 	"github.com/target/goalert/override"
 	"github.com/target/goalert/schedule"
 	"github.com/target/goalert/schedule/rotation"
@@ -284,8 +283,6 @@ type CreateUserContactMethodInput struct {
 	Value                   *string                          `json:"value,omitempty"`
 	NewUserNotificationRule *CreateUserNotificationRuleInput `json:"newUserNotificationRule,omitempty"`
 	// If true, this contact method will receive status updates.
-	//
-	// Note: Some contact method types, like Slack, will always receive status updates and this value is ignored.
 	EnableStatusUpdates *bool `json:"enableStatusUpdates,omitempty"`
 	// If true, this contact method will be private and only visible to the user.
 	Private *bool `json:"private,omitempty"`
@@ -925,12 +922,6 @@ type SendContactMethodVerificationInput struct {
 	ContactMethodID string `json:"contactMethodID"`
 }
 
-type SendSignalInput struct {
-	Dest      *gadb.DestV1      `json:"dest"`
-	ServiceID string            `json:"serviceID"`
-	Params    map[string]string `json:"params,omitempty"`
-}
-
 type ServiceAlertStatsOptions struct {
 	Start     *time.Time         `json:"start,omitempty"`
 	End       *time.Time         `json:"end,omitempty"`
@@ -986,30 +977,6 @@ type SetTemporaryScheduleInput struct {
 	End          time.Time                        `json:"end"`
 	Shifts       []schedule.FixedShift            `json:"shifts"`
 	Confirmation *DeletionSafetyConfirmationInput `json:"confirmation,omitempty"`
-}
-
-type SlackChannelConnection struct {
-	Nodes    []slack.Channel `json:"nodes"`
-	PageInfo *PageInfo       `json:"pageInfo"`
-}
-
-type SlackChannelSearchOptions struct {
-	First  *int     `json:"first,omitempty"`
-	After  *string  `json:"after,omitempty"`
-	Search *string  `json:"search,omitempty"`
-	Omit   []string `json:"omit,omitempty"`
-}
-
-type SlackUserGroupConnection struct {
-	Nodes    []slack.UserGroup `json:"nodes"`
-	PageInfo *PageInfo         `json:"pageInfo"`
-}
-
-type SlackUserGroupSearchOptions struct {
-	First  *int     `json:"first,omitempty"`
-	After  *string  `json:"after,omitempty"`
-	Search *string  `json:"search,omitempty"`
-	Omit   []string `json:"omit,omitempty"`
 }
 
 type StringConnection struct {
@@ -1169,8 +1136,6 @@ type UpdateUserContactMethodInput struct {
 	Name  *string `json:"name,omitempty"`
 	Value *string `json:"value,omitempty"`
 	// If true, this contact method will receive status updates.
-	//
-	// Note: Some contact method types, like Slack, will always receive status updates and this value is ignored.
 	EnableStatusUpdates *bool `json:"enableStatusUpdates,omitempty"`
 	// If true, this contact method will be private and only visible to the user.
 	Private *bool `json:"private,omitempty"`

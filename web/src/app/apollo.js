@@ -104,7 +104,6 @@ const simpleCacheTypes = [
   'escalationPolicy',
   'service',
   'user',
-  'slackChannel',
   'phoneNumberInfo',
 ]
 

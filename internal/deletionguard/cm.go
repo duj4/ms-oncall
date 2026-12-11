@@ -32,7 +32,7 @@ func mergeIDs(sets ...[]string) []string {
 
 type cmClosure struct {
 	alerts, statusUsers []string
-	messages, signals   [][]string
+	messages            [][]string
 }
 
 // Parents already have UPDATE locks. Immediate FK writers cannot enter these
@@ -110,10 +110,6 @@ func (r *stableReader) lockCMClosure(ids []string, owners map[string]string, nrs
 	if err = r.tx.QueryRowContext(r.ctx, `SELECT EXISTS(SELECT FROM public.outgoing_messages WHERE last_status='bundled' AND status_details=ANY($1::text[]))`, pq.Array(column(c.messages, 0))).Scan(&incomingBundle); err != nil || incomingBundle {
 		return c, unavailable()
 	}
-	c.signals, err = r.lockChildren(`SELECT id::text,service_id::text,dest_id::text,message_id::text FROM public.pending_signals WHERE message_id=ANY($1::uuid[]) ORDER BY id LIMIT 10001`, pq.Array(column(c.messages, 0)))
-	if err != nil {
-		return c, err
-	}
 	if _, err = r.lockChildren(`SELECT id::text,message_id::text FROM public.message_status_history WHERE message_id=ANY($1::uuid[]) ORDER BY id LIMIT 10001`, pq.Array(column(c.messages, 0))); err != nil {
 		return c, err
 	}
@@ -138,7 +134,7 @@ func (r *stableReader) lockCMReferences(c cmClosure, cycles, alerts [][]string) 
 		}
 	}
 	// Alerts are retained. Their service parent and every scope-producing
-	// message/signal reference must be stable before final Collector validation.
+	// message reference must be stable before final Collector validation.
 	alertParents, err := r.read(`SELECT id::text,service_id::text FROM public.alerts WHERE id=ANY($1::bigint[]) ORDER BY id LIMIT 10001`, pq.Array(column(alerts, 0)))
 	if err != nil || !slices.Equal(column(alertParents, 0), column(alerts, 0)) {
 		return unavailable()
@@ -147,10 +143,9 @@ func (r *stableReader) lockCMReferences(c cmClosure, cycles, alerts [][]string) 
 		query string
 		ids   []string
 	}{
-		{`SELECT id::text FROM public.services WHERE id=ANY($1::uuid[]) ORDER BY id LIMIT 10001 FOR SHARE NOWAIT`, mergeIDs(column(alertParents, 1), column(c.messages, 7), column(c.signals, 1))},
+		{`SELECT id::text FROM public.services WHERE id=ANY($1::uuid[]) ORDER BY id LIMIT 10001 FOR SHARE NOWAIT`, mergeIDs(column(alertParents, 1), column(c.messages, 7))},
 		{`SELECT id::text FROM public.schedules WHERE id=ANY($1::uuid[]) ORDER BY id LIMIT 10001 FOR SHARE NOWAIT`, mergeIDs(column(c.messages, 8))},
 		{`SELECT id::text FROM public.escalation_policies WHERE id=ANY($1::uuid[]) ORDER BY id LIMIT 10001 FOR SHARE NOWAIT`, mergeIDs(column(c.messages, 9))},
-		{`SELECT id::text FROM public.notification_channels WHERE id=ANY($1::uuid[]) ORDER BY id LIMIT 10001 FOR SHARE NOWAIT`, mergeIDs(column(c.signals, 2))},
 	} {
 		rows, err := r.read(set.query, pq.Array(set.ids))
 		if err != nil || !slices.Equal(column(rows, 0), set.ids) {

@@ -120,14 +120,13 @@ func TestPostgresDeletionEnforcementCMRelationships(t *testing.T) {
 	enforcementExec(t, ctx, db, `INSERT INTO outgoing_messages(id,user_id,contact_method_id,user_verification_code_id,message_type) VALUES($1,$2,$3,$4,'verification_message')`, msg, f.user, f.cm, code)
 	enforcementExec(t, ctx, db, `INSERT INTO alert_status_subscriptions(contact_method_id,alert_id,last_alert_status) VALUES($1,$2,'triggered')`, f.cm, f.active)
 	enforcementExec(t, ctx, db, `UPDATE users SET alert_status_log_contact_method_id=$2 WHERE id=$1`, f.user, f.cm)
-	enforcementExec(t, ctx, db, `INSERT INTO pending_signals(service_id,dest_id,message_id,params) VALUES($1,$2,$3,'{}')`, f.service, f.channel, msg)
 	facts, err := collectDeletion(t, ctx, db, cmRoot(f.cm), collector.Limits{})
 	require.NoError(t, err)
 	rels := map[ds.RelationshipKind]bool{}
 	for _, d := range facts.Collection.Dependencies {
 		rels[d.Relationship] = true
 	}
-	for _, r := range []ds.RelationshipKind{ds.RelationshipVerification, ds.RelationshipOutgoingMessage, ds.RelationshipMessageStatus, ds.RelationshipContactSubscription, ds.RelationshipContactAuthSubject, ds.RelationshipStatusContact, ds.RelationshipPendingSignal} {
+	for _, r := range []ds.RelationshipKind{ds.RelationshipVerification, ds.RelationshipOutgoingMessage, ds.RelationshipMessageStatus, ds.RelationshipContactSubscription, ds.RelationshipContactAuthSubject, ds.RelationshipStatusContact} {
 		require.True(t, rels[r], "relationship %v", r)
 	}
 	confirm := enforcementPreview(t, ctx, app, graphql2.DeletionResourceInput{Type: graphql2.DeletionTargetTypeContactMethod, ID: f.cm.String()})
@@ -137,7 +136,6 @@ func TestPostgresDeletionEnforcementCMRelationships(t *testing.T) {
 	for _, q := range []string{`SELECT count(*) FROM user_verification_codes WHERE contact_method_id=$1`, `SELECT count(*) FROM outgoing_messages WHERE contact_method_id=$1`, `SELECT count(*) FROM alert_status_subscriptions WHERE contact_method_id=$1`, `SELECT count(*) FROM auth_subjects WHERE cm_id=$1`, `SELECT count(*) FROM users WHERE alert_status_log_contact_method_id=$1`} {
 		require.Zero(t, enforcementCount(t, ctx, db, q, f.cm))
 	}
-	require.Zero(t, enforcementCount(t, ctx, db, `SELECT count(*) FROM pending_signals WHERE message_id=$1`, msg))
 	require.Zero(t, enforcementCount(t, ctx, db, `SELECT count(*) FROM message_status_history WHERE message_id=$1`, msg))
 	require.Equal(t, 3, enforcementCount(t, ctx, db, `SELECT count(*) FROM notification_policy_cycles WHERE user_id=$1`, f.user))
 	require.Equal(t, 1, enforcementCount(t, ctx, db, `SELECT count(*) FROM alerts WHERE id=$1 AND status='triggered'`, f.active))
@@ -257,8 +255,6 @@ func cmRelatedWrites(t *testing.T, ctx context.Context, db *sql.DB, f deletionFi
 	require.NoError(t, db.QueryRowContext(ctx, `SELECT id FROM auth_subjects WHERE cm_id=$1`, f.cm).Scan(&subject))
 	var history int64
 	require.NoError(t, db.QueryRowContext(ctx, `SELECT id FROM message_status_history WHERE message_id=$1 LIMIT 1`, msg).Scan(&history))
-	var signal int64
-	require.NoError(t, db.QueryRowContext(ctx, `INSERT INTO pending_signals(service_id,dest_id,message_id,params) VALUES($1,$2,$3,'{}') RETURNING id`, f.service, f.channel, msg).Scan(&signal))
 	return append(writes,
 		nrWrite{name: "new_owned_nr", query: `INSERT INTO user_notification_rules(user_id,contact_method_id,delay_minutes) VALUES($1,$2,19)`, args: []any{f.user, f.cm}},
 		nrWrite{name: "verification_upsert", query: `INSERT INTO user_verification_codes(id,contact_method_id,code,expires_at) VALUES($1,$2,123456,now()+'10 minutes'::interval) ON CONFLICT(contact_method_id) DO UPDATE SET sent=false,expires_at=excluded.expires_at`, args: []any{uuid.New(), f.cm}},
@@ -277,7 +273,6 @@ func cmRelatedWrites(t *testing.T, ctx context.Context, db *sql.DB, f deletionFi
 		nrWrite{name: "status_setting", query: `UPDATE users SET alert_status_log_contact_method_id=$2 WHERE id=$1`, args: []any{f.user, f.cm}},
 		nrWrite{name: "message_history", query: `DELETE FROM message_status_history WHERE id=$1`, args: []any{history}},
 		nrWrite{name: "new_history", query: `INSERT INTO message_status_history(message_id,status,status_details) VALUES($1,'pending','synthetic')`, args: []any{msg}},
-		nrWrite{name: "pending_signal", query: `DELETE FROM pending_signals WHERE id=$1`, args: []any{signal}},
 		nrWrite{name: "owner_scope", query: `UPDATE user_organization_assignments SET source_config_version='synthetic-changed' WHERE user_id=$1`, args: []any{f.user}},
 		nrWrite{name: "service_scope", query: `UPDATE services SET name=name WHERE id=$1`, args: []any{f.service}},
 		nrWrite{name: "schedule_scope", query: `UPDATE schedules SET name=name WHERE id=$1`, args: []any{f.schedule}},

@@ -51,7 +51,6 @@ const query = gql`
       isContactMethod
       isEPTarget
       isSchedOnCallNotify
-      isDynamicAction
 
       requiredFields {
         fieldID
@@ -63,14 +62,6 @@ const query = gql`
         inputType
         supportsSearch
         supportsValidation
-      }
-
-      dynamicParams {
-        paramID
-        label
-        hint
-        hintURL
-        defaultValue
       }
     }
   }
@@ -186,7 +177,6 @@ export function useConfig(): ConfigData {
 //
 // Example:
 // ```js
-// const [mailgun, slack] = useConfigValue('Mailgun.Enable', 'Slack.Enable')
 // ```
 export function useConfigValue(...fields: ConfigID[]): Value[] {
   const config = useConfig()

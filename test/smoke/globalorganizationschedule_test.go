@@ -89,7 +89,7 @@ func TestGlobalOrganizationForeignNotificationPolicyBoundary(t *testing.T) {
 			}
 			require.Empty(t, r.Errors)
 			before = a12BusinessSnapshot(t, f)
-			for _, typ := range []string{"builtin-webhook", "builtin-slack-channel", "builtin-user"} {
+			for _, typ := range []string{"builtin-webhook", "builtin-user"} {
 				r = a12Call(t, f, "Foreign-destination-ownership-gap", actor, query, map[string]any{"input": map[string]any{"scheduleID": f.h.UUID("sched-b"), "rules": []any{map[string]any{"dest": map[string]any{"type": typ, "args": map[string]string{}}}}}})
 				require.NotEmpty(t, r.Errors)
 				require.Contains(t, string(r.Raw), "ownership policy is not defined")

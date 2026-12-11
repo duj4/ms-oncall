@@ -353,7 +353,7 @@ func TestUserSessionAuditSiblingDiagnostics(t *testing.T) {
 	id, _ := usSession(t, h, h.UUID("om"))
 	sensitive := strings.Replace(usQuery(id), "mutation{", "", 1)
 	sensitive = strings.TrimSuffix(sensitive, "}")
-	sibling := `SYNTHETIC_SESSION_SIBLING:sendSignal(input:{serviceID:"22222222-2222-4222-8222-222222222222",dest:{type:"synthetic-review",args:{}}})`
+	sibling := `SYNTHETIC_SESSION_SIBLING:createAlert(input:{serviceID:"22222222-2222-4222-8222-222222222222",summary:"Synthetic mixed operation"}){id}`
 	for _, first := range []bool{true, false} {
 		fields := sensitive + " " + sibling
 		if !first {

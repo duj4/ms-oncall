@@ -14,6 +14,7 @@ import (
 	audit "github.com/target/goalert/user/cmnrdeleteaudit"
 	"github.com/target/goalert/user/contactmethod"
 	"github.com/target/goalert/util"
+	"github.com/target/goalert/validation"
 	"github.com/target/goalert/validation/validate"
 )
 
@@ -101,6 +102,14 @@ func (s *Store) create(ctx context.Context, tx *sql.Tx, n *NotificationRule, obs
 		}
 		if observe != nil {
 			observe(CreateTarget{ContactMethodID: n.ContactMethodID, OwnerID: owner, OrganizationID: org.ID})
+		}
+		var retired bool
+		if err := tx.QueryRowContext(ctx, `SELECT type = 'SLACK_DM' OR COALESCE(dest ->> 'Type' IN ('builtin-slack-dm', 'builtin-slack-channel', 'builtin-slack-usergroup'), false)
+			FROM user_contact_methods WHERE id = $1`, n.ContactMethodID).Scan(&retired); err != nil {
+			return err
+		}
+		if retired {
+			return validation.NewFieldError("ContactMethodID", "contact method is retired")
 		}
 		_, err = wrapTx(ctx, tx, s.insert).ExecContext(ctx, n.ID, n.UserID, n.DelayMinutes, n.ContactMethodID)
 		return err

@@ -93,8 +93,8 @@ func TestUpdateAuditHTTPBackendLogs(t *testing.T) {
 		{"alias_fragment_failure", "...SYNTHETIC_FRAGMENT", "fragment SYNTHETIC_FRAGMENT on Mutation { SYNTHETIC_ALIAS:updateEscalationPolicyStep(input:{id:$id}) }", 1, 1, 0, 1, false, []string{"SYNTHETIC_ALIAS"}},
 		// Independent sibling errors retain their own client paths while the
 		// backend diagnostics use the enclosing operation's closed projection.
-		{"sibling_failure_first", `SYNTHETIC_SIBLING:sendSignal(input:{serviceID:$id,dest:{type:"SYNTHETIC_DESTINATION",args:{}},params:{}}) updateScheduleTarget(input:$schedule)`, "", 0, 1, 1, 0, false, []string{"SYNTHETIC_SIBLING"}},
-		{"two_sibling_failures", `SYNTHETIC_SIBLING:sendSignal(input:{serviceID:$id,dest:{type:"SYNTHETIC_DESTINATION",args:{}},params:{}}) SYNTHETIC_ALIAS:updateEscalationPolicy(input:{id:$id})`, "", 1, 2, 0, 1, false, []string{"SYNTHETIC_SIBLING", "SYNTHETIC_ALIAS"}},
+		{"sibling_failure_first", `SYNTHETIC_SIBLING:reEncryptKeyringsAndConfig updateScheduleTarget(input:$schedule)`, "", 0, 1, 1, 0, false, []string{"SYNTHETIC_SIBLING"}},
+		{"two_sibling_failures", `SYNTHETIC_SIBLING:reEncryptKeyringsAndConfig SYNTHETIC_ALIAS:updateEscalationPolicy(input:{id:$id})`, "", 1, 2, 0, 1, false, []string{"SYNTHETIC_SIBLING", "SYNTHETIC_ALIAS"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			model, mutation, ctx, target := newU03Model(t, "user", 1)
@@ -173,8 +173,8 @@ func TestUpdateAuditHTTPBackendLogs(t *testing.T) {
 			} else {
 				require.Nil(t, response.Data, "non-null mutation failure nulls the data")
 				for i, gqlErr := range response.Errors {
-					require.Equal(t, "unexpected error", gqlErr.Message)
 					require.Equal(t, []string{tc.errorPaths[i]}, gqlErr.Path)
+					require.Equal(t, "unexpected error", gqlErr.Message)
 				}
 				for _, sentinel := range []string{"SYNTHETIC_SQL", "SYNTHETIC_DESTINATION", "SYNTHETIC_AUTHORIZATION", "SYNTHETIC_COOKIE", "SYNTHETIC_INTERNAL_CONTEXT", "SYNTHETIC_PATH", "synthetic@example.invalid"} {
 					require.NotContains(t, rec.Body.String(), sentinel)

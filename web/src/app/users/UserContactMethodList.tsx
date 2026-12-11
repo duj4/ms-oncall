@@ -32,6 +32,10 @@ import {
 
 const deletionQueryContext = { suspense: false }
 
+function isRetiredContactMethod(cm: UserContactMethod): boolean {
+  return cm.dest.type === 'builtin-slack-dm'
+}
+
 const query = gql`
   query cmList($id: ID!) {
     user(id: $id) {
@@ -118,6 +122,7 @@ export default function UserContactMethodList(
   const contactMethods = data.user.contactMethods
 
   const getIcon = (cm: UserContactMethod): JSX.Element | null => {
+    if (isRetiredContactMethod(cm)) return null
     if (!cm.disabled) return null
     if (props.readOnly) {
       return <Warning message='Contact method disabled' />
@@ -137,6 +142,14 @@ export default function UserContactMethodList(
   }
 
   function getActionMenuItems(cm: UserContactMethod): ListItemAction[] {
+    const deleteAction = {
+      label: 'Delete',
+      onClick: () => props.onDelete(cm.id),
+      disabled: false,
+      tooltip: '',
+    }
+    if (isRetiredContactMethod(cm)) return [deleteAction]
+
     const actions = [
       {
         label: 'Edit',
@@ -144,12 +157,7 @@ export default function UserContactMethodList(
         disabled: false,
         tooltip: '',
       },
-      {
-        label: 'Delete',
-        onClick: () => props.onDelete(cm.id),
-        disabled: false,
-        tooltip: '',
-      },
+      deleteAction,
     ]
 
     // disable send test and reactivate if not current user
@@ -191,17 +199,21 @@ export default function UserContactMethodList(
             />
           </Grid>
         )}
-        {cm.disabled && !props.readOnly && !mobile && isCurrentUser && (
-          <Grid item>
-            <Button
-              aria-label='Reactivate contact method'
-              onClick={() => setShowVerifyDialogByID(cm.id)}
-              variant='contained'
-            >
-              Reactivate
-            </Button>
-          </Grid>
-        )}
+        {cm.disabled &&
+          !isRetiredContactMethod(cm) &&
+          !props.readOnly &&
+          !mobile &&
+          isCurrentUser && (
+            <Grid item>
+              <Button
+                aria-label='Reactivate contact method'
+                onClick={() => setShowVerifyDialogByID(cm.id)}
+                variant='contained'
+              >
+                Reactivate
+              </Button>
+            </Grid>
+          )}
         {!props.readOnly && (
           <Grid item>
             <OtherActions actions={getActionMenuItems(cm)} />
@@ -219,7 +231,7 @@ export default function UserContactMethodList(
       cmText = cm.dest.displayInfo.text
     }
 
-    if (cm.pending) {
+    if (cm.pending && !isRetiredContactMethod(cm)) {
       cmText += ` - this contact method will be automatically deleted if not verified`
     }
 
@@ -258,7 +270,9 @@ export default function UserContactMethodList(
               (d) => d.type === cm.dest.type,
             )
 
-            const label = destType?.name || 'Unknown Type'
+            const label = isRetiredContactMethod(cm)
+              ? 'Slack (retired)'
+              : destType?.name || 'Unknown Type'
 
             return (
               <CompListItemText

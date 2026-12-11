@@ -117,7 +117,7 @@ function AdminServiceFilter(): React.JSX.Element {
                   multiple
                   fullWidth
                   id='ep-step-targets'
-                  options={['slack', 'webhook', 'schedule', 'user', 'rotation']}
+                  options={['webhook', 'schedule', 'user', 'rotation']}
                   value={params.epStepTgts}
                   onChange={(_, value) =>
                     setParams({ ...params, epStepTgts: value })

@@ -42,7 +42,6 @@ var policyRules = map[RelationshipKind]policyRule{
 	RelationshipServiceAlert:              rule(PolicyBlock, ChangePreserved, kinds(ResourceService), kinds(ResourceAlert)),
 	RelationshipServiceIntegrationKey:     rule(PolicyCascade, ChangeDeleted, kinds(ResourceService), kinds(ResourceIntegrationKey)),
 	RelationshipOutgoingMessage:           rule(PolicyWarning, ChangeDeleted, kinds(ResourceService, ResourceEscalationPolicy, ResourceSchedule, ResourceContactMethod, ResourceUser, ResourceAlert, ResourceNotificationPolicyCycle, ResourceVerificationState), kinds(ResourceOutgoingMessage)),
-	RelationshipPendingSignal:             rule(PolicyWarning, ChangeDeleted, kinds(ResourceService, ResourceOutgoingMessage), kinds(ResourcePendingSignal)),
 	RelationshipRetainedPolicy:            rule(PolicyInformational, ChangePreserved, kinds(ResourceService), kinds(ResourceEscalationPolicy)),
 	RelationshipContactNotificationRule:   rule(PolicyCascade, ChangeDeleted, kinds(ResourceContactMethod), kinds(ResourceNotificationRule)),
 	RelationshipStatusContact:             rule(PolicyWarning, ChangeRelationRemoved, kinds(ResourceContactMethod), kinds(ResourceUser)),

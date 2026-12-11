@@ -5,7 +5,6 @@ import "testing"
 func TestClosedAlertRuntimeClosureKeepsEveryActualRelationship(t *testing.T) {
 	service, alert := obj(ResourceService, "service"), obj(ResourceAlert, "123")
 	message, cycle := obj(ResourceOutgoingMessage, "message"), obj(ResourceNotificationPolicyCycle, "cycle")
-	signal := obj(ResourcePendingSignal, "signal")
 	root := dep(service, alert, RelationshipServiceAlert, Resource{}, Resource{})
 	root.State.Alert = AlertClosed
 	edges := []Dependency{
@@ -18,8 +17,6 @@ func TestClosedAlertRuntimeClosureKeepsEveryActualRelationship(t *testing.T) {
 		dep(alert, message, RelationshipOutgoingMessage, Resource{}, Resource{}),
 		dep(service, message, RelationshipOutgoingMessage, Resource{}, Resource{}),
 		dep(cycle, message, RelationshipOutgoingMessage, Resource{}, Resource{}),
-		dep(message, signal, RelationshipPendingSignal, Resource{}, Resource{}),
-		dep(service, signal, RelationshipPendingSignal, Resource{}, Resource{}),
 		dep(message, obj(ResourceMessageStatusHistory, "message-state"), RelationshipMessageStatus, Resource{}, Resource{}),
 		dep(alert, obj(ResourceAlertLog, "log"), RelationshipAlertLog, Resource{}, Resource{}),
 	}
@@ -27,7 +24,7 @@ func TestClosedAlertRuntimeClosureKeepsEveryActualRelationship(t *testing.T) {
 	if !p.CanProceed() || !p.RequiresConfirmation() || len(p.Targets()) != 1 {
 		t.Fatal("closed service data must be confirmable without expanding explicit targets")
 	}
-	if len(findChange(t, p, message).Edges) != 3 || len(findChange(t, p, signal).Edges) != 2 {
+	if len(findChange(t, p, message).Edges) != 3 {
 		t.Fatal("same runtime object may have several actual FK relationships")
 	}
 	assertPreserved(t, p, obj(ResourceAlertLog, "log"))

@@ -11,7 +11,6 @@ import (
 	"github.com/target/goalert/alert/alertlog"
 	"github.com/target/goalert/gadb"
 	"github.com/target/goalert/notification/nfydest"
-	"github.com/target/goalert/notification/slack"
 	"github.com/target/goalert/notificationchannel"
 	"github.com/target/goalert/permission"
 	"github.com/target/goalert/util"
@@ -25,10 +24,9 @@ import (
 )
 
 type Config struct {
-	NCStore         *notificationchannel.Store
-	Registry        *nfydest.Registry
-	LogStore        *alertlog.Store
-	SlackLookupFunc func(ctx context.Context, channelID string) (*slack.Channel, error)
+	NCStore  *notificationchannel.Store
+	Registry *nfydest.Registry
+	LogStore *alertlog.Store
 }
 
 type Store struct {
@@ -37,7 +35,6 @@ type Store struct {
 	log     *alertlog.Store
 	ncStore *notificationchannel.Store
 	reg     *nfydest.Registry
-	slackFn func(ctx context.Context, channelID string) (*slack.Channel, error)
 
 	findOnePolicy             *sql.Stmt
 	findOnePolicyOrg          *sql.Stmt
@@ -72,7 +69,6 @@ func NewStore(ctx context.Context, db *sql.DB, cfg Config) (*Store, error) {
 	return &Store{
 		db:      db,
 		log:     cfg.LogStore,
-		slackFn: cfg.SlackLookupFunc,
 		ncStore: cfg.NCStore,
 		reg:     cfg.Registry,
 

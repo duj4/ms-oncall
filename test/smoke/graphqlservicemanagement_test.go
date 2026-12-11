@@ -30,7 +30,7 @@ import (
 func serviceManagementSnapshot(t *testing.T, h *harness.Harness) map[string]string {
 	t.Helper()
 	r := ikDeleteSnapshot(t, h)
-	for _, table := range []string{"alerts", "alert_data", "alert_feedback", "alert_metrics", "alert_logs", "alert_status_subscriptions", "escalation_policy_state", "notification_policy_cycles", "outgoing_messages", "heartbeat_monitors", "labels", "pending_signals"} {
+	for _, table := range []string{"alerts", "alert_data", "alert_feedback", "alert_metrics", "alert_logs", "alert_status_subscriptions", "escalation_policy_state", "notification_policy_cycles", "outgoing_messages", "heartbeat_monitors", "labels"} {
 		var rows string
 		require.NoError(t, h.App().DB().QueryRow(`SELECT coalesce(jsonb_agg(to_jsonb(r) ORDER BY to_jsonb(r)::text),'[]'::jsonb)::text FROM `+table+` r`).Scan(&rows))
 		r[table] = rows

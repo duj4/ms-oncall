@@ -8,9 +8,6 @@ import { print } from 'graphql'
 type PolicyStepFormProps = import('./PolicyStepForm').PolicyStepFormProps
 
 // Static image URLs only; keep the real icon components and policy UI.
-jest.mock('../public/icons/slack.svg', () => 'slack.svg')
-jest.mock('../public/icons/slack_monochrome_black.svg', () => 'slack-black.svg')
-jest.mock('../public/icons/slack_monochrome_white.svg', () => 'slack-white.svg')
 
 jest.mock('urql', () => ({
   ...jest.requireActual<typeof import('@urql/core')>('@urql/core'),

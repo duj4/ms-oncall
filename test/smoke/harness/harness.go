@@ -28,7 +28,6 @@ import (
 	"github.com/target/goalert/alert"
 	"github.com/target/goalert/app"
 	"github.com/target/goalert/config"
-	"github.com/target/goalert/devtools/mockslack"
 	"github.com/target/goalert/devtools/mocktwilio"
 	"github.com/target/goalert/devtools/pgmocktime"
 	"github.com/target/goalert/devtools/pgtest"
@@ -178,11 +177,7 @@ type Harness struct {
 
 	appCfg app.Config
 
-	email     *emailServer
-	slack     *slackServer
-	slackS    *httptest.Server
-	slackApp  mockslack.AppInfo
-	slackUser mockslack.UserInfo
+	email *emailServer
 
 	pgTime *pgmocktime.Mocker
 
@@ -207,7 +202,6 @@ type Harness struct {
 	logDrainPending    bool
 	work               context.Context
 	cancelWork         context.CancelFunc
-	cancelSlackHTTP    context.CancelFunc
 	cancelTwilioHTTP   context.CancelFunc
 	sessionMu          sync.Mutex
 	closeOnce          sync.Once
@@ -377,8 +371,6 @@ func newStoppedHarness(t *testing.T, parent context.Context, initSQL string, sql
 
 	h.migrate(ctx, migrationName)
 	h.ensureSmokeOrganization(ctx)
-	requireDBNoError(t, ctx.Err(), "prepare Slack mock")
-	h.initSlack()
 	h.execQuery(ctx, initSQL, sqlData)
 	h.ensureSmokeUserOrganizationAssignments(ctx)
 	requireDBNoError(t, ctx.Err(), "allocate harness resources")
@@ -402,11 +394,6 @@ func (h *Harness) StartWithAppCfgHook(fn func(*app.Config)) {
 
 	var cfg config.Config
 	cfg.General.DisableMessageBundles = true
-	cfg.Slack.Enable = true
-	cfg.Slack.AccessToken = h.slackApp.AccessToken
-	cfg.Slack.ClientID = h.slackApp.ClientID
-	cfg.Slack.ClientSecret = h.slackApp.ClientSecret
-	cfg.Slack.SigningSecret = SlackTestSigningSecret
 	cfg.Twilio.Enable = true
 	cfg.Twilio.AccountSID = twilioAccountSID
 	cfg.Twilio.AuthToken = twilioAuthToken
@@ -446,7 +433,6 @@ func (h *Harness) StartWithAppCfgHook(fn func(*app.Config)) {
 	appCfg.DBURL = h.dbURL
 	appCfg.TwilioBaseURL = h.twS.URL
 	appCfg.DBMaxOpen = 5
-	appCfg.SlackBaseURL = h.slackS.URL
 	appCfg.SMTPListenAddr = "localhost:0"
 	appCfg.EmailIntegrationDomain = "smoketest.example.com"
 	appCfg.InitialConfig = &h.cfg
@@ -487,7 +473,6 @@ func (h *Harness) startBackend(ctx context.Context, cfg app.Config, pool *pgxpoo
 	h.backend = backend
 	h.shutdownBackend = backend.Shutdown
 	h.t.Logf("harness loopback application HTTP %s", strings.TrimPrefix(backend.URL(), "http://"))
-	h.slack.SetActionURL(h.slackApp.ClientID, backend.URL()+"/api/v2/slack/message-action")
 
 	runCtx, cancel := context.WithCancel(h.workContext())
 	h.cancelBackend = cancel
@@ -633,10 +618,6 @@ func (h *Harness) execQuery(ctx context.Context, sql string, data interface{}) {
 		"phone":               func(id string) string { return fmt.Sprintf("'%s'", h.phoneCCG.Get(id)) },
 		"email":               func(id string) string { return fmt.Sprintf("'%s'", h.emailG.Get(id)) },
 		"phoneCC":             func(cc, id string) string { return fmt.Sprintf("'%s'", h.phoneCCG.GetWithArg(cc, id)) },
-		"slackChannelID":      func(name string) string { return fmt.Sprintf("'%s'", h.Slack().Channel(name).ID()) },
-		"slackUserID":         func(name string) string { return fmt.Sprintf("'%s'", h.Slack().User(name).ID()) },
-		"slackTeamID":         func() string { return fmt.Sprintf("'%s'", h.slackApp.TeamID) },
-		"slackUserGroupID":    func(name string) string { return fmt.Sprintf("'%s'", h.Slack().UserGroup(name).ID()) },
 	})
 	_, err := t.Parse(sql)
 	if err != nil {
@@ -824,7 +805,6 @@ func (h *Harness) Close() {
 
 	if primaryPanic == nil && h.started && !h.t.Failed() {
 		h.tw.WaitAndAssert(h.t)
-		h.slack.WaitAndAssert()
 		h.email.WaitAndAssert()
 	}
 }

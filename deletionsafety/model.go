@@ -24,7 +24,7 @@ const (
 	ResourceUser
 	ResourceAlert
 	ResourceOutgoingMessage
-	ResourcePendingSignal
+	_ // Former pending Signal resource
 	ResourceNotificationPolicyCycle
 	ResourceEscalationPolicyState
 	ResourceTemporarySchedule
@@ -88,7 +88,7 @@ const (
 	RelationshipServiceAlert
 	RelationshipServiceIntegrationKey
 	RelationshipOutgoingMessage
-	RelationshipPendingSignal
+	_ // Former pending Signal relationship
 	RelationshipRetainedPolicy
 	RelationshipContactNotificationRule
 	RelationshipStatusContact

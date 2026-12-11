@@ -137,7 +137,7 @@ func TestAlertRecipientRechecksEveryAttempt(t *testing.T) {
 }
 
 func TestAlertRecipientUnrelatedTypes(t *testing.T) {
-	for _, typ := range []gadb.EnumOutgoingMessagesType{notification.MessageTypeVerification, notification.MessageTypeTest, notification.MessageTypeSignalMessage, notification.MessageTypeScheduleOnCallUsers} {
+	for _, typ := range []gadb.EnumOutgoingMessagesType{notification.MessageTypeVerification, notification.MessageTypeTest, notification.MessageTypeScheduleOnCallUsers} {
 		msg := recipientTestMessage()
 		msg.Type = typ
 		result, err := (&Engine{}).guardAlertRecipient(context.Background(), msg)

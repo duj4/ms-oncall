@@ -389,7 +389,7 @@ func TestSenderUnsupportedGatewayMessageAndInvalidClassifierFailClosed(t *testin
 		t.Fatal("unsupported message or invalid classifier must not reach HTTP")
 		return nil, nil
 	})}
-	msg := nfymsg.SignalMessage{Base: testMessage(testOnlyGatewayURL).Base}
+	msg := nfymsg.PersonalKeyExpiry{Base: testMessage(testOnlyGatewayURL).Base}
 	result, err := NewSenderWithGatewaySigner(testContext(), client, signer).SendMessage(testContext(), msg)
 	require.NoError(t, err)
 	assert.Equal(t, notification.StateFailedPerm, result.State)

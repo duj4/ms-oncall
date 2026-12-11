@@ -676,10 +676,6 @@ func (h *Handler) WrapHandler(wrapped http.Handler) http.Handler {
 		// successful canonical human Session flow may install a new Requester.
 		req = req.WithContext(withoutRequester(req.Context()))
 
-		if strings.HasPrefix(req.URL.Path, "/api/v2/slack") {
-			wrapped.ServeHTTP(w, req)
-			return
-		}
 		if req.URL.Path == "/api/v2/mailgun/incoming" || req.URL.Path == "/v1/webhooks/mailgun" {
 			// Mailgun handles it's own auth and has special
 			// requirements on status codes, so we pass it through

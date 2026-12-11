@@ -16,7 +16,6 @@ import (
 	"github.com/jackc/pgx/v5/pgproto3"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/target/goalert/app"
-	"github.com/target/goalert/devtools/mockslack"
 	"github.com/target/goalert/util/log"
 )
 
@@ -231,7 +230,7 @@ func probeApplicationFailure(t *testing.T, mode string) {
 		t.Fatal("configure protocol application pool")
 	}
 	h := &Harness{
-		t: t, appPool: pool, slack: &slackServer{Server: mockslack.NewServer()},
+		t: t, appPool: pool,
 		dropDatabase: func(ctx context.Context) error { return ctx.Err() },
 	}
 	defer h.closeResources()
@@ -240,11 +239,6 @@ func probeApplicationFailure(t *testing.T, mode string) {
 	cfg.LegacyLogger = log.NewLogger()
 	cfg.LegacyLogger.SetOutput(io.Discard)
 	cfg.Logger = slog.New(slog.NewTextHandler(io.Discard, nil))
-	info, err := h.slack.InstallStaticApp(mockslack.AppInfo{Name: "protocol fixture"}, "bot")
-	if err != nil {
-		t.Fatal("install protocol Slack fixture")
-	}
-	h.slackApp = *info
 	defer func() {
 		if f.count("switchover_state") != 1 {
 			t.Error("missing actual switchover query")

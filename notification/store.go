@@ -53,7 +53,10 @@ func NewStore(ctx context.Context, db *sql.DB) (*Store, error) {
 
 		rand: rand.New(rand.NewSource(seed)),
 
-		getCMUserID: p.P(`select user_id from user_contact_methods where id = $1`),
+		getCMUserID: p.P(`
+            select user_id, type = 'SLACK_DM' or COALESCE(dest ->> 'Type' IN ('builtin-slack-dm', 'builtin-slack-channel', 'builtin-slack-usergroup'), false)
+            from user_contact_methods where id = $1
+        `),
 
 		sendTestLock: p.P(`lock outgoing_messages, user_contact_methods in row exclusive mode`),
 
@@ -197,11 +200,12 @@ func (s *Store) ContactMethodOwnerTx(ctx context.Context, tx *sql.Tx, id string)
 	}
 
 	var userID string
+	var retired bool
 	stmt := s.getCMUserID
 	if tx != nil {
 		stmt = tx.StmtContext(ctx, stmt)
 	}
-	err = stmt.QueryRowContext(ctx, id).Scan(&userID)
+	err = stmt.QueryRowContext(ctx, id).Scan(&userID, &retired)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", validation.NewFieldError("ContactMethodID", "does not exist")
 	}
@@ -215,6 +219,9 @@ func (s *Store) ContactMethodOwnerTx(ctx context.Context, tx *sql.Tx, id string)
 		return "", err
 	}
 
+	if retired {
+		return "", validation.NewFieldError("ContactMethodID", "contact method is retired")
+	}
 	return userID, nil
 }
 
