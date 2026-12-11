@@ -531,25 +531,6 @@ func (q *Queries) AlertLog_LookupNCDest(ctx context.Context, id uuid.UUID) (Null
 	return dest, err
 }
 
-const alert_AlertHasEPState = `-- name: Alert_AlertHasEPState :one
-SELECT
-    EXISTS (
-        SELECT
-            1
-        FROM
-            escalation_policy_state
-        WHERE
-            alert_id = $1) AS has_ep_state
-`
-
-// Returns true if the alert has an escalation policy state.
-func (q *Queries) Alert_AlertHasEPState(ctx context.Context, alertID int64) (bool, error) {
-	row := q.db.QueryRowContext(ctx, alert_AlertHasEPState, alertID)
-	var has_ep_state bool
-	err := row.Scan(&has_ep_state)
-	return has_ep_state, err
-}
-
 const alert_AlertMultiAck = `-- name: Alert_AlertMultiAck :one
 SELECT
     EXISTS (
@@ -749,6 +730,7 @@ FROM
     JOIN services s ON a.service_id = s.id
 WHERE
     a.id = ANY ($1::bigint[])
+ORDER BY s.id, a.id
 FOR UPDATE
 `
 
@@ -799,41 +781,6 @@ func (q *Queries) Alert_LockService(ctx context.Context, serviceID uuid.UUID) er
 	return err
 }
 
-const alert_OrganizationIDs = `-- name: Alert_OrganizationIDs :many
-SELECT a.id
-FROM alerts a
-JOIN services s ON s.id = a.service_id
-WHERE a.id = ANY ($1::bigint[]) AND s.organization_id = $2::uuid
-`
-
-type Alert_OrganizationIDsParams struct {
-	Ids            []int64
-	OrganizationID uuid.UUID
-}
-
-func (q *Queries) Alert_OrganizationIDs(ctx context.Context, arg Alert_OrganizationIDsParams) ([]int64, error) {
-	rows, err := q.db.QueryContext(ctx, alert_OrganizationIDs, pq.Array(arg.Ids), arg.OrganizationID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []int64
-	for rows.Next() {
-		var id int64
-		if err := rows.Scan(&id); err != nil {
-			return nil, err
-		}
-		items = append(items, id)
-	}
-	if err := rows.Close(); err != nil {
-		return nil, err
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
 const alert_RequestAlertEscalationByTime = `-- name: Alert_RequestAlertEscalationByTime :one
 UPDATE
     escalation_policy_state
@@ -841,6 +788,7 @@ SET
     force_escalation = TRUE
 WHERE
     alert_id = $1
+    AND NOT force_escalation
     AND (last_escalation <= $2::timestamptz
         OR last_escalation IS NULL)
 RETURNING
@@ -880,27 +828,6 @@ func (q *Queries) Alert_ServiceEPHasSteps(ctx context.Context, serviceID uuid.UU
 	return exists, err
 }
 
-const alert_SetAlertFeedback = `-- name: Alert_SetAlertFeedback :exec
-INSERT INTO alert_feedback(alert_id, noise_reason)
-    VALUES ($1, $2)
-ON CONFLICT (alert_id)
-    DO UPDATE SET
-        noise_reason = $2
-    WHERE
-        alert_feedback.alert_id = $1
-`
-
-type Alert_SetAlertFeedbackParams struct {
-	AlertID     int64
-	NoiseReason string
-}
-
-// Sets the noise reason for the alert.
-func (q *Queries) Alert_SetAlertFeedback(ctx context.Context, arg Alert_SetAlertFeedbackParams) error {
-	_, err := q.db.ExecContext(ctx, alert_SetAlertFeedback, arg.AlertID, arg.NoiseReason)
-	return err
-}
-
 const alert_SetAlertMetadata = `-- name: Alert_SetAlertMetadata :execrows
 INSERT INTO alert_data(alert_id, metadata)
 SELECT
@@ -935,64 +862,34 @@ func (q *Queries) Alert_SetAlertMetadata(ctx context.Context, arg Alert_SetAlert
 	return result.RowsAffected()
 }
 
-const alert_SetManyAlertFeedback = `-- name: Alert_SetManyAlertFeedback :many
-INSERT INTO alert_feedback(alert_id, noise_reason)
-    VALUES (unnest($1::bigint[]), $2)
-ON CONFLICT (alert_id)
-    DO UPDATE SET
-        noise_reason = excluded.noise_reason
-    WHERE
-        alert_feedback.alert_id = excluded.alert_id
-    RETURNING
-        alert_id
-`
-
-type Alert_SetManyAlertFeedbackParams struct {
-	AlertIds    []int64
-	NoiseReason string
-}
-
-// Sets the noise reason for many alerts.
-func (q *Queries) Alert_SetManyAlertFeedback(ctx context.Context, arg Alert_SetManyAlertFeedbackParams) ([]int64, error) {
-	rows, err := q.db.QueryContext(ctx, alert_SetManyAlertFeedback, pq.Array(arg.AlertIds), arg.NoiseReason)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []int64
-	for rows.Next() {
-		var alert_id int64
-		if err := rows.Scan(&alert_id); err != nil {
-			return nil, err
-		}
-		items = append(items, alert_id)
-	}
-	if err := rows.Close(); err != nil {
-		return nil, err
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
 const allPendingMsgDests = `-- name: AllPendingMsgDests :many
+WITH RECURSIVE related AS (
+  SELECT om.id, om.last_status, om.status_details
+  FROM outgoing_messages om
+  WHERE om.alert_id = $1::bigint AND om.service_id = $2::uuid
+  UNION
+  SELECT root.id, root.last_status, root.status_details
+  FROM related r
+  JOIN outgoing_messages root ON root.id::text = r.status_details
+  WHERE r.last_status = 'bundled'
+)
 SELECT DISTINCT
   usr.name AS user_name,
   cm.dest AS cm_dest,
   nc.name AS nc_name,
   nc.dest AS nc_dest
-FROM
-  outgoing_messages om
-  LEFT JOIN users usr ON usr.id = om.user_id
-  LEFT JOIN notification_channels nc ON nc.id = om.channel_id
-  LEFT JOIN user_contact_methods cm ON cm.id = om.contact_method_id
-WHERE
-  om.last_status = 'pending'
+FROM related r
+JOIN outgoing_messages om ON om.id = r.id
+LEFT JOIN users usr ON usr.id = om.user_id
+LEFT JOIN notification_channels nc ON nc.id = om.channel_id
+LEFT JOIN user_contact_methods cm ON cm.id = om.contact_method_id
+LEFT JOIN logical_alert_notifications logical ON logical.id = om.id
+WHERE om.last_status = 'pending'
   AND (now() - om.created_at) > INTERVAL '15 seconds'
-  AND (om.alert_id = $1::bigint
-    OR (om.message_type = 'alert_notification_bundle'
-      AND om.service_id = $2::uuid))
+  AND (logical.id IS NULL OR EXISTS (
+    SELECT FROM logical_alert_notification_members member
+    WHERE member.notification_id = om.id AND member.alert_id = $1::bigint
+      AND member.service_id = $2::uuid))
 `
 
 type AllPendingMsgDestsParams struct {
@@ -1218,7 +1115,8 @@ WITH scope AS (
     FROM
         alert_logs l
     WHERE
-        l.id BETWEEN $2 AND $3- 1
+        l.product_audit IS NULL
+        AND l.id BETWEEN $2 AND $3- 1
     ORDER BY
         l.id
     LIMIT $4
@@ -1232,7 +1130,7 @@ id_range AS (
 ),
 _delete AS (
     DELETE FROM alert_logs
-    WHERE id = ANY (
+    WHERE product_audit IS NULL AND id = ANY (
             SELECT
                 id
             FROM
@@ -1312,9 +1210,19 @@ WHERE id = ANY (
             alerts a
         WHERE
             status = 'closed'
-            AND a.created_at < now() -($1::bigint * '1 day'::interval)
+            AND a.closed_at IS NOT NULL
+            AND a.closed_at <= now()
+            AND extract(epoch FROM now()) - extract(epoch FROM a.closed_at)
+                >= $1::bigint::numeric * 86400
+            AND NOT EXISTS (SELECT FROM twilio_sms_callbacks sms WHERE sms.alert_id = a.id)
+            AND NOT EXISTS (SELECT FROM outgoing_messages m WHERE m.status_alert_ids && ARRAY[a.id])
+            AND NOT EXISTS (
+                SELECT FROM outgoing_messages m
+                JOIN alert_logs l ON l.id = m.alert_log_id
+                WHERE l.alert_id = a.id AND m.alert_id IS DISTINCT FROM a.id
+            )
         ORDER BY
-            id
+            a.closed_at, a.id
         LIMIT 100
         FOR UPDATE
             SKIP LOCKED)
@@ -1741,7 +1649,7 @@ func (q *Queries) ContactMethodEnableDisable(ctx context.Context, arg ContactMet
 
 const contactMethodFindAll = `-- name: ContactMethodFindAll :many
 SELECT
-    dest, directory_authority_version, directory_grant_home, directory_purpose, directory_target_version, directory_verified_at, disabled, enable_status_updates, id, last_test_verify_at, metadata, name, pending, private, type, user_id, value
+    contact_response_version, dest, directory_authority_version, directory_grant_home, directory_purpose, directory_target_version, directory_verified_at, disabled, enable_status_updates, id, last_test_verify_at, metadata, name, pending, private, type, user_id, value
 FROM
     user_contact_methods
 WHERE
@@ -1758,6 +1666,7 @@ func (q *Queries) ContactMethodFindAll(ctx context.Context, userID uuid.UUID) ([
 	for rows.Next() {
 		var i UserContactMethod
 		if err := rows.Scan(
+			&i.ContactResponseVersion,
 			&i.Dest,
 			&i.DirectoryAuthorityVersion,
 			&i.DirectoryGrantHome,
@@ -1791,7 +1700,7 @@ func (q *Queries) ContactMethodFindAll(ctx context.Context, userID uuid.UUID) ([
 
 const contactMethodFindMany = `-- name: ContactMethodFindMany :many
 SELECT
-    dest, directory_authority_version, directory_grant_home, directory_purpose, directory_target_version, directory_verified_at, disabled, enable_status_updates, id, last_test_verify_at, metadata, name, pending, private, type, user_id, value
+    contact_response_version, dest, directory_authority_version, directory_grant_home, directory_purpose, directory_target_version, directory_verified_at, disabled, enable_status_updates, id, last_test_verify_at, metadata, name, pending, private, type, user_id, value
 FROM
     user_contact_methods
 WHERE
@@ -1808,6 +1717,7 @@ func (q *Queries) ContactMethodFindMany(ctx context.Context, dollar_1 []uuid.UUI
 	for rows.Next() {
 		var i UserContactMethod
 		if err := rows.Scan(
+			&i.ContactResponseVersion,
 			&i.Dest,
 			&i.DirectoryAuthorityVersion,
 			&i.DirectoryGrantHome,
@@ -1841,7 +1751,7 @@ func (q *Queries) ContactMethodFindMany(ctx context.Context, dollar_1 []uuid.UUI
 
 const contactMethodFindOneUpdate = `-- name: ContactMethodFindOneUpdate :one
 SELECT
-    dest, directory_authority_version, directory_grant_home, directory_purpose, directory_target_version, directory_verified_at, disabled, enable_status_updates, id, last_test_verify_at, metadata, name, pending, private, type, user_id, value
+    contact_response_version, dest, directory_authority_version, directory_grant_home, directory_purpose, directory_target_version, directory_verified_at, disabled, enable_status_updates, id, last_test_verify_at, metadata, name, pending, private, type, user_id, value
 FROM
     user_contact_methods
 WHERE
@@ -1853,6 +1763,7 @@ func (q *Queries) ContactMethodFindOneUpdate(ctx context.Context, id uuid.UUID) 
 	row := q.db.QueryRowContext(ctx, contactMethodFindOneUpdate, id)
 	var i UserContactMethod
 	err := row.Scan(
+		&i.ContactResponseVersion,
 		&i.Dest,
 		&i.DirectoryAuthorityVersion,
 		&i.DirectoryGrantHome,
@@ -1876,7 +1787,7 @@ func (q *Queries) ContactMethodFindOneUpdate(ctx context.Context, id uuid.UUID) 
 
 const contactMethodFineOne = `-- name: ContactMethodFineOne :one
 SELECT
-    dest, directory_authority_version, directory_grant_home, directory_purpose, directory_target_version, directory_verified_at, disabled, enable_status_updates, id, last_test_verify_at, metadata, name, pending, private, type, user_id, value
+    contact_response_version, dest, directory_authority_version, directory_grant_home, directory_purpose, directory_target_version, directory_verified_at, disabled, enable_status_updates, id, last_test_verify_at, metadata, name, pending, private, type, user_id, value
 FROM
     user_contact_methods
 WHERE
@@ -1887,6 +1798,7 @@ func (q *Queries) ContactMethodFineOne(ctx context.Context, id uuid.UUID) (UserC
 	row := q.db.QueryRowContext(ctx, contactMethodFineOne, id)
 	var i UserContactMethod
 	err := row.Scan(
+		&i.ContactResponseVersion,
 		&i.Dest,
 		&i.DirectoryAuthorityVersion,
 		&i.DirectoryGrantHome,
@@ -4002,11 +3914,21 @@ SELECT
     msg.created_at,
     msg.sent_at,
     msg.status_alert_ids,
-    msg.schedule_id
+    msg.schedule_id,
+    msg.stage_entry_id,
+    msg.notification_stage_path_id,
+    msg.response_bundle_organization_id,
+    svc.organization_id AS service_organization_id,
+    (EXISTS (SELECT FROM logical_alert_notifications n WHERE n.id = msg.id)) AS response_frozen,
+    coalesce(cycle.multi_ack AND (a.status = 'active' OR es.stage_entry_id IS DISTINCT FROM msg.stage_entry_id), false)::boolean AS keep_single
 FROM
     outgoing_messages msg
     LEFT JOIN user_contact_methods cm ON cm.id = msg.contact_method_id
     LEFT JOIN notification_channels chan ON chan.id = msg.channel_id
+    LEFT JOIN services svc ON svc.id = msg.service_id AND NOT cm.pending
+    LEFT JOIN notification_policy_cycles cycle ON cycle.id = msg.cycle_id
+    LEFT JOIN alerts a ON a.id = msg.alert_id
+    LEFT JOIN escalation_policy_state es ON es.alert_id = a.id
 WHERE
     sent_at >= $1
     OR last_status = 'pending'
@@ -4016,20 +3938,26 @@ WHERE
 `
 
 type MessageMgrGetPendingRow struct {
-	ID                     uuid.UUID
-	MessageType            EnumOutgoingMessagesType
-	CmID                   uuid.NullUUID
-	ChanID                 uuid.NullUUID
-	Dest                   NullDestV1
-	AlertID                sql.NullInt64
-	AlertLogID             sql.NullInt64
-	UserVerificationCodeID uuid.NullUUID
-	UserID                 uuid.NullUUID
-	ServiceID              uuid.NullUUID
-	CreatedAt              time.Time
-	SentAt                 sql.NullTime
-	StatusAlertIds         []int64
-	ScheduleID             uuid.NullUUID
+	ID                           uuid.UUID
+	MessageType                  EnumOutgoingMessagesType
+	CmID                         uuid.NullUUID
+	ChanID                       uuid.NullUUID
+	Dest                         NullDestV1
+	AlertID                      sql.NullInt64
+	AlertLogID                   sql.NullInt64
+	UserVerificationCodeID       uuid.NullUUID
+	UserID                       uuid.NullUUID
+	ServiceID                    uuid.NullUUID
+	CreatedAt                    time.Time
+	SentAt                       sql.NullTime
+	StatusAlertIds               []int64
+	ScheduleID                   uuid.NullUUID
+	StageEntryID                 uuid.NullUUID
+	NotificationStagePathID      uuid.NullUUID
+	ResponseBundleOrganizationID uuid.NullUUID
+	ServiceOrganizationID        uuid.NullUUID
+	ResponseFrozen               bool
+	KeepSingle                   bool
 }
 
 func (q *Queries) MessageMgrGetPending(ctx context.Context, sentAt sql.NullTime) ([]MessageMgrGetPendingRow, error) {
@@ -4056,6 +3984,12 @@ func (q *Queries) MessageMgrGetPending(ctx context.Context, sentAt sql.NullTime)
 			&i.SentAt,
 			pq.Array(&i.StatusAlertIds),
 			&i.ScheduleID,
+			&i.StageEntryID,
+			&i.NotificationStagePathID,
+			&i.ResponseBundleOrganizationID,
+			&i.ServiceOrganizationID,
+			&i.ResponseFrozen,
+			&i.KeepSingle,
 		); err != nil {
 			return nil, err
 		}
@@ -4072,7 +4006,7 @@ func (q *Queries) MessageMgrGetPending(ctx context.Context, sentAt sql.NullTime)
 
 const nfyLastMessageStatus = `-- name: NfyLastMessageStatus :one
 SELECT
-    om.alert_id, om.alert_log_id, om.channel_id, om.contact_method_id, om.created_at, om.cycle_id, om.escalation_policy_id, om.fired_at, om.id, om.last_status, om.last_status_at, om.message_type, om.next_retry_at, om.provider_msg_id, om.provider_seq, om.retry_count, om.schedule_id, om.sending_deadline, om.sent_at, om.service_id, om.src_value, om.status_alert_ids, om.status_details, om.user_id, om.user_verification_code_id,
+    om.alert_id, om.alert_log_id, om.channel_id, om.contact_method_id, om.contact_response_version, om.created_at, om.cycle_id, om.escalation_policy_id, om.fired_at, om.id, om.last_status, om.last_status_at, om.membership_response_version, om.message_type, om.next_retry_at, om.notification_stage_path_id, om.provider_msg_id, om.provider_seq, om.response_bundle_organization_id, om.retry_count, om.schedule_id, om.sending_deadline, om.sent_at, om.service_id, om.src_value, om.stage_entry_id, om.status_alert_ids, om.status_details, om.user_id, om.user_verification_code_id,
     cm.dest AS cm_dest,
     ch.dest AS ch_dest
 FROM
@@ -4105,6 +4039,7 @@ func (q *Queries) NfyLastMessageStatus(ctx context.Context, arg NfyLastMessageSt
 		&i.OutgoingMessage.AlertLogID,
 		&i.OutgoingMessage.ChannelID,
 		&i.OutgoingMessage.ContactMethodID,
+		&i.OutgoingMessage.ContactResponseVersion,
 		&i.OutgoingMessage.CreatedAt,
 		&i.OutgoingMessage.CycleID,
 		&i.OutgoingMessage.EscalationPolicyID,
@@ -4112,16 +4047,20 @@ func (q *Queries) NfyLastMessageStatus(ctx context.Context, arg NfyLastMessageSt
 		&i.OutgoingMessage.ID,
 		&i.OutgoingMessage.LastStatus,
 		&i.OutgoingMessage.LastStatusAt,
+		&i.OutgoingMessage.MembershipResponseVersion,
 		&i.OutgoingMessage.MessageType,
 		&i.OutgoingMessage.NextRetryAt,
+		&i.OutgoingMessage.NotificationStagePathID,
 		&i.OutgoingMessage.ProviderMsgID,
 		&i.OutgoingMessage.ProviderSeq,
+		&i.OutgoingMessage.ResponseBundleOrganizationID,
 		&i.OutgoingMessage.RetryCount,
 		&i.OutgoingMessage.ScheduleID,
 		&i.OutgoingMessage.SendingDeadline,
 		&i.OutgoingMessage.SentAt,
 		&i.OutgoingMessage.ServiceID,
 		&i.OutgoingMessage.SrcValue,
+		&i.OutgoingMessage.StageEntryID,
 		pq.Array(&i.OutgoingMessage.StatusAlertIds),
 		&i.OutgoingMessage.StatusDetails,
 		&i.OutgoingMessage.UserID,
@@ -4134,7 +4073,7 @@ func (q *Queries) NfyLastMessageStatus(ctx context.Context, arg NfyLastMessageSt
 
 const nfyManyMessageStatus = `-- name: NfyManyMessageStatus :many
 SELECT
-    om.alert_id, om.alert_log_id, om.channel_id, om.contact_method_id, om.created_at, om.cycle_id, om.escalation_policy_id, om.fired_at, om.id, om.last_status, om.last_status_at, om.message_type, om.next_retry_at, om.provider_msg_id, om.provider_seq, om.retry_count, om.schedule_id, om.sending_deadline, om.sent_at, om.service_id, om.src_value, om.status_alert_ids, om.status_details, om.user_id, om.user_verification_code_id,
+    om.alert_id, om.alert_log_id, om.channel_id, om.contact_method_id, om.contact_response_version, om.created_at, om.cycle_id, om.escalation_policy_id, om.fired_at, om.id, om.last_status, om.last_status_at, om.membership_response_version, om.message_type, om.next_retry_at, om.notification_stage_path_id, om.provider_msg_id, om.provider_seq, om.response_bundle_organization_id, om.retry_count, om.schedule_id, om.sending_deadline, om.sent_at, om.service_id, om.src_value, om.stage_entry_id, om.status_alert_ids, om.status_details, om.user_id, om.user_verification_code_id,
     cm.dest AS cm_dest,
     ch.dest AS ch_dest
 FROM
@@ -4165,6 +4104,7 @@ func (q *Queries) NfyManyMessageStatus(ctx context.Context, dollar_1 []uuid.UUID
 			&i.OutgoingMessage.AlertLogID,
 			&i.OutgoingMessage.ChannelID,
 			&i.OutgoingMessage.ContactMethodID,
+			&i.OutgoingMessage.ContactResponseVersion,
 			&i.OutgoingMessage.CreatedAt,
 			&i.OutgoingMessage.CycleID,
 			&i.OutgoingMessage.EscalationPolicyID,
@@ -4172,16 +4112,20 @@ func (q *Queries) NfyManyMessageStatus(ctx context.Context, dollar_1 []uuid.UUID
 			&i.OutgoingMessage.ID,
 			&i.OutgoingMessage.LastStatus,
 			&i.OutgoingMessage.LastStatusAt,
+			&i.OutgoingMessage.MembershipResponseVersion,
 			&i.OutgoingMessage.MessageType,
 			&i.OutgoingMessage.NextRetryAt,
+			&i.OutgoingMessage.NotificationStagePathID,
 			&i.OutgoingMessage.ProviderMsgID,
 			&i.OutgoingMessage.ProviderSeq,
+			&i.OutgoingMessage.ResponseBundleOrganizationID,
 			&i.OutgoingMessage.RetryCount,
 			&i.OutgoingMessage.ScheduleID,
 			&i.OutgoingMessage.SendingDeadline,
 			&i.OutgoingMessage.SentAt,
 			&i.OutgoingMessage.ServiceID,
 			&i.OutgoingMessage.SrcValue,
+			&i.OutgoingMessage.StageEntryID,
 			pq.Array(&i.OutgoingMessage.StatusAlertIds),
 			&i.OutgoingMessage.StatusDetails,
 			&i.OutgoingMessage.UserID,
@@ -4204,7 +4148,7 @@ func (q *Queries) NfyManyMessageStatus(ctx context.Context, dollar_1 []uuid.UUID
 
 const nfyOriginalMessageStatus = `-- name: NfyOriginalMessageStatus :one
 SELECT
-    om.alert_id, om.alert_log_id, om.channel_id, om.contact_method_id, om.created_at, om.cycle_id, om.escalation_policy_id, om.fired_at, om.id, om.last_status, om.last_status_at, om.message_type, om.next_retry_at, om.provider_msg_id, om.provider_seq, om.retry_count, om.schedule_id, om.sending_deadline, om.sent_at, om.service_id, om.src_value, om.status_alert_ids, om.status_details, om.user_id, om.user_verification_code_id,
+    om.alert_id, om.alert_log_id, om.channel_id, om.contact_method_id, om.contact_response_version, om.created_at, om.cycle_id, om.escalation_policy_id, om.fired_at, om.id, om.last_status, om.last_status_at, om.membership_response_version, om.message_type, om.next_retry_at, om.notification_stage_path_id, om.provider_msg_id, om.provider_seq, om.response_bundle_organization_id, om.retry_count, om.schedule_id, om.sending_deadline, om.sent_at, om.service_id, om.src_value, om.stage_entry_id, om.status_alert_ids, om.status_details, om.user_id, om.user_verification_code_id,
     cm.dest AS cm_dest,
     ch.dest AS ch_dest
 FROM
@@ -4248,6 +4192,7 @@ func (q *Queries) NfyOriginalMessageStatus(ctx context.Context, arg NfyOriginalM
 		&i.OutgoingMessage.AlertLogID,
 		&i.OutgoingMessage.ChannelID,
 		&i.OutgoingMessage.ContactMethodID,
+		&i.OutgoingMessage.ContactResponseVersion,
 		&i.OutgoingMessage.CreatedAt,
 		&i.OutgoingMessage.CycleID,
 		&i.OutgoingMessage.EscalationPolicyID,
@@ -4255,16 +4200,20 @@ func (q *Queries) NfyOriginalMessageStatus(ctx context.Context, arg NfyOriginalM
 		&i.OutgoingMessage.ID,
 		&i.OutgoingMessage.LastStatus,
 		&i.OutgoingMessage.LastStatusAt,
+		&i.OutgoingMessage.MembershipResponseVersion,
 		&i.OutgoingMessage.MessageType,
 		&i.OutgoingMessage.NextRetryAt,
+		&i.OutgoingMessage.NotificationStagePathID,
 		&i.OutgoingMessage.ProviderMsgID,
 		&i.OutgoingMessage.ProviderSeq,
+		&i.OutgoingMessage.ResponseBundleOrganizationID,
 		&i.OutgoingMessage.RetryCount,
 		&i.OutgoingMessage.ScheduleID,
 		&i.OutgoingMessage.SendingDeadline,
 		&i.OutgoingMessage.SentAt,
 		&i.OutgoingMessage.ServiceID,
 		&i.OutgoingMessage.SrcValue,
+		&i.OutgoingMessage.StageEntryID,
 		pq.Array(&i.OutgoingMessage.StatusAlertIds),
 		&i.OutgoingMessage.StatusDetails,
 		&i.OutgoingMessage.UserID,

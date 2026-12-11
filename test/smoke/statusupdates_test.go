@@ -87,5 +87,6 @@ func TestStatusUpdates(t *testing.T) {
 
 	// Ensure status updates are not sent to the user that caused them.
 	h.CreateAlert(h.UUID("sid"), "third alert")
-	d1.ExpectSMS("third alert").ThenReply("c").ThenExpect("closed")
+	third := d1.ExpectSMS("third alert")
+	third.ThenReply(notificationReply(t, third, 2)).ThenExpect("Response applied to 1 of 1 notified alerts")
 }

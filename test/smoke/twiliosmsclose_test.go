@@ -15,9 +15,9 @@ func TestTwilioSMSClose(t *testing.T) {
 	insert into users (id, name, email, role) 
 	values 
 		({{uuid "user"}}, 'bob', 'joe', 'user');
-	insert into user_contact_methods (id, user_id, name, type, value) 
+	insert into user_contact_methods (id, user_id, name, type, value, pending)
 	values
-		({{uuid "cm1"}}, {{uuid "user"}}, 'personal', 'SMS', {{phone "1"}});
+		({{uuid "cm1"}}, {{uuid "user"}}, 'personal', 'SMS', {{phone "1"}}, false);
 
 	insert into user_notification_rules (user_id, contact_method_id, delay_minutes) 
 	values
@@ -49,9 +49,9 @@ func TestTwilioSMSClose(t *testing.T) {
 	tw := h.Twilio(t)
 	d1 := tw.Device(h.Phone("1"))
 
-	d1.ExpectSMS("testing").
-		ThenReply("close 1").
-		ThenExpect("closed")
+	sms := d1.ExpectSMS("testing")
+	sms.ThenReply(notificationReply(t, sms, 2)).
+		ThenExpect("Response applied to 1 of 1 notified alerts")
 
 	h.FastForward(time.Hour)
 	// no more messages

@@ -49,6 +49,12 @@ const (
 	ResourceMessageStatusHistory
 	ResourceNotificationChannel
 	ResourceScheduleTarget
+	ResourceAlertNotificationMember
+	ResourceAlertResponseResult
+	ResourceAlertStageRecipient
+	ResourceAlertStagePath
+	ResourceAlertLogicalNotification
+	ResourceAlertDeliveryAttempt
 	resourceKindEnd
 )
 
@@ -129,6 +135,13 @@ const (
 	RelationshipUserLog
 	RelationshipRetainedChannel
 	RelationshipFavoriteOwner
+	RelationshipAlertNotificationMember
+	RelationshipAlertResponseResult
+	RelationshipAlertStageRecipient
+	RelationshipAlertStagePath
+	RelationshipAlertNotificationLastMember
+	RelationshipAlertNotificationShared
+	RelationshipAlertNotificationDelivery
 	relationshipKindEnd
 )
 

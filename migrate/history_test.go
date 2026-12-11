@@ -15,7 +15,7 @@ func TestEmbeddedCanonicalHistory(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got, want := len(history.entries), 319; got != want {
+	if got, want := len(history.entries), 321; got != want {
 		t.Fatalf("canonical entry count = %d, want %d", got, want)
 	}
 	if tail := history.entries[313]; tail.ID != "20261206154550-personal-graphql-api-key.sql" || tail.PredecessorID != "20261206115044-service-integration-key-expiry-notification.sql" {
@@ -36,6 +36,12 @@ func TestEmbeddedCanonicalHistory(t *testing.T) {
 	}
 	if tail := history.entries[317]; tail.Name != retiredUIKMigration || tail.PredecessorID != history.entries[316].ID {
 		t.Fatalf("unexpected UIK decommission migration: %q after %q", tail.ID, tail.PredecessorID)
+	}
+	if entry := history.entries[319]; entry.Name != "alert-operations" || entry.PredecessorID != history.entries[318].ID {
+		t.Fatalf("unexpected Alert operations migration: %q after %q", entry.ID, entry.PredecessorID)
+	}
+	if entry := history.entries[320]; entry.Name != "notification-response" || entry.PredecessorID != history.entries[319].ID {
+		t.Fatalf("unexpected notification response migration: %q after %q", entry.ID, entry.PredecessorID)
 	}
 	// The exact original manifest, all 1–290 SQL digests and provenance are
 	// pinned by the append-aware A1 prefix check; no old entry is relaxed.

@@ -125,7 +125,8 @@ func (s *Server) postWithin(ctx context.Context, url string, v url.Values) ([]by
 		return nil, err
 	}
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	req.Header.Set("X-Twilio-Signature", string(twilio.Signature(s.cfg.AuthToken, url, v)))
+	signedURL, _, _ := strings.Cut(url, "#")
+	req.Header.Set("X-Twilio-Signature", string(twilio.Signature(s.cfg.AuthToken, signedURL, v)))
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
 		return nil, err
@@ -268,15 +269,15 @@ func (s *Server) EnableRCS(msgSvcID string) (string, error) {
 	s.mx.Lock()
 	defer s.mx.Unlock()
 
-	if _, ok := s.msgSvc[msgSvcID]; !ok {
+	numbers := s.msgSvc[msgSvcID]
+	if len(numbers) == 0 {
 		return "", errors.New("messaging service not found")
 	}
 	seq := atomic.AddUint64(&s.sidSeq, 1)
 	rcsID := fmt.Sprintf("test_%04d_agent", seq)
 	s.rcs[msgSvcID] = rcsID
 
-	url := s.msgSvc[msgSvcID][0]
-	s.callbacks["SMS:"+rcsID] = url
+	s.callbacks["SMS:"+rcsID] = s.callbacks["SMS:"+numbers[0]]
 
 	return rcsID, nil
 }

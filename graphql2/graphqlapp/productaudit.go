@@ -224,7 +224,7 @@ func fillFavoriteAuditTarget(ctx context.Context, tx *sql.Tx, kind assignment.Ta
 
 func productAuditDiagnosticField(name string) bool {
 	switch name {
-	case "createAlert", "updateAlerts", "updateAlertsByService", "closeMatchingAlert", "escalateAlerts",
+	case "createAlert", "updateAlerts", "updateAlertsByService", "escalateAlerts", "setAlertNoiseReason",
 		"createService", "createEscalationPolicy", "createEscalationPolicyStep", "createSchedule", "createRotation",
 		"createIntegrationKey", "createPersonalKey", "revokePersonalKey", "createUser", "updateUser", "createBasicAuth", "updateBasicAuth", "addAuthSubject",
 		"createUserContactMethod", "updateUserContactMethod", "createUserNotificationRule", "sendContactMethodVerification",

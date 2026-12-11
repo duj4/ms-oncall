@@ -58,8 +58,13 @@ func NewDB(ctx context.Context, db *sql.DB, log *alertlog.Store) (*DB, error) {
 					cycle.user_id,
 					cycle.started_at,
 					cycle.last_tick,
-					coalesce(affiliation.id notnull and ep.organization_id = svc.organization_id, false) recipient_valid
+					cycle.stage_entry_id,
+					cycle.membership_response_version,
+					coalesce(affiliation.id notnull and ep.organization_id = svc.organization_id
+						AND (cycle.membership_response_version IS NULL
+						     OR cycle.membership_response_version = u.membership_response_version), false) recipient_valid
 				from notification_policy_cycles cycle
+				left join users u on u.id = cycle.user_id
 				left join alerts a on a.id = cycle.alert_id
 				left join services svc on svc.id = a.service_id
 				left join escalation_policies ep on ep.id = svc.escalation_policy_id
@@ -108,36 +113,45 @@ func NewDB(ctx context.Context, db *sql.DB, log *alertlog.Store) (*DB, error) {
 					from deleted del
 					where lock.id = del.id
 				)
+			), routes as (
+				select cycle.id cycle_id, cycle.alert_id, cycle.user_id, cycle.stage_entry_id,
+				       cycle.membership_response_version, cm.id contact_method_id,
+				       cm.contact_response_version, null::uuid as path_id
+				from process_cycles cycle
+				join user_notification_rules rule on rule.user_id = cycle.user_id
+				join user_contact_methods cm on cm.id = rule.contact_method_id and cm.user_id = rule.user_id
+				where cycle.recipient_valid and cycle.stage_entry_id is null
+				  and (cycle.last_tick is null or make_interval(mins => rule.delay_minutes) > (cycle.last_tick - cycle.started_at))
+				  and make_interval(mins => rule.delay_minutes) <= (now() - cycle.started_at)
+				union all
+				select cycle.id, cycle.alert_id, cycle.user_id, cycle.stage_entry_id,
+				       cycle.membership_response_version, cm.id, cm.contact_response_version, path.id
+				from process_cycles cycle
+				join notification_stage_paths path on path.cycle_id = cycle.id and path.queued_at is null
+				join user_notification_rules rule on rule.id = path.rule_id and rule.user_id = cycle.user_id
+					and rule.contact_method_id = path.contact_method_id and rule.delay_minutes = path.delay_minutes
+				join user_contact_methods cm on cm.id = rule.contact_method_id and cm.user_id = rule.user_id
+					and cm.contact_response_version = path.contact_response_version and not cm.disabled
+					and (not cm.pending or cm.dest->>'Type' not in ('builtin-twilio-sms', 'builtin-twilio-voice'))
+				where cycle.recipient_valid and path.due_at <= now()
 			), inserted as (
 				insert into outgoing_messages (
-					message_type,
-					contact_method_id,
-					alert_id,
-					cycle_id,
-					user_id,
-					service_id,
-					escalation_policy_id
+					message_type, contact_method_id, alert_id, cycle_id, user_id,
+					service_id, escalation_policy_id, stage_entry_id, membership_response_version, contact_response_version,
+					notification_stage_path_id
 				)
 				select distinct
 					cast('alert_notification' as enum_outgoing_messages_type),
-					rule.contact_method_id,
-					cycle.alert_id,
-					cycle.id,
-					rule.user_id,
-					a.service_id,
-					svc.escalation_policy_id
-				from process_cycles cycle
-				join alerts a on a.id = cycle.alert_id
+					route.contact_method_id, route.alert_id, route.cycle_id, route.user_id,
+					a.service_id, svc.escalation_policy_id, route.stage_entry_id,
+					route.membership_response_version, route.contact_response_version, route.path_id
+				from routes route
+				join alerts a on a.id = route.alert_id
 				join services svc on svc.id = a.service_id
-				join user_notification_rules rule on
-					rule.user_id = cycle.user_id and
-					(
-						cycle.last_tick isnull or
-						concat(rule.delay_minutes,' minutes')::interval > (cycle.last_tick - cycle.started_at)
-					) and
-					concat(rule.delay_minutes,' minutes')::interval <= (now() - cycle.started_at)
-				where cycle.recipient_valid
-				returning cycle_id
+				returning cycle_id, notification_stage_path_id
+			), _mark_paths as (
+				update notification_stage_paths p set queued_at = now()
+				from inserted msg where msg.notification_stage_path_id = p.id
 			), no_first_notif_sent as (
 				select user_id, alert_id
 				from process_cycles

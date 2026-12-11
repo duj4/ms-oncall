@@ -27,16 +27,16 @@ var alertTempl = template.Must(template.New("alertSMS").Parse(`{{.AppName}}: Ale
 {{.Link}}{{end}}
 {{- if .Code}}
 
-Reply '{{.Code}}a' to ack, '{{.Code}}e' to escalate, '{{.Code}}c' to close.{{end}}`))
+Reply '1 {{.Code}}' to ack, '2 {{.Code}}' to close, '3 {{.Code}}' to escalate.{{end}}`))
 
-var bundleTempl = template.Must(template.New("alertBundleSMS").Parse(`{{.AppName}}: Svc '{{.ServiceName}}': {{.Count}} unacked alert{{if gt .Count 1}}s{{end}}
+var bundleTempl = template.Must(template.New("alertBundleSMS").Parse(`{{.AppName}}: {{if .ServiceName}}Svc '{{.ServiceName}}': {{end}}{{.Count}} unacked alert{{if gt .Count 1}}s{{end}}
 
 {{- if .Link }}
 
 	{{.Link}}
 {{end}}
 {{- if .Code}}
-	Reply '{{.Code}}aa' to ack all, '{{.Code}}cc' to close all.{{end}}`))
+	Reply '1 {{.Code}}' to ack or '2 {{.Code}}' to close these alerts.{{end}}`))
 
 var statusTempl = template.Must(template.New("alertStatusSMS").Parse(`{{.AppName}}: Alert #{{.AlertID}}{{- if .Summary }}: {{.Summary}}{{end}}
 
@@ -170,13 +170,13 @@ func renderMinGSMSegments(inputs []string, render func(inputs []string) (string,
 //
 // Non-GSM characters will be replaced with '?' and fields will be
 // truncated (as needed) to use the minimum number of message segments.
-func renderAlertMessage(appName string, a notification.Alert, link string, code int) (string, error) {
+func renderAlertMessage(appName string, a notification.Alert, link string, code string) (string, error) {
 	var buf bytes.Buffer
 	var data struct {
 		AppName string
 		notification.Alert
 		Link string
-		Code int
+		Code string
 	}
 	data.AppName = appName
 	data.Alert = a
@@ -232,14 +232,14 @@ func renderAlertStatusMessage(appName string, a notification.AlertStatus) (strin
 //
 // Non-GSM characters will be replaced with '?' and fields will be
 // truncated (as needed) to use the minimum number of message segments.
-func renderAlertBundleMessage(appName string, a notification.AlertBundle, link string, code int) (string, error) {
+func renderAlertBundleMessage(appName string, a notification.AlertBundle, link string, code string) (string, error) {
 	var buf bytes.Buffer
 
 	var data struct {
 		AppName string
 		notification.AlertBundle
 		Link string
-		Code int
+		Code string
 	}
 	data.AppName = appName
 	data.AlertBundle = a

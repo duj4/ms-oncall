@@ -28,7 +28,29 @@ func (q *Query) MessageStatusHistory(ctx context.Context, idStr string) ([]graph
 		return nil, err
 	}
 
-	msgs, err := gadb.New(q.DB).GraphQL_MessageStatusHistory(ctx, id)
+	// The legacy history policy has a separate disposition. Newly
+	// persisted notification evidence receives its own PA boundary.
+	tx, err := q.DB.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true})
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = tx.Rollback() }()
+	var governed bool
+	if err := tx.QueryRowContext(ctx, `SELECT EXISTS (
+		SELECT FROM logical_alert_notifications WHERE id = $1
+	) OR EXISTS (
+		SELECT FROM outgoing_messages WHERE id = $1 AND (response_bundle_organization_id IS NOT NULL
+			OR stage_entry_id IS NOT NULL AND contact_method_id IS NOT NULL)
+	)`, id).Scan(&governed); err != nil {
+		return nil, err
+	}
+	if governed {
+		if err := authorizeMessageDiagnostics(ctx); err != nil {
+			return nil, err
+		}
+	}
+
+	msgs, err := gadb.New(tx).GraphQL_MessageStatusHistory(ctx, id)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}

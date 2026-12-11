@@ -49,7 +49,10 @@ type SearchOptions struct {
 
 	// NotifiedUserID will include all alerts the specified user has been
 	// notified for to the results.
-	NotifiedUserID string `json:"e,omitempty"`
+	NotifiedUserID string `json:"-"`
+
+	IncludeNotified bool   `json:"notified,omitempty"`
+	Scope           string `json:"org,omitempty"`
 
 	// Limit restricts the maximum number of rows returned. Default is 50.
 	// Note: Limit is applied AFTER AfterID is taken into account.
@@ -106,6 +109,12 @@ var searchTemplate = template.Must(template.New("alert-search").Funcs(search.Hel
 		AND (:organizationID::uuid IS NULL OR EXISTS (
 			SELECT 1 FROM services svc WHERE svc.id = a.service_id AND svc.organization_id = :organizationID
 		))
+	{{ if .Global }}
+		AND EXISTS (
+			SELECT FROM services s JOIN normal_organizations n ON n.organization_id = s.organization_id
+			WHERE s.id = a.service_id
+		)
+	{{ end }}
 	{{ if .Omit }}
 		AND not a.id = any(:omit)
 	{{ end }}
@@ -157,6 +166,7 @@ var searchTemplate = template.Must(template.New("alert-search").Funcs(search.Hel
 type renderData struct {
 	SearchOptions
 	organizationID *uuid.UUID
+	Global         bool
 }
 
 func (opts renderData) SortStr() string {
@@ -273,6 +283,17 @@ func (s *Store) Search(ctx context.Context, opts *SearchOptions) ([]Alert, error
 
 // SearchScoped keeps Organization authority separate from cursor/search state.
 func (s *Store) SearchScoped(ctx context.Context, opts *SearchOptions, organizationID *uuid.UUID) ([]Alert, error) {
+	return s.search(ctx, opts, organizationID, false)
+}
+
+func (s *Store) SearchGlobal(ctx context.Context, opts *SearchOptions) ([]Alert, error) {
+	if err := requireGlobalAlertAuthority(ctx); err != nil {
+		return nil, err
+	}
+	return s.search(ctx, opts, nil, true)
+}
+
+func (s *Store) search(ctx context.Context, opts *SearchOptions, organizationID *uuid.UUID, global bool) ([]Alert, error) {
 	err := permission.LimitCheckAny(ctx, permission.System, permission.User)
 	if err != nil {
 		return nil, err
@@ -284,7 +305,7 @@ func (s *Store) SearchScoped(ctx context.Context, opts *SearchOptions, organizat
 	if err := checkOrganizationID(organizationID); err != nil {
 		return nil, err
 	}
-	data, err := (renderData{SearchOptions: *opts, organizationID: organizationID}).Normalize()
+	data, err := (renderData{SearchOptions: *opts, organizationID: organizationID, Global: global}).Normalize()
 	if err != nil {
 		return nil, err
 	}

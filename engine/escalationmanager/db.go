@@ -91,7 +91,7 @@ func NewDB(ctx context.Context, db *sql.DB, log *alertlog.Store) (*DB, error) {
 
 		newPolicies: p.P(`
 			with to_escalate as (
-				select alert_id, step.id ep_step_id, step.delay, step.escalation_policy_id, a.service_id, step.multi_ack
+				select alert_id, step.id ep_step_id, step.delay, step.escalation_policy_id, a.service_id, step.multi_ack, gen_random_uuid() stage_entry_id
 				from escalation_policy_state state
 				join escalation_policy_steps step on
 					step.escalation_policy_id = state.escalation_policy_id and
@@ -102,7 +102,7 @@ func NewDB(ctx context.Context, db *sql.DB, log *alertlog.Store) (*DB, error) {
 				for update skip locked
 				limit 1000
 			), _step_cycles as (
-				select esc.alert_id, on_call.user_id, esc.ep_step_id, esc.multi_ack
+				select esc.alert_id, on_call.user_id, esc.ep_step_id, esc.multi_ack, esc.stage_entry_id, u.membership_response_version
 				from to_escalate esc
 				join ep_step_on_call_users on_call on
 					on_call.end_time isnull and
@@ -113,9 +113,15 @@ func NewDB(ctx context.Context, db *sql.DB, log *alertlog.Store) (*DB, error) {
 				join services svc on svc.id = esc.service_id and svc.organization_id = ep.organization_id
 				join (` + organization.CurrentEscalationStepStaffingQuery + `) current_staffing on
 					current_staffing.step_id = esc.ep_step_id and current_staffing.user_id = on_call.user_id
+				join users u on u.id = on_call.user_id
 			), _cycles as (
-				insert into notification_policy_cycles (alert_id, user_id, multi_ack)
-				select alert_id, user_id, multi_ack from _step_cycles
+				insert into notification_policy_cycles (alert_id, user_id, multi_ack, stage_entry_id, membership_response_version)
+				select alert_id, user_id, multi_ack, stage_entry_id, membership_response_version from _step_cycles
+			), _stage_recipients as (
+				insert into notification_stage_recipients (alert_id, stage_entry_id, user_id, membership_response_version)
+				select alert_id, stage_entry_id, user_id, membership_response_version
+				from _step_cycles
+				on conflict do nothing
 			), _step_channels as (
 				select
 					cast('alert_notification' as enum_outgoing_messages_type),
@@ -145,6 +151,8 @@ func NewDB(ctx context.Context, db *sql.DB, log *alertlog.Store) (*DB, error) {
 					last_escalation = now(),
 					next_escalation = now() + (cast(esc.delay as text)||' minutes')::interval,
 					escalation_policy_step_id = esc.ep_step_id,
+					stage_entry_id = esc.stage_entry_id,
+					response_recheck_at = now() + interval '1 minute',
 					force_escalation = false
 				from
 					to_escalate esc
@@ -167,7 +175,7 @@ func NewDB(ctx context.Context, db *sql.DB, log *alertlog.Store) (*DB, error) {
 					state.escalation_policy_step_number >= ep.step_count repeated,
 					a.service_id,
 					step.escalation_policy_id,
-					step.multi_ack
+					step.multi_ack, gen_random_uuid() stage_entry_id
 				from escalation_policy_state state
 				join alerts a on a.id = state.alert_id and (a.status = 'triggered' or state.force_escalation)
 				join escalation_policies ep on ep.id = state.escalation_policy_id
@@ -184,7 +192,7 @@ func NewDB(ctx context.Context, db *sql.DB, log *alertlog.Store) (*DB, error) {
 				for update skip locked
 				limit 100
 			), _step_cycles as (
-				select esc.alert_id, on_call.user_id, esc.ep_step_id, esc.multi_ack
+				select esc.alert_id, on_call.user_id, esc.ep_step_id, esc.multi_ack, esc.stage_entry_id, u.membership_response_version
 				from to_escalate esc
 				join ep_step_on_call_users on_call on
 					on_call.end_time isnull and
@@ -195,10 +203,15 @@ func NewDB(ctx context.Context, db *sql.DB, log *alertlog.Store) (*DB, error) {
 				join services svc on svc.id = esc.service_id and svc.organization_id = ep.organization_id
 				join (` + organization.CurrentEscalationStepStaffingQuery + `) current_staffing on
 					current_staffing.step_id = esc.ep_step_id and current_staffing.user_id = on_call.user_id
+				join users u on u.id = on_call.user_id
 			), _cycles as (
-				insert into notification_policy_cycles (alert_id, user_id, multi_ack)
-				select alert_id, user_id, multi_ack
+				insert into notification_policy_cycles (alert_id, user_id, multi_ack, stage_entry_id, membership_response_version)
+				select alert_id, user_id, multi_ack, stage_entry_id, membership_response_version from _step_cycles
+			), _stage_recipients as (
+				insert into notification_stage_recipients (alert_id, stage_entry_id, user_id, membership_response_version)
+				select alert_id, stage_entry_id, user_id, membership_response_version
 				from _step_cycles
+				on conflict do nothing
 			), _step_channels as (
 				select
 					cast('alert_notification' as enum_outgoing_messages_type),
@@ -229,6 +242,8 @@ func NewDB(ctx context.Context, db *sql.DB, log *alertlog.Store) (*DB, error) {
 					next_escalation = now() + (cast(esc.delay as text)||' minutes')::interval,
 					escalation_policy_step_number = esc.step_number,
 					escalation_policy_step_id = esc.ep_step_id,
+					stage_entry_id = esc.stage_entry_id,
+					response_recheck_at = now() + interval '1 minute',
 					force_escalation = false
 				from
 					to_escalate esc
@@ -252,7 +267,7 @@ func NewDB(ctx context.Context, db *sql.DB, log *alertlog.Store) (*DB, error) {
 					oldStep.step_number + 1 >= ep.step_count repeated,
 					nextStep.escalation_policy_id,
 					a.service_id,
-					nextStep.multi_ack
+					nextStep.multi_ack, gen_random_uuid() stage_entry_id
 				from escalation_policy_state state
 				join alerts a on a.id = state.alert_id and (a.status = 'triggered' or state.force_escalation)
 				join escalation_policies ep on ep.id = state.escalation_policy_id
@@ -262,7 +277,7 @@ func NewDB(ctx context.Context, db *sql.DB, log *alertlog.Store) (*DB, error) {
 					nextStep.step_number = CASE
 						WHEN oldStep.step_number + 1 < ep.step_count THEN
 							oldStep.step_number + 1
-						WHEN force_escalation OR ep.repeat = -1 THEN 0
+						WHEN force_escalation THEN 0
 						WHEN state.loop_count < ep.repeat THEN 0
 						ELSE -1
 					END
@@ -275,7 +290,7 @@ func NewDB(ctx context.Context, db *sql.DB, log *alertlog.Store) (*DB, error) {
 				for update skip locked
 				limit 500
 			), _step_cycles as (
-				select esc.alert_id, on_call.user_id, esc.ep_step_id, esc.multi_ack
+				select esc.alert_id, on_call.user_id, esc.ep_step_id, esc.multi_ack, esc.stage_entry_id, u.membership_response_version
 				from to_escalate esc
 				join ep_step_on_call_users on_call on
 					on_call.end_time isnull and
@@ -286,10 +301,15 @@ func NewDB(ctx context.Context, db *sql.DB, log *alertlog.Store) (*DB, error) {
 				join services svc on svc.id = esc.service_id and svc.organization_id = ep.organization_id
 				join (` + organization.CurrentEscalationStepStaffingQuery + `) current_staffing on
 					current_staffing.step_id = esc.ep_step_id and current_staffing.user_id = on_call.user_id
+				join users u on u.id = on_call.user_id
 			), _cycles as (
-				insert into notification_policy_cycles (alert_id, user_id, multi_ack)
-				select alert_id, user_id, multi_ack
+				insert into notification_policy_cycles (alert_id, user_id, multi_ack, stage_entry_id, membership_response_version)
+				select alert_id, user_id, multi_ack, stage_entry_id, membership_response_version from _step_cycles
+			), _stage_recipients as (
+				insert into notification_stage_recipients (alert_id, stage_entry_id, user_id, membership_response_version)
+				select alert_id, stage_entry_id, user_id, membership_response_version
 				from _step_cycles
+				on conflict do nothing
 			), _step_channels as (
 				select
 					cast('alert_notification' as enum_outgoing_messages_type),
@@ -320,6 +340,8 @@ func NewDB(ctx context.Context, db *sql.DB, log *alertlog.Store) (*DB, error) {
 					next_escalation = now() + (cast(esc.delay as text)||' minutes')::interval,
 					escalation_policy_step_number = esc.step_number,
 					escalation_policy_step_id = esc.ep_step_id,
+					stage_entry_id = esc.stage_entry_id,
+					response_recheck_at = now() + interval '1 minute',
 					loop_count = CASE WHEN esc.repeated THEN loop_count + 1 ELSE loop_count END,
 					force_escalation = false
 				from

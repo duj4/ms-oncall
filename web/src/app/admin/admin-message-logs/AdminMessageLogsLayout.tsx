@@ -30,6 +30,9 @@ const query = gql`
         serviceName
         alertID
         providerID
+        sentAt
+        retryCount
+        hasAlertNotificationEvidence
       }
       pageInfo {
         hasNextPage

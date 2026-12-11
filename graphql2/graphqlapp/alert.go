@@ -184,6 +184,21 @@ func (a *AlertLogEntry) notificationSentState(ctx context.Context, obj *alertlog
 		return nil, nil
 	}
 
+	messageID, err := uuid.Parse(meta.MessageID)
+	if err != nil {
+		return nil, nil
+	}
+	var governed, member bool
+	err = a.DB.QueryRowContext(ctx, `
+		SELECT EXISTS (SELECT FROM logical_alert_notifications WHERE id = $1),
+		       EXISTS (SELECT FROM logical_alert_notification_members WHERE notification_id = $1 AND alert_id = $2)`,
+		messageID, obj.AlertID()).Scan(&governed, &member)
+	if err != nil {
+		return nil, err
+	}
+	if governed && !member {
+		return nil, nil
+	}
 	s, err := (*App)(a).FindOneNotificationMessageStatus(ctx, meta.MessageID)
 	if err != nil {
 		return nil, errors.Wrap(err, "find alert log state")
@@ -192,6 +207,11 @@ func (a *AlertLogEntry) notificationSentState(ctx context.Context, obj *alertlog
 		return nil, nil
 	}
 
+	if governed && authorizeMessageDiagnostics(ctx) != nil {
+		safe := s.Status
+		safe.Details = ""
+		return notificationStateFromSendResult(safe, ""), nil
+	}
 	return notificationStateFromSendResult(s.Status, s.SrcValue), nil
 }
 
@@ -225,7 +245,11 @@ func (a *AlertLogEntry) State(ctx context.Context, obj *alertlog.Entry) (*graphq
 }
 
 func (q *Query) Alert(ctx context.Context, alertID int) (*alert.Alert, error) {
-	return (*App)(q).FindOneAlert(ctx, alertID)
+	a, err := (*App)(q).FindOneAlert(ctx, alertID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	return a, err
 }
 
 /*
@@ -262,13 +286,26 @@ func (q *Query) mergeFavorites(ctx context.Context, svcs []string) ([]string, er
 }
 
 func (q *Query) Alerts(ctx context.Context, opts *graphql2.AlertSearchOptions) (conn *graphql2.AlertConnection, err error) {
-	organizationID, scopeErr := rootStoreOrganizationID(ctx)
-	if scopeErr != nil {
-		return nil, scopeErr
-	}
-
 	if opts == nil {
 		opts = new(graphql2.AlertSearchOptions)
+	}
+	allNormal := opts.AllNormalOrganizations != nil && *opts.AllNormalOrganizations
+	var organizationID *uuid.UUID
+	if allNormal {
+		if opts.TargetOrganizationID != nil {
+			return nil, validation.NewGenericError("choose one Alert search scope")
+		}
+	} else {
+		organizationID, err = (*App)(q).rootListScope(ctx, opts.TargetOrganizationID)
+		if err != nil {
+			return nil, err
+		}
+	}
+	searchScope := "local"
+	if allNormal {
+		searchScope = "all-normal"
+	} else if organizationID != nil {
+		searchScope = organizationID.String()
 	}
 
 	var s alert.SearchOptions
@@ -283,10 +320,6 @@ func (q *Query) Alerts(ctx context.Context, opts *graphql2.AlertSearchOptions) (
 		s.Search = *opts.Search
 	}
 	s.Omit = opts.Omit
-	if opts.IncludeNotified != nil && *opts.IncludeNotified {
-		s.NotifiedUserID = permission.UserID(ctx)
-	}
-
 	err = validate.Many(
 		validate.Range("ServiceIDs", len(opts.FilterByServiceID), 0, 50),
 		validate.Range("First", s.Limit, 1, 1000),
@@ -302,7 +335,12 @@ func (q *Query) Alerts(ctx context.Context, opts *graphql2.AlertSearchOptions) (
 		if err != nil {
 			return nil, errors.Wrap(err, "parse cursor")
 		}
+		if s.Scope != searchScope {
+			return nil, validation.NewGenericError("Alert search scope changed")
+		}
 	} else {
+		s.Scope = searchScope
+		s.IncludeNotified = opts.IncludeNotified != nil && *opts.IncludeNotified
 		if opts.FavoritesOnly != nil && *opts.FavoritesOnly {
 			s.ServiceFilter.IDs, err = q.mergeFavorites(ctx, opts.FilterByServiceID)
 			if err != nil {
@@ -351,9 +389,17 @@ func (q *Query) Alerts(ctx context.Context, opts *graphql2.AlertSearchOptions) (
 		}
 	}
 
+	if s.IncludeNotified {
+		s.NotifiedUserID = permission.UserID(ctx)
+	}
 	s.Limit++
 
-	alerts, err := q.AlertStore.SearchScoped(ctx, &s, organizationID)
+	var alerts []alert.Alert
+	if allNormal {
+		alerts, err = q.AlertStore.SearchGlobal(ctx, &s)
+	} else {
+		alerts, err = q.AlertStore.SearchScoped(ctx, &s, organizationID)
+	}
 	if err != nil {
 		return conn, err
 	}
@@ -415,34 +461,8 @@ func (a *Alert) Metrics(ctx context.Context, raw *alert.Alert) (*alertmetrics.Me
 	return (*App)(a).FindOneAlertMetric(ctx, raw.ID)
 }
 
-func (m *Mutation) CloseMatchingAlert(ctx context.Context, input graphql2.CloseMatchingAlertInput) (bool, error) {
-	organizationID, scopeErr := rootStoreOrganizationID(ctx)
-	if scopeErr != nil {
-		return false, scopeErr
-	}
-
-	a := &alert.Alert{
-		ServiceID: input.ServiceID,
-		Status:    alert.StatusClosed,
-	}
-
-	if input.Summary != nil {
-		a.Summary = validate.SanitizeText(*input.Summary, alert.MaxSummaryLength)
-	}
-	if input.Details != nil {
-		a.Details = validate.SanitizeText(*input.Details, alert.MaxDetailsLength)
-	}
-	if input.Dedup != nil {
-		a.Dedup = alert.NewUserDedup(*input.Dedup)
-	}
-
-	ctx = alertlog.WithProductOperation(ctx, alertlog.ProductCloseMatching)
-	a, _, err := m.AlertStore.CreateOrUpdateScoped(ctx, a, organizationID)
-	return a != nil, err
-}
-
 func (m *Mutation) CreateAlert(ctx context.Context, input graphql2.CreateAlertInput) (*alert.Alert, error) {
-	organizationID, scopeErr := rootStoreOrganizationID(ctx)
+	organizationID, scopeErr := (*App)(m).rootReadScope(ctx, assignment.TargetTypeService, input.ServiceID)
 	if scopeErr != nil {
 		return nil, scopeErr
 	}
@@ -522,19 +542,10 @@ func (a *Alert) NoiseReason(ctx context.Context, raw *alert.Alert) (*string, err
 }
 
 func (m *Mutation) SetAlertNoiseReason(ctx context.Context, input graphql2.SetAlertNoiseReasonInput) (bool, error) {
-	organizationID, scopeErr := rootStoreOrganizationID(ctx)
-	if scopeErr != nil {
-		return false, scopeErr
-	}
-
-	err := m.AlertStore.UpdateFeedbackScoped(ctx, &alert.Feedback{
-		ID:          input.AlertID,
-		NoiseReason: input.NoiseReason,
-	}, organizationID)
-	if err != nil {
-		return false, err
-	}
-	return true, nil
+	_, err := m.UpdateAlerts(ctx, graphql2.UpdateAlertsInput{
+		AlertIDs: []int{input.AlertID}, NoiseReason: &input.NoiseReason,
+	})
+	return err == nil, err
 }
 
 func (a *Alert) RecentEvents(ctx context.Context, obj *alert.Alert, opts *graphql2.AlertRecentEventsOptions) (*graphql2.AlertLogEntryConnection, error) {
@@ -542,21 +553,29 @@ func (a *Alert) RecentEvents(ctx context.Context, obj *alert.Alert, opts *graphq
 }
 
 func (a *App) RecentAlertEvents(ctx context.Context, opts *graphql2.AlertRecentEventsOptions, s alertlog.SearchOptions) (*graphql2.AlertLogEntryConnection, error) {
-	organizationID, err := rootStoreOrganizationID(ctx)
-	if err != nil {
-		return nil, err
+	var organizationID *uuid.UUID
+	for _, id := range s.FilterAlertIDs {
+		target, err := a.alertTargetScope(ctx, id)
+		if err != nil {
+			return nil, err
+		}
+		if organizationID != nil && (target == nil || *organizationID != *target) {
+			return nil, permission.NewAccessDenied("Alert event targets must share an Organization")
+		}
+		organizationID = target
+		if err := a.AlertStore.CheckOrganization(ctx, a.DB, id, target); err != nil {
+			return nil, err
+		}
 	}
-	if organizationID != nil {
-		for _, id := range s.FilterAlertIDs {
-			if err := a.AlertStore.CheckOrganization(ctx, a.DB, id, organizationID); err != nil {
-				return nil, err
-			}
+	if s.FilterServiceID != nil {
+		target, err := a.rootReadScope(ctx, assignment.TargetTypeService, s.FilterServiceID.String())
+		if err != nil {
+			return nil, err
 		}
-		if s.FilterServiceID != nil {
-			if _, err := a.ServiceStore.FindOne(ctx, s.FilterServiceID.String(), organizationID); err != nil {
-				return nil, err
-			}
+		if organizationID != nil && (target == nil || *organizationID != *target) {
+			return nil, permission.NewAccessDenied("Alert event targets must share an Organization")
 		}
+		organizationID = target
 	}
 
 	if opts == nil {
@@ -675,7 +694,10 @@ func (a *Alert) PendingNotifications(ctx context.Context, obj *alert.Alert) ([]g
 }
 
 func (m *Mutation) EscalateAlerts(ctx context.Context, ids []int) ([]alert.Alert, error) {
-	organizationID, scopeErr := rootStoreOrganizationID(ctx)
+	if err := validate.Range("AlertIDs", len(ids), 1, 1); err != nil {
+		return nil, err
+	}
+	organizationID, scopeErr := (*App)(m).alertTargetScope(ctx, ids[0])
 	if scopeErr != nil {
 		return nil, scopeErr
 	}
@@ -689,16 +711,15 @@ func (m *Mutation) EscalateAlerts(ctx context.Context, ids []int) ([]alert.Alert
 }
 
 func (m *Mutation) UpdateAlerts(ctx context.Context, args graphql2.UpdateAlertsInput) ([]alert.Alert, error) {
-	if permission.IsPersonalKey(ctx) && (args.NewStatus == nil || args.NoiseReason != nil) {
-		return nil, permission.NewAccessDenied("Personal API keys require an explicit alert status change")
+	if (args.NewStatus == nil) == (args.NoiseReason == nil) {
+		return nil, validation.NewGenericError("provide exactly one of 'newStatus' or 'noiseReason'")
 	}
-	organizationID, scopeErr := rootStoreOrganizationID(ctx)
+	if err := validate.Range("AlertIDs", len(args.AlertIDs), 1, 500); err != nil {
+		return nil, err
+	}
+	organizationID, global, scopeErr := alertBatchScope(ctx)
 	if scopeErr != nil {
 		return nil, scopeErr
-	}
-
-	if args.NewStatus != nil && args.NoiseReason != nil {
-		return nil, validation.NewGenericError("cannot set both 'newStatus' and 'noiseReason'")
 	}
 
 	var updatedIDs []int
@@ -716,7 +737,11 @@ func (m *Mutation) UpdateAlerts(ctx context.Context, args graphql2.UpdateAlertsI
 			status = alert.StatusClosed
 		}
 
-		updatedIDs, err = m.AlertStore.UpdateManyAlertStatusScoped(ctx, status, args.AlertIDs, nil, organizationID)
+		if global {
+			updatedIDs, err = m.AlertStore.UpdateManyAlertStatusGlobal(ctx, status, args.AlertIDs)
+		} else {
+			updatedIDs, err = m.AlertStore.UpdateManyAlertStatusScoped(ctx, status, args.AlertIDs, nil, organizationID)
+		}
 		if err != nil {
 			return nil, err
 		}
@@ -724,17 +749,27 @@ func (m *Mutation) UpdateAlerts(ctx context.Context, args graphql2.UpdateAlertsI
 
 	if args.NoiseReason != nil {
 		var err error
-		updatedIDs, err = m.AlertStore.UpdateManyAlertFeedbackScoped(ctx, *args.NoiseReason, args.AlertIDs, organizationID)
+		if global {
+			updatedIDs, err = m.AlertStore.UpdateManyAlertFeedbackGlobal(ctx, *args.NoiseReason, args.AlertIDs)
+		} else {
+			updatedIDs, err = m.AlertStore.UpdateManyAlertFeedbackScoped(ctx, *args.NoiseReason, args.AlertIDs, organizationID)
+		}
 		if err != nil {
 			return nil, err
 		}
 	}
 
+	if global {
+		return m.AlertStore.FindManyGlobal(ctx, updatedIDs)
+	}
 	return m.AlertStore.FindManyScoped(ctx, updatedIDs, organizationID)
 }
 
 func (m *Mutation) UpdateAlertsByService(ctx context.Context, args graphql2.UpdateAlertsByServiceInput) (bool, error) {
-	organizationID, scopeErr := rootStoreOrganizationID(ctx)
+	if err := requireServiceAlertAdministrator(ctx); err != nil {
+		return false, err
+	}
+	organizationID, scopeErr := (*App)(m).rootReadScope(ctx, assignment.TargetTypeService, args.ServiceID)
 	if scopeErr != nil {
 		return false, scopeErr
 	}
@@ -783,19 +818,16 @@ func (a *Alert) MetaValue(ctx context.Context, alert *alert.Alert, key string) (
 // authorizeAlert protects derived fields even when a raw parent bypassed a
 // materializer. The nil compatibility path does not touch the database.
 func (a *App) authorizeAlert(ctx context.Context, id int) error {
-	organizationID, err := rootStoreOrganizationID(ctx)
+	organizationID, err := a.alertTargetScope(ctx, id)
 	if err != nil {
 		return err
-	}
-	if organizationID == nil {
-		return nil
 	}
 	return a.AlertStore.CheckOrganization(ctx, a.DB, id, organizationID)
 }
 
 // currentAlertParent never trusts a caller-supplied ServiceID for human access.
 func (a *App) currentAlertParent(ctx context.Context, raw *alert.Alert) (*alert.Alert, error) {
-	organizationID, err := rootStoreOrganizationID(ctx)
+	organizationID, err := a.alertTargetScope(ctx, raw.ID)
 	if err != nil {
 		return nil, err
 	}
@@ -806,7 +838,7 @@ func (a *App) currentAlertParent(ctx context.Context, raw *alert.Alert) (*alert.
 }
 
 func (a *App) authorizeAlertService(ctx context.Context, id uuid.UUID) error {
-	organizationID, err := rootStoreOrganizationID(ctx)
+	organizationID, err := a.rootReadScope(ctx, assignment.TargetTypeService, id.String())
 	if err != nil {
 		return err
 	}

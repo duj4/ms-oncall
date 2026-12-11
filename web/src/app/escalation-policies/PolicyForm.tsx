@@ -58,18 +58,14 @@ function PolicyForm(props: PolicyFormProps): React.JSX.Element {
             hint='The amount of times it will escalate through all steps'
             label='Repeat Count'
             name='repeat'
-            options={[
-              { label: '0', value: '0' },
-              { label: '1', value: '1' },
-              { label: '2', value: '2' },
-              { label: '3', value: '3' },
-              { label: '4', value: '4' },
-              { label: '5', value: '5' },
-            ]}
+            options={Array.from({ length: 10 }, (_, index) => ({
+              label: String(index),
+              value: String(index),
+            }))}
             required
             value={props.value.repeat.value}
             min={0}
-            max={5}
+            max={9}
           />
         </Grid>
       </Grid>

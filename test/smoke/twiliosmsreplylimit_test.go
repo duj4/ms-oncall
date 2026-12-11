@@ -14,9 +14,9 @@ func TestTwilioSMSReplyLimit(t *testing.T) {
 	insert into users (id, name, email, role) 
 	values 
 		({{uuid "user"}}, 'bob', 'joe', 'user');
-	insert into user_contact_methods (id, user_id, name, type, value) 
+	insert into user_contact_methods (id, user_id, name, type, value, pending)
 	values
-		({{uuid "cm1"}}, {{uuid "user"}}, 'personal', 'SMS', {{phone "1"}});
+		({{uuid "cm1"}}, {{uuid "user"}}, 'personal', 'SMS', {{phone "1"}}, false);
 
 	insert into user_notification_rules (user_id, contact_method_id, delay_minutes) 
 	values
@@ -54,8 +54,8 @@ func TestTwilioSMSReplyLimit(t *testing.T) {
 	}
 
 	h.CreateAlert(h.UUID("sid"), "test1")
-	d1.ExpectSMS("test1", "1c", "1a").
-		ThenReply("1a").
+	sms := d1.ExpectSMS("test1", "1c", "1a")
+	sms.ThenReply(notificationReply(t, sms, 1)).
 		ThenExpect("Acknowledged", "#1")
 
 		// should reset after ack

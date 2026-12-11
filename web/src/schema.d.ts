@@ -64,6 +64,33 @@ export interface AlertMetricsOptions {
   rInterval: ISORInterval
 }
 
+export interface AlertNotificationDeliveryAttempt {
+  confirmedAt?: null | ISOTimestamp
+  id: string
+  startedAt: ISOTimestamp
+  state: string
+}
+
+export interface AlertNotificationEvidence {
+  deliveryAttempts: AlertNotificationDeliveryAttempt[]
+  members: AlertNotificationMember[]
+  originalMemberCount: number
+  responses: AlertNotificationResponse[]
+}
+
+export interface AlertNotificationMember {
+  alertID: number
+  serviceID: string
+}
+
+export interface AlertNotificationResponse {
+  action: string
+  alertID: number
+  deliveryAttemptID: string
+  outcome: string
+  recordedAt: ISOTimestamp
+}
+
 export interface AlertPendingNotification {
   destination: string
 }
@@ -76,6 +103,7 @@ export interface AlertRecentEventsOptions {
 
 export interface AlertSearchOptions {
   after?: null | string
+  allNormalOrganizations?: null | boolean
   closedBefore?: null | ISOTimestamp
   createdBefore?: null | ISOTimestamp
   favoritesOnly?: null | boolean
@@ -88,6 +116,7 @@ export interface AlertSearchOptions {
   omit?: null | number[]
   search?: null | string
   sort?: null | AlertSearchSort
+  targetOrganizationID?: null | string
 }
 
 export type AlertSearchSort = 'dateID' | 'dateIDReverse' | 'statusID'
@@ -152,13 +181,6 @@ export interface ClearTemporarySchedulesInput {
 }
 
 export type ClockTime = string
-
-export interface CloseMatchingAlertInput {
-  dedup?: null | string
-  details?: null | string
-  serviceID: string
-  summary?: null | string
-}
 
 export interface ConfigHint {
   id: string
@@ -384,6 +406,7 @@ export interface DebugMessage {
   alertID?: null | number
   createdAt: ISOTimestamp
   destination: string
+  hasAlertNotificationEvidence: boolean
   id: string
   providerID?: null | string
   retryCount: number
@@ -849,7 +872,6 @@ export interface MessageStatusHistory {
 export interface Mutation {
   addAuthSubject: boolean
   clearTemporarySchedules: boolean
-  closeMatchingAlert: boolean
   createAlert?: null | Alert
   createBasicAuth: boolean
   createEscalationPolicy?: null | EscalationPolicy
@@ -1100,6 +1122,7 @@ export interface Query {
   __schema: __Schema
   __type?: null | __Type
   alert?: null | Alert
+  alertNotificationEvidence?: null | AlertNotificationEvidence
   alerts: AlertConnection
   authSubjectsForProvider: AuthSubjectConnection
   calcRotationHandoffTimes: ISOTimestamp[]

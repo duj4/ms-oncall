@@ -63,6 +63,13 @@ func (c *serviceAuditFaultConn) ExecContext(ctx context.Context, q string, args 
 func (c *serviceAuditFaultConn) PrepareContext(ctx context.Context, q string) (driver.Stmt, error) {
 	return c.Conn.(driver.ConnPrepareContext).PrepareContext(ctx, q)
 }
+func (c *serviceAuditFaultConn) CheckNamedValue(value *driver.NamedValue) error {
+	checker, ok := c.Conn.(driver.NamedValueChecker)
+	if !ok {
+		return driver.ErrSkip
+	}
+	return checker.CheckNamedValue(value)
+}
 
 type serviceAuditFaultTx struct {
 	driver.Tx

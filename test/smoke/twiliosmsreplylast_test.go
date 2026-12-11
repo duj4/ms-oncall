@@ -41,23 +41,14 @@ func TestTwilioSMSReplyLast(t *testing.T) {
 		(198, {{uuid "sid"}}, 'testing', 'auto:1:smoke:twiliosmsreplylast_test:1:1');
 
 `
-	check := func(respondWith, expect string) {
-		t.Run("check", func(t *testing.T) {
+	for _, command := range []string{"ack", "a", "close", "c"} {
+		t.Run(command, func(t *testing.T) {
 			t.Parallel()
 			h := harness.NewHarness(t, sql, "ms-oncall-resource-root-organization-ownership-persistence-v1")
 			defer h.Close()
-
-			tw := h.Twilio(t)
-			d1 := tw.Device(h.Phone("1"))
-
-			d1.ExpectSMS("testing").
-				ThenReply(respondWith).
-				ThenExpect(expect, "198")
+			d := h.Twilio(t).Device(h.Phone("1"))
+			d.ExpectSMS("testing").ThenReply(command).ThenExpect("reference from the notification")
+			multiAckStatus(t, h, 198, "triggered")
 		})
 	}
-
-	check("ack", "acknowledged")
-	check("a", "acknowledged")
-	check("close", "closed")
-	check("c", "closed")
 }

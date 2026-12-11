@@ -191,7 +191,7 @@ export default function WizardForm(props: WizardFormProps): React.JSX.Element {
             placeholder='3'
             mapOnChangeValue={(value) => value.toString()}
             min={0}
-            max={5}
+            max={9}
           />
         </Grid>
         <Grid item className={classes.stepItem}>

@@ -224,16 +224,11 @@ func TestGraphQLAlertOrganizationCreateAndDedup(t *testing.T) {
 	own := create(h.UUID("service-a"), "New alert")
 	require.Empty(t, own.Errors)
 	require.Contains(t, string(own.Data), "value")
-	closeMatch := func(svc, key string) *stepOrganizationResponse {
-		return stepOrganizationQuery(t, h, fmt.Sprintf(`mutation{closeMatchingAlert(input:{serviceID:%q,summary:"Matching",dedup:%q})}`, svc, key))
-	}
 	before = alertOrganizationSnapshot(t, h)
-	foreign = closeMatch(h.UUID("service-b"), "matching")
-	require.Equal(t, foreign, closeMatch(h.UUID("service-b"), "absent"))
-	require.Equal(t, foreign, closeMatch(h.UUID("missing"), "matching"))
-	require.NotEmpty(t, foreign.Errors)
+	schema := stepOrganizationQuery(t, h, `{__type(name:"Mutation"){fields{name}}}`)
+	require.Empty(t, schema.Errors)
+	require.NotContains(t, string(schema.Data), "closeMatchingAlert")
 	require.Equal(t, before, alertOrganizationSnapshot(t, h))
-	require.Empty(t, closeMatch(h.UUID("service-a"), "matching").Errors)
 	ctx := integrationKeyOrganizationContext(t, h)
 	org := uuid.MustParse(harness.SmokeOrganizationID)
 	before = alertOrganizationSnapshot(t, h)
@@ -282,21 +277,16 @@ func TestGraphQLAlertOrganizationMutationsAndAtomicity(t *testing.T) {
 		require.NotEmpty(t, response.Errors)
 		require.Equal(t, before, alertOrganizationSnapshot(t, h))
 	}
-	// Empty noise is the existing clear operation and must have the same scope.
-	org := uuid.MustParse(harness.SmokeOrganizationID)
-	ctx := integrationKeyOrganizationContext(t, h)
+	// Empty noise uses the same authorization as setting a value.
 	for _, id := range []int{21, 999} {
-		require.ErrorIs(t, h.App().AlertStore.UpdateFeedbackScoped(ctx, &alert.Feedback{ID: id, NoiseReason: ""}, &org), sql.ErrNoRows)
+		done := h.ExpectBackendError("sql: no rows in result set")
+		result := request(fmt.Sprintf(`mutation{updateAlerts(input:{alertIDs:[%d],noiseReason:""}){alertID}}`, id))
+		done()
+		require.NotEmpty(t, result.Errors)
 	}
 	require.Equal(t, before, alertOrganizationSnapshot(t, h))
-	// Human Admin has the same Organization boundary as a normal human User.
-	done := h.ExpectBackendError("sql: no rows in result set")
-	response := stepOrganizationPost(t, h, map[string]any{"query": `mutation{setAlertNoiseReason(input:{alertID:21,noiseReason:"admin"})}`}, h.GraphQLToken(h.UUID("admin-a")), false)
-	done()
-	require.NotEmpty(t, response.Errors)
-	require.Equal(t, before, alertOrganizationSnapshot(t, h))
 	// Bulk status updates keep exact-base existing-subset semantics, including missing IDs.
-	response = request(`mutation{updateAlerts(input:{alertIDs:[11,21,999],newStatus:StatusAcknowledged}){alertID}}`)
+	response := request(`mutation{updateAlerts(input:{alertIDs:[11,21,999],newStatus:StatusAcknowledged}){alertID}}`)
 	require.Empty(t, response.Errors)
 	require.JSONEq(t, `{"updateAlerts":[{"alertID":11}]}`, string(response.Data))
 	var ownStatus, foreignStatus string
@@ -312,11 +302,10 @@ func TestGraphQLAlertOrganizationMutationsAndAtomicity(t *testing.T) {
 	require.Equal(t, before, alertOrganizationSnapshot(t, h))
 	require.Empty(t, request(`mutation{escalateAlerts(input:[12]){alertID}}`).Errors)
 	require.Empty(t, request(`mutation{updateAlerts(input:{alertIDs:[11,12],noiseReason:"own changed"}){alertID}}`).Errors)
-	require.NoError(t, h.App().AlertStore.UpdateFeedbackScoped(ctx, &alert.Feedback{ID: 11, NoiseReason: ""}, &org))
-	cleared, err := alertOrganizationApp(h).Alert().NoiseReason(ctx, &alert.Alert{ID: 11})
-	require.NoError(t, err)
-	require.Nil(t, cleared)
-	require.Empty(t, svcMutation(h.UUID("service-a")).Errors)
+	cleared := request(`mutation{updateAlerts(input:{alertIDs:[11],noiseReason:""}){alertID noiseReason}}`)
+	require.Empty(t, cleared.Errors)
+	require.JSONEq(t, `{"updateAlerts":[{"alertID":11,"noiseReason":null}]}`, string(cleared.Data))
+	require.NotEmpty(t, svcMutation(h.UUID("service-a")).Errors)
 }
 
 func TestAlertOrganizationNonHumanCompatibilityAndFK(t *testing.T) {

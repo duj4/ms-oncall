@@ -2,20 +2,29 @@ package engine
 
 import (
 	"context"
+	stderrors "errors"
 	"fmt"
+	"strings"
+
+	"github.com/google/uuid"
 
 	"github.com/pkg/errors"
 	"github.com/target/goalert/alert/alertlog"
+	"github.com/target/goalert/config"
 	"github.com/target/goalert/engine/message"
 	"github.com/target/goalert/notification"
+	"github.com/target/goalert/notification/twilio"
 	"github.com/target/goalert/permission"
 	"github.com/target/goalert/util/log"
 )
 
 func (p *Engine) sendMessage(ctx context.Context, msg *message.Message) (*notification.SendResult, error) {
 	ctx = log.WithField(ctx, "CallbackID", msg.ID)
-	if result, err := p.guardAlertRecipient(ctx, msg); result != nil || err != nil {
-		return result, err
+	responsive := responsiveAlert(msg)
+	if !responsive {
+		if result, err := p.guardAlertRecipient(ctx, msg); result != nil || err != nil {
+			return result, err
+		}
 	}
 
 	if msg.DestID.IsUserCM() {
@@ -35,6 +44,10 @@ func (p *Engine) sendMessage(ctx context.Context, msg *message.Message) (*notifi
 	var isFirstAlertMessage bool
 	switch msg.Type {
 	case notification.MessageTypeAlertBundle:
+		if responsive {
+			notifMsg = notification.AlertBundle{Base: msg.Base()}
+			break
+		}
 		name, count, err := p.a.ServiceInfo(ctx, msg.ServiceID)
 		if err != nil {
 			return nil, errors.Wrap(err, "lookup service info")
@@ -184,6 +197,33 @@ func (p *Engine) sendMessage(ctx context.Context, msg *message.Message) (*notifi
 		return &notification.SendResult{ID: msg.ID, Status: notification.Status{State: notification.StateFailedPerm}}, nil
 	}
 
+	var delivery alertDelivery
+	if responsive {
+		var err error
+		delivery, err = p.prepareAlertDelivery(ctx, msg)
+		if stderrors.Is(err, notification.ErrResponseUnavailable) {
+			canSend, err := p.allowLateMultiAck(ctx, msg)
+			if err != nil {
+				return nil, err
+			}
+			if !canSend {
+				return &notification.SendResult{ID: msg.ID, Status: notification.Status{
+					State: notification.StateFailedPerm, Details: "notification_recipient_invalid",
+				}}, nil
+			}
+			if result, err := p.guardAlertRecipient(ctx, msg); result != nil || err != nil {
+				return result, err
+			}
+		} else if err != nil {
+			return nil, recipientAuthorityError{cause: err}
+		}
+		if bundle, ok := notifMsg.(notification.AlertBundle); ok {
+			bundle.Count = delivery.count
+			notifMsg = bundle
+		}
+		ctx = notification.AlertDeliveryContext(ctx, delivery.AlertDelivery)
+	}
+
 	meta := alertlog.NotificationMetaData{
 		MessageID: msg.ID,
 	}
@@ -193,13 +233,29 @@ func (p *Engine) sendMessage(ctx context.Context, msg *message.Message) (*notifi
 		return nil, err
 	}
 
-	switch msg.Type {
-	case notification.MessageTypeAlert:
-		p.cfg.AlertLogStore.MustLog(ctx, msg.AlertID, alertlog.TypeNotificationSent, meta)
-	case notification.MessageTypeAlertBundle:
-		err = p.cfg.AlertLogStore.LogServiceTx(ctx, nil, msg.ServiceID, alertlog.TypeNotificationSent, meta)
-		if err != nil {
-			log.Log(ctx, errors.Wrap(err, "append alert log"))
+	if delivery.AttemptID != uuid.Nil {
+		cfg := config.FromContext(ctx)
+		if res.ProviderMessageID.ExternalID != "" && res.SrcValue != "" {
+			err = p.ConfirmDelivery(ctx, notification.DeliveryReceipt{
+				Provider: msg.Dest.Type, Account: cfg.Twilio.AccountSID,
+				Recipient: msg.Dest.Args[twilio.FieldPhoneNumber], Route: strings.TrimPrefix(res.SrcValue, "rcs:"),
+				AttemptID: delivery.AttemptID, ExternalID: res.ProviderMessageID.ExternalID, Accepted: res.State.IsOK(),
+			})
+			if err != nil {
+				// Provider I/O has completed; let its signed status callback
+				// reconcile an ambiguous or late receipt. Never resend here.
+				log.Log(ctx, errors.Wrap(err, "record notification delivery receipt"))
+			}
+		}
+	} else {
+		switch msg.Type {
+		case notification.MessageTypeAlert:
+			p.cfg.AlertLogStore.MustLog(ctx, msg.AlertID, alertlog.TypeNotificationSent, meta)
+		case notification.MessageTypeAlertBundle:
+			err = p.cfg.AlertLogStore.LogServiceTx(ctx, nil, msg.ServiceID, alertlog.TypeNotificationSent, meta)
+			if err != nil {
+				log.Log(ctx, errors.Wrap(err, "append alert log"))
+			}
 		}
 	}
 

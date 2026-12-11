@@ -42,6 +42,9 @@ type MessageLog struct {
 	SentAt     *time.Time
 	RetryCount int
 
+	HasAlertNotificationEvidence bool
+	EvidenceProvider             string
+
 	sortAt *time.Time
 }
 
@@ -57,6 +60,8 @@ type SearchOptions struct {
 	// authenticated-human requests. Its zero value preserves the existing
 	// trusted/internal compatibility path.
 	OrganizationID uuid.UUID `json:"-"`
+
+	IncludeAlertEvidence bool `json:"-"`
 
 	Search string        `json:"s,omitempty"`
 	After  *SearchCursor `json:"a,omitempty"`
@@ -94,7 +99,13 @@ var searchTemplate = template.Must(template.New("search").Funcs(search.Helpers()
 	{{else}}
 	SELECT
 		om.id, om.created_at, om.last_status_at, om.message_type, om.last_status, om.status_details,
-		om.src_value, om.alert_id, om.provider_msg_id,
+		{{if .IncludeAlertEvidence}}
+			CASE WHEN om.response_bundle_organization_id IS NULL AND n.id IS NULL THEN om.src_value END,
+			om.alert_id,
+			CASE WHEN om.response_bundle_organization_id IS NULL AND n.id IS NULL THEN om.provider_msg_id END,
+		{{else}}
+			om.src_value, om.alert_id, om.provider_msg_id,
+		{{end}}
 		om.user_id, u.name, om.contact_method_id, om.channel_id,
 		{{if .OrganizationScoped}}
 			CASE WHEN s.organization_id = :organizationID THEN s.id END,
@@ -102,9 +113,27 @@ var searchTemplate = template.Must(template.New("search").Funcs(search.Helpers()
 		{{else}}
 			om.service_id, s.name,
 		{{end}}
-		om.sent_at, om.retry_count, sort_key.status_at
+		om.sent_at, om.retry_count, sort_key.status_at,
+		{{if .IncludeAlertEvidence}} n.id IS NOT NULL, coalesce(n.provider, '') {{else}} false, '' {{end}}
 	{{end}}
+	{{if .IncludeAlertEvidence}}
+	FROM (
+		SELECT id, created_at, last_status_at, message_type, last_status, status_details, src_value,
+		       alert_id, provider_msg_id, user_id, contact_method_id, channel_id, service_id, sent_at, retry_count,
+		       response_bundle_organization_id
+		FROM outgoing_messages
+		UNION ALL
+		SELECT n.id, n.created_at, coalesce(n.first_accepted_at, n.created_at),
+		       (CASE WHEN n.is_bundle THEN 'alert_notification_bundle' ELSE 'alert_notification' END)::enum_outgoing_messages_type,
+		       (CASE WHEN n.first_accepted_at IS NULL THEN 'failed' ELSE 'sent' END)::enum_outgoing_messages_status,
+		       '', NULL, NULL, NULL, NULL, NULL, NULL, NULL, n.first_accepted_at, 0, n.organization_id
+		FROM logical_alert_notifications n
+		WHERE NOT EXISTS (SELECT FROM outgoing_messages m WHERE m.id = n.id)
+	) om
+	LEFT JOIN logical_alert_notifications n ON n.id = om.id
+	{{else}}
 	FROM outgoing_messages om
+	{{end}}
 	LEFT JOIN users u ON om.user_id = u.id
 	LEFT JOIN services s ON om.service_id = s.id
 	LEFT JOIN user_contact_methods cm ON om.contact_method_id = cm.id
@@ -364,6 +393,8 @@ func (s *Store) Search(ctx context.Context, opts *SearchOptions) ([]MessageLog, 
 			&sentAt,
 			&retryCount,
 			&sortAt,
+			&l.HasAlertNotificationEvidence,
+			&l.EvidenceProvider,
 		)
 		if err != nil {
 			return nil, err

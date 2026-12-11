@@ -61,6 +61,33 @@ type AlertMetricsOptions struct {
 	FilterByServiceID []string              `json:"filterByServiceID,omitempty"`
 }
 
+type AlertNotificationDeliveryAttempt struct {
+	ID          string     `json:"id"`
+	StartedAt   time.Time  `json:"startedAt"`
+	ConfirmedAt *time.Time `json:"confirmedAt,omitempty"`
+	State       string     `json:"state"`
+}
+
+type AlertNotificationEvidence struct {
+	OriginalMemberCount int                                `json:"originalMemberCount"`
+	Members             []AlertNotificationMember          `json:"members"`
+	DeliveryAttempts    []AlertNotificationDeliveryAttempt `json:"deliveryAttempts"`
+	Responses           []AlertNotificationResponse        `json:"responses"`
+}
+
+type AlertNotificationMember struct {
+	AlertID   int    `json:"alertID"`
+	ServiceID string `json:"serviceID"`
+}
+
+type AlertNotificationResponse struct {
+	AlertID           int       `json:"alertID"`
+	DeliveryAttemptID string    `json:"deliveryAttemptID"`
+	Action            string    `json:"action"`
+	Outcome           string    `json:"outcome"`
+	RecordedAt        time.Time `json:"recordedAt"`
+}
+
 type AlertPendingNotification struct {
 	Destination string `json:"destination"`
 }
@@ -72,19 +99,23 @@ type AlertRecentEventsOptions struct {
 }
 
 type AlertSearchOptions struct {
-	FilterByStatus    []AlertStatus    `json:"filterByStatus,omitempty"`
-	FilterByServiceID []string         `json:"filterByServiceID,omitempty"`
-	Search            *string          `json:"search,omitempty"`
-	First             *int             `json:"first,omitempty"`
-	After             *string          `json:"after,omitempty"`
-	FavoritesOnly     *bool            `json:"favoritesOnly,omitempty"`
-	IncludeNotified   *bool            `json:"includeNotified,omitempty"`
-	Omit              []int            `json:"omit,omitempty"`
-	Sort              *AlertSearchSort `json:"sort,omitempty"`
-	CreatedBefore     *time.Time       `json:"createdBefore,omitempty"`
-	NotCreatedBefore  *time.Time       `json:"notCreatedBefore,omitempty"`
-	ClosedBefore      *time.Time       `json:"closedBefore,omitempty"`
-	NotClosedBefore   *time.Time       `json:"notClosedBefore,omitempty"`
+	// Choose the Normal Organization for this search.
+	TargetOrganizationID *string `json:"targetOrganizationID,omitempty"`
+	// Search all Normal Organizations. Requires PlatformAdmin.
+	AllNormalOrganizations *bool            `json:"allNormalOrganizations,omitempty"`
+	FilterByStatus         []AlertStatus    `json:"filterByStatus,omitempty"`
+	FilterByServiceID      []string         `json:"filterByServiceID,omitempty"`
+	Search                 *string          `json:"search,omitempty"`
+	First                  *int             `json:"first,omitempty"`
+	After                  *string          `json:"after,omitempty"`
+	FavoritesOnly          *bool            `json:"favoritesOnly,omitempty"`
+	IncludeNotified        *bool            `json:"includeNotified,omitempty"`
+	Omit                   []int            `json:"omit,omitempty"`
+	Sort                   *AlertSearchSort `json:"sort,omitempty"`
+	CreatedBefore          *time.Time       `json:"createdBefore,omitempty"`
+	NotCreatedBefore       *time.Time       `json:"notCreatedBefore,omitempty"`
+	ClosedBefore           *time.Time       `json:"closedBefore,omitempty"`
+	NotClosedBefore        *time.Time       `json:"notClosedBefore,omitempty"`
 }
 
 // AlertStats returns aggregated statistics about alerts.
@@ -123,17 +154,6 @@ type ClearTemporarySchedulesInput struct {
 	Confirmation *DeletionSafetyConfirmationInput `json:"confirmation,omitempty"`
 }
 
-type CloseMatchingAlertInput struct {
-	ServiceID string `json:"serviceID"`
-	// Summary (and details) will match an alert with the same values.
-	//
-	// They can be omitted if the dedup field is provided.
-	Summary *string `json:"summary,omitempty"`
-	Details *string `json:"details,omitempty"`
-	// Preferred over providing the summary & details.
-	Dedup *string `json:"dedup,omitempty"`
-}
-
 type ConfigHint struct {
 	ID    string `json:"id"`
 	Value string `json:"value"`
@@ -167,9 +187,7 @@ type CreateAlertInput struct {
 	ServiceID string  `json:"serviceID"`
 	// If true, summary and details will be automatically sanitized and truncated (if necessary).
 	Sanitize *bool `json:"sanitize,omitempty"`
-	// Dedup allows setting a unique value to de-duplicate multiple alerts.
-	//
-	// It can also be used to close an alert using closeMatchingAlert mutation.
+	// Dedup identifies an open manual alert within the Service.
 	Dedup *string              `json:"dedup,omitempty"`
 	Meta  []AlertMetadataInput `json:"meta,omitempty"`
 }
@@ -332,21 +350,22 @@ type DebugCarrierInfoInput struct {
 }
 
 type DebugMessage struct {
-	ID          string     `json:"id"`
-	CreatedAt   time.Time  `json:"createdAt"`
-	UpdatedAt   time.Time  `json:"updatedAt"`
-	Type        string     `json:"type"`
-	Status      string     `json:"status"`
-	UserID      *string    `json:"userID,omitempty"`
-	UserName    *string    `json:"userName,omitempty"`
-	Source      *string    `json:"source,omitempty"`
-	Destination string     `json:"destination"`
-	ServiceID   *string    `json:"serviceID,omitempty"`
-	ServiceName *string    `json:"serviceName,omitempty"`
-	AlertID     *int       `json:"alertID,omitempty"`
-	ProviderID  *string    `json:"providerID,omitempty"`
-	SentAt      *time.Time `json:"sentAt,omitempty"`
-	RetryCount  int        `json:"retryCount"`
+	ID                           string     `json:"id"`
+	CreatedAt                    time.Time  `json:"createdAt"`
+	UpdatedAt                    time.Time  `json:"updatedAt"`
+	Type                         string     `json:"type"`
+	Status                       string     `json:"status"`
+	UserID                       *string    `json:"userID,omitempty"`
+	UserName                     *string    `json:"userName,omitempty"`
+	Source                       *string    `json:"source,omitempty"`
+	Destination                  string     `json:"destination"`
+	ServiceID                    *string    `json:"serviceID,omitempty"`
+	ServiceName                  *string    `json:"serviceName,omitempty"`
+	AlertID                      *int       `json:"alertID,omitempty"`
+	ProviderID                   *string    `json:"providerID,omitempty"`
+	SentAt                       *time.Time `json:"sentAt,omitempty"`
+	RetryCount                   int        `json:"retryCount"`
+	HasAlertNotificationEvidence bool       `json:"hasAlertNotificationEvidence"`
 }
 
 type DebugMessageStatusInfo struct {

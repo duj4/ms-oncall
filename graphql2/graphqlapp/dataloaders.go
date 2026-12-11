@@ -62,9 +62,12 @@ type AlertStatsParam struct {
 func (a *App) registerLoaders(ctx context.Context) context.Context {
 	ctx = context.WithValue(ctx, requestLoadersKey, &loaders{
 		Alert: dataloader.NewStoreLoader(ctx, func(ctx context.Context, ids []int) ([]alert.Alert, error) {
-			organizationID, err := rootStoreOrganizationID(ctx)
+			organizationID, global, err := alertBatchScope(ctx)
 			if err != nil {
 				return nil, err
+			}
+			if global {
+				return a.AlertStore.FindManyGlobal(ctx, ids)
 			}
 			return a.AlertStore.FindManyScoped(ctx, ids, organizationID)
 		}, func(a alert.Alert) int { return a.ID }),
@@ -240,6 +243,9 @@ func (app *App) FindOneNotificationMessageStatus(ctx context.Context, id string)
 		ms, err := app.NotificationStore.FindManyMessageStatuses(ctx, []string{id})
 		if err != nil {
 			return nil, err
+		}
+		if len(ms) == 0 {
+			return nil, nil
 		}
 		return &ms[0], nil
 	}
@@ -419,7 +425,7 @@ func (app *App) FindOneAlertState(ctx context.Context, alertID int) (*alert.Stat
 }
 
 func (app *App) FindOneAlert(ctx context.Context, id int) (*alert.Alert, error) {
-	organizationID, err := rootStoreOrganizationID(ctx)
+	organizationID, err := app.alertTargetScope(ctx, id)
 	if err != nil {
 		return nil, err
 	}

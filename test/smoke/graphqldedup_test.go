@@ -5,10 +5,12 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/require"
+
 	"github.com/target/goalert/test/smoke/harness"
 )
 
-// TestGraphQLDedup tests that creating and closing an alert with a dedup key works.
+// TestGraphQLDedup verifies creation with a dedup key and explicit-ID close.
 func TestGraphQLDedup(t *testing.T) {
 	t.Parallel()
 
@@ -61,9 +63,14 @@ func TestGraphQLDedup(t *testing.T) {
 
 	h.Twilio(t).Device(h.Phone("1")).ExpectSMS("foo")
 
-	doQL(fmt.Sprintf(`mutation{closeMatchingAlert(input:{serviceID: "%s", dedup:"somekey1"})}`, h.UUID("sid")))
+	schema := h.GraphQLQuery2(`{__type(name:"Mutation"){fields{name}}}`)
+	require.Empty(t, schema.Errors)
+	require.NotContains(t, string(schema.Data), "closeMatchingAlert")
+	multiAckStatus(t, h, 1, "triggered")
+	doQL(`mutation{updateAlerts(input:{alertIDs:[1],newStatus:StatusClosed}){id}}`)
+	multiAckStatus(t, h, 1, "closed")
 
 	h.FastForward(10 * time.Minute)
 
-	// no new sms
+	h.Twilio(t).WaitAndAssert()
 }

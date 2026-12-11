@@ -8,10 +8,11 @@ import (
 )
 
 const (
-	msgParamID     = "msgID"
-	msgParamSubID  = "msgSubjectID"
-	msgParamBody   = "msgBody"
-	msgParamBundle = "msgBundle"
+	msgParamID      = "msgID"
+	msgParamAttempt = "attemptID"
+	msgParamSubID   = "msgSubjectID"
+	msgParamBody    = "msgBody"
+	msgParamBundle  = "msgBundle"
 )
 
 // Config contains the details needed to interact with Twilio for SMS

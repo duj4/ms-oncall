@@ -100,6 +100,34 @@ type DebugMessage {
   providerID: ID
   sentAt: ISOTimestamp
   retryCount: Int!
+  hasAlertNotificationEvidence: Boolean!
+}
+
+type AlertNotificationEvidence {
+  originalMemberCount: Int!
+  members: [AlertNotificationMember!]!
+  deliveryAttempts: [AlertNotificationDeliveryAttempt!]!
+  responses: [AlertNotificationResponse!]!
+}
+
+type AlertNotificationMember {
+  alertID: Int!
+  serviceID: ID!
+}
+
+type AlertNotificationDeliveryAttempt {
+  id: ID!
+  startedAt: ISOTimestamp!
+  confirmedAt: ISOTimestamp
+  state: String!
+}
+
+type AlertNotificationResponse {
+  alertID: Int!
+  deliveryAttemptID: ID!
+  action: String!
+  outcome: String!
+  recordedAt: ISOTimestamp!
 }
 
 input MessageLogSearchOptions {
@@ -398,30 +426,11 @@ input CreateAlertInput {
   sanitize: Boolean
 
   """
-  Dedup allows setting a unique value to de-duplicate multiple alerts.
-
-  It can also be used to close an alert using closeMatchingAlert mutation.
+  Dedup identifies an open manual alert within the Service.
   """
   dedup: String
 
   meta: [AlertMetadataInput!]
-}
-
-input CloseMatchingAlertInput {
-  serviceID: ID!
-
-  """
-  Summary (and details) will match an alert with the same values.
-
-  They can be omitted if the dedup field is provided.
-  """
-  summary: String
-  details: String
-
-  """
-  Preferred over providing the summary & details.
-  """
-  dedup: String
 }
 
 input SetAlertNoiseReasonInput {
@@ -960,6 +969,10 @@ input UserSearchOptions {
 }
 
 input AlertSearchOptions {
+  "Choose the Normal Organization for this search."
+  targetOrganizationID: ID
+  "Search all Normal Organizations. Requires PlatformAdmin."
+  allNormalOrganizations: Boolean = false
   filterByStatus: [AlertStatus!]
   filterByServiceID: [ID!]
   search: String = ""

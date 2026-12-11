@@ -5,6 +5,7 @@ import (
 	"database/sql"
 
 	"github.com/google/uuid"
+	"github.com/target/goalert/executioncontext"
 	"github.com/target/goalert/gadb"
 	"github.com/target/goalert/permission"
 	"github.com/target/goalert/validation"
@@ -52,37 +53,43 @@ func (s *Store) checkServiceOrganization(ctx context.Context, db gadb.DBTX, serv
 	return err
 }
 
-// organizationAlertIDs hides foreign IDs like missing IDs. Status updates have
-// always updated the existing subset in one transaction. Feedback instead uses
-// requireAll because its existing INSERT is all-or-nothing, including missing IDs.
-func (s *Store) organizationAlertIDs(ctx context.Context, db gadb.DBTX, ids []int, organizationID *uuid.UUID, requireAll bool) ([]int, error) {
-	if organizationID == nil {
+func requireGlobalAlertAuthority(ctx context.Context) error {
+	ec, err := executioncontext.CheckBusinessAuthority(ctx)
+	if err != nil {
+		return err
+	}
+	if !ec.Privileges().PlatformAdmin() {
+		return permission.NewAccessDenied("PlatformAdmin authority is required")
+	}
+	return nil
+}
+
+// scopedAlertIDs filters only explicitly supplied IDs. Global callers must
+// first establish the typed PlatformAdmin authority.
+func scopedAlertIDs(ctx context.Context, tx *sql.Tx, ids []int64, home *uuid.UUID, global bool) ([]int64, error) {
+	if home == nil && !global {
 		return ids, nil
 	}
-	if err := checkOrganizationID(organizationID); err != nil {
+	if err := checkOrganizationID(home); err != nil {
 		return nil, err
 	}
-	want := make(map[int]bool, len(ids))
-	values := make([]int64, len(ids))
-	for i, id := range ids {
-		want[id] = true
-		values[i] = int64(id)
-	}
-	rows, err := gadb.New(db).Alert_OrganizationIDs(ctx, gadb.Alert_OrganizationIDsParams{
-		Ids: values, OrganizationID: *organizationID,
-	})
+	rows, err := tx.QueryContext(ctx, `
+		SELECT a.id FROM alerts a
+		JOIN services s ON s.id = a.service_id
+		JOIN normal_organizations n ON n.organization_id = s.organization_id
+		WHERE a.id = ANY($1::bigint[]) AND ($2::uuid IS NULL OR s.organization_id = $2)
+		ORDER BY a.id`, ids, home)
 	if err != nil {
 		return nil, err
 	}
-	if requireAll && len(rows) != len(want) {
-		return nil, sql.ErrNoRows
+	defer rows.Close()
+	var result []int64
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		result = append(result, id)
 	}
-	if requireAll {
-		return ids, nil // Preserve duplicate-input validation by the original SQL.
-	}
-	result := make([]int, len(rows))
-	for i, id := range rows {
-		result[i] = int(id)
-	}
-	return result, nil
+	return result, rows.Err()
 }

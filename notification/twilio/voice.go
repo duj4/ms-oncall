@@ -4,7 +4,6 @@ import (
 	"context"
 	"database/sql"
 	"encoding/base64"
-	stderrors "errors"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -13,17 +12,15 @@ import (
 	"strings"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/pkg/errors"
-	"github.com/target/goalert/alert"
 	"github.com/target/goalert/config"
 	"github.com/target/goalert/gadb"
 	"github.com/target/goalert/notification"
 	"github.com/target/goalert/notification/nfydest"
 	"github.com/target/goalert/notification/nfymsg"
-	"github.com/target/goalert/permission"
 	"github.com/target/goalert/retry"
 	"github.com/target/goalert/util/log"
-	"github.com/target/goalert/validation"
 )
 
 // CallType indicates a supported Twilio voice call type.
@@ -61,7 +58,6 @@ var (
 	b64enc = base64.URLEncoding.WithPadding(base64.NoPadding)
 
 	errVoiceTimeout                             = errors.New("process voice action: timeout")
-	pRx                                         = regexp.MustCompile(`\((.*?)\)`)
 	_               notification.ReceiverSetter = &Voice{}
 	_               nfydest.MessageSender       = &Voice{}
 	_               nfydest.MessageStatuser     = &Voice{}
@@ -70,39 +66,6 @@ var (
 
 func NewVoiceDest(number string) gadb.DestV1 {
 	return gadb.NewDestV1(DestTypeTwilioVoice, FieldPhoneNumber, number)
-}
-
-func voiceErrorMessage(ctx context.Context, err error) (string, error) {
-	var e alert.LogEntryFetcher
-	if errors.As(err, &e) {
-		// we pass a 'sudo' context to give permission
-		var msg string
-		permission.SudoContext(ctx, func(sCtx context.Context) {
-			entry, err := e.LogEntry(sCtx)
-			if err != nil {
-				log.Log(sCtx, errors.Wrap(err, "fetch log entry"))
-			} else {
-				// Stripping off anything in between parenthesis
-				msg = "Already " + pRx.ReplaceAllString(entry.String(ctx), "")
-			}
-		})
-		if msg != "" {
-			return msg, nil
-		}
-	}
-	// In case we don't get a log entry, respond with generic messages.
-	if alert.IsAlreadyClosed(err) {
-		return "Alert is already closed.", nil
-	}
-	if alert.IsAlreadyAcknowledged(err) {
-		return "Alert is already acknowledged.", nil
-	}
-	if validation.IsClientError(err) {
-		return "Error: " + stderrors.Unwrap(err).Error(), nil
-	}
-
-	// Error is something else.
-	return "System error. Please visit the dashboard.", err
 }
 
 // NewVoice will send out the initial Call to Twilio, specifying all details needed for Twilio to make the first call to the end user
@@ -189,6 +152,10 @@ func (v *Voice) SendMessage(ctx context.Context, msg notification.Message) (*not
 		return nil, err
 	}
 
+	delivery := notification.AlertDeliveryFromContext(ctx)
+	if delivery.AttemptID != uuid.Nil {
+		opts.CallbackParams.Set(msgParamAttempt, delivery.AttemptID.String())
+	}
 	msgBody, err := buildMessage(fmt.Sprintf("Hello! This is %s", cfg.ApplicationName()), msg)
 	if err != nil {
 		return nil, err
@@ -252,6 +219,26 @@ func (v *Voice) ServeStatusCallback(w http.ResponseWriter, req *http.Request) {
 		callState.SequenceNumber = &seq
 	}
 
+	if attempt, err := uuid.Parse(req.URL.Query().Get(msgParamAttempt)); err == nil {
+		account, ok := callbackAccount(req)
+		if !ok {
+			http.Error(w, "", http.StatusBadRequest)
+			return
+		}
+		err := v.r.ConfirmDelivery(ctx, notification.DeliveryReceipt{
+			Account: account, Recipient: number, Route: callState.From, AttemptID: attempt,
+			ExternalID: sid, Accepted: callState.messageStatus().State.IsOK(),
+		})
+		if err != nil {
+			log.Log(ctx, fmt.Errorf("confirm Voice attempt: %w", err))
+			if errors.Is(err, notification.ErrResponseUnavailable) {
+				http.Error(w, "", http.StatusBadRequest)
+			} else {
+				http.Error(w, "", http.StatusServiceUnavailable)
+			}
+			return
+		}
+	}
 	err = v.r.SetMessageStatus(ctx, sid, callState.messageStatus())
 	if err != nil {
 		// log and continue
@@ -487,6 +474,23 @@ func (v *Voice) ServeAlert(w http.ResponseWriter, req *http.Request) {
 	// See Twilio Request Parameter documentation at
 	// https://www.twilio.com/docs/api/twiml/twilio_request#synchronous
 	resp := newTwiMLResponse(ctx, w)
+	attempt, _ := uuid.Parse(call.Q.Get(msgParamAttempt))
+	account, accountOK := callbackAccount(req)
+	route := validPhone(req.FormValue("From"))
+	to := validPhone(req.FormValue("To"))
+	responsive := attempt != uuid.Nil && accountOK && route != "" && to != "" && req.FormValue("Direction") == "outbound-api"
+	if !responsive {
+		resp.Say(call.msgBody).Say("Please use the dashboard to manage alerts.").Hangup()
+		return
+	}
+	if call.Digits == "" {
+		err := v.r.ConfirmDelivery(ctx, notification.DeliveryReceipt{
+			Account: account, Recipient: to, Route: route, AttemptID: attempt, ExternalID: call.SID, Accepted: true,
+		})
+		if errResp(false, err, "") {
+			return
+		}
+	}
 	switch call.Digits {
 	default:
 		switch call.Digits {
@@ -510,31 +514,30 @@ func (v *Voice) ServeAlert(w http.ResponseWriter, req *http.Request) {
 
 	case digitAck, digitClose, digitEscalate: // Acknowledge , Escalate and Close cases
 		var result notification.Result
-		var msg string
 		switch call.Digits {
 		case digitClose:
 			result = notification.ResultResolve
-			msg = "Closed"
 		case digitEscalate:
 			result = notification.ResultEscalate
-			msg = "Escalation requested"
 		default:
 			result = notification.ResultAcknowledge
-			msg = "Acknowledged"
 		}
-		if call.Q.Get(msgParamBundle) == "1" {
-			msg += " all alerts."
-		}
+		var outcome notification.ResponseOutcome
 		err := doDeadline(ctx, func() error {
-			return v.r.Receive(ctx, call.msgID, result)
+			var err error
+			outcome, err = v.r.Receive(ctx, notification.Response{
+				Account: account, Recipient: to, Route: route, AttemptID: attempt, ExternalID: call.SID, Action: result,
+			})
+			return err
 		})
-		if err != nil {
-			msg, err = voiceErrorMessage(ctx, err)
+		if errors.Is(err, notification.ErrResponseUnavailable) {
+			resp.Say("Response unavailable. Please use the dashboard.").Hangup()
+			return
 		}
 		if errResp(false, errors.Wrap(err, "process response"), "Failed to process notification response.") {
 			return
 		}
-
+		msg := fmt.Sprintf("Response applied to %d of %d notified alerts.", outcome.Applied, outcome.Total)
 		resp.Say(msg).Hangup()
 		return
 	}
@@ -548,7 +551,11 @@ func buildMessage(prefix string, msg notification.Message) (message string, err 
 
 	switch t := msg.(type) {
 	case notification.AlertBundle:
-		message = fmt.Sprintf("%s with alert notifications. Service '%s' has %d unacknowledged alerts.", prefix, t.ServiceName, t.Count)
+		if t.ServiceName == "" {
+			message = fmt.Sprintf("%s. This notification contains %d unacknowledged alerts.", prefix, t.Count)
+		} else {
+			message = fmt.Sprintf("%s with alert notifications. Service '%s' has %d unacknowledged alerts.", prefix, t.ServiceName, t.Count)
+		}
 	case notification.Alert:
 		if t.Summary == "" {
 			t.Summary = "No summary provided"

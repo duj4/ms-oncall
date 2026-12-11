@@ -1,20 +1,31 @@
 -- name: AllPendingMsgDests :many
+WITH RECURSIVE related AS (
+  SELECT om.id, om.last_status, om.status_details
+  FROM outgoing_messages om
+  WHERE om.alert_id = @alert_id::bigint AND om.service_id = @service_id::uuid
+  UNION
+  SELECT root.id, root.last_status, root.status_details
+  FROM related r
+  JOIN outgoing_messages root ON root.id::text = r.status_details
+  WHERE r.last_status = 'bundled'
+)
 SELECT DISTINCT
   usr.name AS user_name,
   cm.dest AS cm_dest,
   nc.name AS nc_name,
   nc.dest AS nc_dest
-FROM
-  outgoing_messages om
-  LEFT JOIN users usr ON usr.id = om.user_id
-  LEFT JOIN notification_channels nc ON nc.id = om.channel_id
-  LEFT JOIN user_contact_methods cm ON cm.id = om.contact_method_id
-WHERE
-  om.last_status = 'pending'
+FROM related r
+JOIN outgoing_messages om ON om.id = r.id
+LEFT JOIN users usr ON usr.id = om.user_id
+LEFT JOIN notification_channels nc ON nc.id = om.channel_id
+LEFT JOIN user_contact_methods cm ON cm.id = om.contact_method_id
+LEFT JOIN logical_alert_notifications logical ON logical.id = om.id
+WHERE om.last_status = 'pending'
   AND (now() - om.created_at) > INTERVAL '15 seconds'
-  AND (om.alert_id = @alert_id::bigint
-    OR (om.message_type = 'alert_notification_bundle'
-      AND om.service_id = @service_id::uuid));
+  AND (logical.id IS NULL OR EXISTS (
+    SELECT FROM logical_alert_notification_members member
+    WHERE member.notification_id = om.id AND member.alert_id = @alert_id::bigint
+      AND member.service_id = @service_id::uuid));
 
 -- name: GraphQL_MessageStatusHistory :many
 SELECT

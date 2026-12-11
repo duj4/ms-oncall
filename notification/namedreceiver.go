@@ -39,8 +39,14 @@ func (nr *namedReceiver) Stop(ctx context.Context, d gadb.DestV1) error {
 	return nr.r.Stop(ctx, d)
 }
 
-// Receive implements the Receiver interface by calling the underlying Receiver.Receive method.
-func (nr *namedReceiver) Receive(ctx context.Context, callbackID string, result Result) error {
-	metricRecvTotal.WithLabelValues(nr.destType, result.String())
-	return nr.r.Receive(ctx, callbackID, result)
+// Receive binds the local adapter identity to the verified response.
+func (nr *namedReceiver) Receive(ctx context.Context, response Response) (ResponseOutcome, error) {
+	response.Provider = nr.destType
+	metricRecvTotal.WithLabelValues(nr.destType, response.Action.String())
+	return nr.r.Receive(ctx, response)
+}
+
+func (nr *namedReceiver) ConfirmDelivery(ctx context.Context, receipt DeliveryReceipt) error {
+	receipt.Provider = nr.destType
+	return nr.r.ConfirmDelivery(ctx, receipt)
 }

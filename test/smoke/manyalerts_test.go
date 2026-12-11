@@ -20,9 +20,9 @@ func TestManyAlerts(t *testing.T) {
 	values
 		({{uuid "user"}}, 'bob', 'joe', 'user');
 
-	insert into user_contact_methods (id, user_id, name, type, value)
+	insert into user_contact_methods (id, user_id, name, type, value, pending)
 	values
-		({{uuid "cm1"}}, {{uuid "user"}}, 'personal', 'SMS', {{phone "1"}});
+		({{uuid "cm1"}}, {{uuid "user"}}, 'personal', 'SMS', {{phone "1"}}, false);
 
 	insert into user_notification_rules (user_id, contact_method_id, delay_minutes)
 	values
@@ -74,7 +74,8 @@ func TestManyAlerts(t *testing.T) {
 		h.FastForward(1 * time.Minute)
 		h.FastForward(1 * time.Minute)
 		h.FastForward(1 * time.Minute)
-		h.Twilio(t).Device(h.Phone("1")).ExpectSMS(summary).ThenReply("c").ThenExpect("closed")
+		sms := h.Twilio(t).Device(h.Phone("1")).ExpectSMS(summary)
+		sms.ThenReply(notificationReply(t, sms, 2)).ThenExpect("Response applied to 1 of 1 notified alerts")
 		h.Twilio(t).Device(h.Phone("1")).IgnoreUnexpectedSMS(summary)
 		h.FastForward(20 * time.Minute)
 	}

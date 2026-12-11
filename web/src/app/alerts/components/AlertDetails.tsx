@@ -90,7 +90,7 @@ export default function AlertDetails(
   const [undoFeedback, undoFeedbackStatus] = useMutation(undoFeedbackMutation, {
     variables: {
       input: {
-        alertID: props.data.id,
+        alertIDs: [props.data.id],
         noiseReason: '',
       },
     },

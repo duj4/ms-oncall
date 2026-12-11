@@ -151,7 +151,7 @@ func (q *Query) MessageLogs(ctx context.Context, opts *graphql2.MessageLogSearch
 	if opts == nil {
 		opts = &graphql2.MessageLogSearchOptions{}
 	}
-	var searchOpts notification.SearchOptions
+	searchOpts := notification.SearchOptions{IncludeAlertEvidence: true}
 	if opts.Search != nil {
 		searchOpts.Search = *opts.Search
 	}
@@ -222,14 +222,14 @@ func (q *Query) MessageLogs(ctx context.Context, opts *graphql2.MessageLogSearch
 		}
 
 		dm := graphql2.DebugMessage{
-			ID:         log.ID,
-			CreatedAt:  log.CreatedAt,
-			UpdatedAt:  log.LastStatusAt,
-			Type:       msgTypeFriendlyName(log.MessageType),
-			Status:     msgStatus(notification.Status{State: log.LastStatus, Details: log.StatusDetails}),
-			AlertID:    &log.AlertID,
-			RetryCount: log.RetryCount,
-			SentAt:     log.SentAt,
+			ID:                           log.ID,
+			CreatedAt:                    log.CreatedAt,
+			UpdatedAt:                    log.LastStatusAt,
+			Type:                         msgTypeFriendlyName(log.MessageType),
+			Status:                       msgStatus(notification.Status{State: log.LastStatus, Details: log.StatusDetails}),
+			HasAlertNotificationEvidence: log.HasAlertNotificationEvidence,
+			RetryCount:                   log.RetryCount,
+			SentAt:                       log.SentAt,
 		}
 		if dest.Type != "" {
 			dm.Destination = dest.Type
@@ -255,6 +255,12 @@ func (q *Query) MessageLogs(ctx context.Context, opts *graphql2.MessageLogSearch
 		}
 		if log.ProviderMsgID != nil {
 			dm.ProviderID = &log.ProviderMsgID.ExternalID
+		}
+		if log.HasAlertNotificationEvidence {
+			dm.Destination = log.EvidenceProvider
+			dm.Source = nil
+			dm.ProviderID = nil
+			dm.Status = msgStatus(notification.Status{State: log.LastStatus})
 		}
 
 		conn.Nodes = append(conn.Nodes, dm)

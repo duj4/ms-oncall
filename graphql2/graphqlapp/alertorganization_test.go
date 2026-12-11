@@ -31,12 +31,9 @@ func TestAlertOrganizationMissingHumanAuthority(t *testing.T) {
 				_, err := app.Mutation().CreateAlert(ctx, graphql2.CreateAlertInput{ServiceID: serviceID, Summary: "test"})
 				return err
 			},
-			"close dedup": func() error {
-				_, err := app.Mutation().CloseMatchingAlert(ctx, graphql2.CloseMatchingAlertInput{ServiceID: serviceID})
-				return err
-			},
 			"status": func() error {
-				_, err := app.Mutation().UpdateAlerts(ctx, graphql2.UpdateAlertsInput{AlertIDs: []int{1}})
+				status := graphql2.AlertStatusStatusAcknowledged
+				_, err := app.Mutation().UpdateAlerts(ctx, graphql2.UpdateAlertsInput{AlertIDs: []int{1}, NewStatus: &status})
 				return err
 			},
 			"service status": func() error {

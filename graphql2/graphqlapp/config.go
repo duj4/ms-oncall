@@ -31,6 +31,8 @@ func (a *Query) IntegrationKeyTypes(ctx context.Context) ([]graphql2.Integration
 	return typeInfo, nil
 }
 
+const alertCleanupSetting = "Maintenance.AlertCleanupDays"
+
 func (q *Query) Config(ctx context.Context, all *bool) ([]graphql2.ConfigValue, error) {
 	perm := []permission.Checker{permission.System, permission.Admin}
 	var publicOnly bool
@@ -49,6 +51,15 @@ func (q *Query) Config(ctx context.Context, all *bool) ([]graphql2.ConfigValue, 
 	}
 
 	values := graphql2.MapConfigValues(q.ConfigStore.Config())
+	isDefault, err := isDefaultHuman(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if isDefault {
+		return slices.DeleteFunc(values, func(value graphql2.ConfigValue) bool {
+			return value.ID != alertCleanupSetting
+		}), nil
+	}
 	if !expiryPlatformAdmin(ctx) {
 		values = slices.DeleteFunc(values, func(value graphql2.ConfigValue) bool {
 			return strings.HasPrefix(value.ID, "IntegrationKeyExpiry.")
@@ -62,6 +73,13 @@ func (q *Query) ConfigHints(ctx context.Context) ([]graphql2.ConfigHint, error) 
 		return nil, err
 	}
 
+	isDefault, err := isDefaultHuman(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if isDefault {
+		return []graphql2.ConfigHint{}, nil
+	}
 	cfg := q.ConfigStore.Config()
 	hints := graphql2.MapConfigHints(cfg.Hints())
 	if expiryPlatformAdmin(ctx) {
@@ -111,7 +129,7 @@ func (m *Mutation) SetConfig(ctx context.Context, input []graphql2.ConfigValueIn
 	err := withProductAuditTx(ctx, m.DB, productaudit.PlatformConfigUpdate, func(ctx context.Context, tx *sql.Tx, target *productAuditTarget) error {
 		id, err := m.ConfigStore.UpdateConfigTx(ctx, tx, func(current config.Config) (config.Config, error) {
 			if slices.ContainsFunc(input, func(item graphql2.ConfigValueInput) bool {
-				return strings.HasPrefix(item.ID, "IntegrationKeyExpiry.")
+				return strings.HasPrefix(item.ID, "IntegrationKeyExpiry.") || item.ID == alertCleanupSetting
 			}) {
 				if err := currentExpiryPlatformAdmin(ctx, tx); err != nil {
 					return config.Config{}, err

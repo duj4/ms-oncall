@@ -25,7 +25,7 @@ func allowPersonalOperation(object, field string) error {
 	case "Mutation":
 		switch field {
 		case "revokePersonalKey", "revokeIntegrationKey", "createIntegrationKey",
-			"updateAlerts",
+			"createAlert", "updateAlerts", "updateAlertsByService", "escalateAlerts", "setAlertNoiseReason",
 			"createUserOverride", "updateUserOverride", "setFavorite", "updateUser",
 			"createUserContactMethod", "updateUserContactMethod", "createUserNotificationRule",
 			"sendContactMethodVerification", "verifyContactMethod", "testContactMethod",
@@ -46,10 +46,6 @@ func personalField(object, field string) error {
 		switch field {
 		case "sessions", "authSubjects", "calendarSubscriptions":
 			return permission.NewAccessDenied("field requires a Human session")
-		}
-	case "Alert":
-		if field == "noiseReason" {
-			return permission.NewAccessDenied("alert feedback is outside approved Personal API Key delegation")
 		}
 	}
 	return nil

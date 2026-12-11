@@ -8,9 +8,19 @@ WHERE id = ANY (
             alerts a
         WHERE
             status = 'closed'
-            AND a.created_at < now() -(sqlc.arg(stale_threshold_days)::bigint * '1 day'::interval)
+            AND a.closed_at IS NOT NULL
+            AND a.closed_at <= now()
+            AND extract(epoch FROM now()) - extract(epoch FROM a.closed_at)
+                >= sqlc.arg(stale_threshold_days)::bigint::numeric * 86400
+            AND NOT EXISTS (SELECT FROM twilio_sms_callbacks sms WHERE sms.alert_id = a.id)
+            AND NOT EXISTS (SELECT FROM outgoing_messages m WHERE m.status_alert_ids && ARRAY[a.id])
+            AND NOT EXISTS (
+                SELECT FROM outgoing_messages m
+                JOIN alert_logs l ON l.id = m.alert_log_id
+                WHERE l.alert_id = a.id AND m.alert_id IS DISTINCT FROM a.id
+            )
         ORDER BY
-            id
+            a.closed_at, a.id
         LIMIT 100
         FOR UPDATE
             SKIP LOCKED);
@@ -146,7 +156,8 @@ WITH scope AS (
     FROM
         alert_logs l
     WHERE
-        l.id BETWEEN @start_id AND @end_id - 1
+        l.product_audit IS NULL
+        AND l.id BETWEEN @start_id AND @end_id - 1
     ORDER BY
         l.id
     LIMIT @batch_size
@@ -160,7 +171,7 @@ id_range AS (
 ),
 _delete AS (
     DELETE FROM alert_logs
-    WHERE id = ANY (
+    WHERE product_audit IS NULL AND id = ANY (
             SELECT
                 id
             FROM

@@ -79,6 +79,7 @@ type collector struct {
 	removed, checked                    map[ds.Resource]bool
 	queue                               map[ds.ResourceKind][]string
 	selectedCMs, selectedNRs            []string
+	selectedServices                    []string
 	rows, queries, fragments, jsonBytes int
 }
 
@@ -131,11 +132,16 @@ func collect(ctx context.Context, tx *sql.Tx, root ds.Resource, purpose Purpose,
 	// The selection has already been canonicalized by Preview or Stabilize.
 	for _, target := range selection {
 		switch target.Kind {
+		case ds.ResourceService:
+			c.selectedServices = append(c.selectedServices, target.ID)
 		case ds.ResourceContactMethod:
 			c.selectedCMs = append(c.selectedCMs, target.ID)
 		case ds.ResourceNotificationRule:
 			c.selectedNRs = append(c.selectedNRs, target.ID)
 		}
+	}
+	if root.Kind == ds.ResourceService && len(c.selectedServices) == 0 {
+		c.selectedServices = []string{root.ID}
 	}
 	if root.Kind == ds.ResourceRotation {
 		c.rotationRoot = root.ID
@@ -403,6 +409,10 @@ func (c *collector) read(p projection, ids []string, numeric bool) error {
 		args := []any{sqlutil.StringArray(ids), previousTarget, previousReference, c.limits.PageSize}
 		if p.relation == ds.RelationshipImmediateRoute || p.relation == ds.RelationshipNotificationConfiguration {
 			args = append(args, sqlutil.StringArray(c.selectedCMs), sqlutil.StringArray(c.selectedNRs))
+		}
+		switch p.relation {
+		case ds.RelationshipAlertNotificationLastMember, ds.RelationshipAlertNotificationShared, ds.RelationshipAlertNotificationDelivery:
+			args = append(args, sqlutil.StringArray(c.selectedServices))
 		}
 		rows, err := c.tx.QueryContext(c.ctx, query, args...)
 		if err != nil {

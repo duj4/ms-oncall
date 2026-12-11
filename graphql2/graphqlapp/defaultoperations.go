@@ -7,6 +7,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/target/goalert/auth"
 	"github.com/target/goalert/executioncontext"
+	"github.com/target/goalert/graphql2"
 	"github.com/target/goalert/organization"
 	"github.com/target/goalert/permission"
 	"github.com/target/goalert/productaudit"
@@ -107,29 +108,26 @@ func defaultHumanOperation(ctx context.Context, object, field string, args map[s
 			return nil // owner-only Personal Key management revalidates the real Human
 		case "integrationKeyExpiryRecipients":
 			return nil // resolver corroborates the Normal target
-		case "messageLogs", "debugMessages":
+		case "alert", "alerts":
+			return nil // Resolvers authorize the actual Alert targets.
+		case "messageLogs", "debugMessages", "alertNotificationEvidence":
 			return nil // platform diagnostics
 		case "deletionPreview", "previewUpdateService", "previewUpdateEscalationPolicy", "previewUpdateEscalationPolicyStep", "previewUpdateScheduleTarget", "previewSetTemporarySchedule", "previewClearTemporarySchedules":
 			return nil // previews for existing approved Normal-target management mutations
 		case "manageableOrganizations", "service", "services", "escalationPolicy", "escalationPolicies", "schedule", "schedules", "rotation", "rotations", "user", "users", "userOverrides", "integrationKey", "integrationKeyTypes", "destinationTypes", "destinationFieldSearch", "destinationFieldValidate", "destinationFieldValueName", "destinationDisplayInfo", "timeZones", "calcRotationHandoffTimes", "experimentalFlags", "systemLimits":
 			return nil
-		case "config":
-			all := false
-			switch v := args["all"].(type) {
-			case nil:
-			case bool:
-				all = v
-			case *bool:
-				all = v != nil && *v
-			default:
-				return deny
-			}
-			if !all {
-				return nil // existing public UI configuration only
-			}
+		case "config", "configHints":
+			return nil // Default PA reads public UI config and the approved retention setting.
+
 		}
 	case "Mutation":
 		switch field {
+		case "createAlert", "updateAlerts", "updateAlertsByService", "escalateAlerts", "setAlertNoiseReason":
+			return nil // Resolvers authorize the actual Alert targets.
+		case "setConfig":
+			if input, ok := args["input"].([]graphql2.ConfigValueInput); ok && len(input) == 1 && input[0].ID == "Maintenance.AlertCleanupDays" {
+				return nil
+			}
 		case "setOnCallDirectoryPlatformSettings":
 			return nil // The resolver revalidates the actual current PlatformAdmin.
 		case "createPersonalKey", "revokePersonalKey":

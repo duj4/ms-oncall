@@ -18,8 +18,11 @@ const query = gql`
 `
 
 export const mutation = gql`
-  mutation SetAlertNoiseReasonMutation($input: SetAlertNoiseReasonInput!) {
-    setAlertNoiseReason(input: $input)
+  mutation SetAlertNoiseReasonMutation($input: UpdateAlertsInput!) {
+    updateAlerts(input: $input) {
+      id
+      noiseReason
+    }
   }
 `
 
@@ -78,7 +81,7 @@ export default function AlertFeedback(
     if (other !== '' && otherChecked) n = [...n, other]
     commit({
       input: {
-        alertID,
+        alertIDs: [alertID],
         noiseReason: n.join('|'),
       },
     })
@@ -155,7 +158,11 @@ export default function AlertFeedback(
             key='submit'
             variant='contained'
             onClick={handleSubmit}
-            disabled={!noiseReasons.length && !other}
+            disabled={
+              !noiseReasons.length &&
+              !(otherChecked && other) &&
+              !dataNoiseReason
+            }
           >
             Submit
           </Button>,

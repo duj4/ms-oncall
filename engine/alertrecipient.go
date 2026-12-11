@@ -45,7 +45,10 @@ SELECT cm.user_id, s.organization_id, coalesce(
     AND coalesce(m.alert_id, 0) = $7
     AND coalesce(m.alert_log_id, 0) = $8
     AND (SELECT bool_and(coalesce(
-        r.contact_method_id = cm.id
+        (intent.membership_response_version IS NULL OR intent.membership_response_version = u.membership_response_version)
+        AND (intent.contact_response_version IS NULL OR intent.contact_response_version = cm.contact_response_version)
+        AND public.notification_stage_path_is_current(intent.notification_stage_path_id)
+        AND r.contact_method_id = cm.id
         AND r.channel_id IS NULL
         AND r.user_id = cm.user_id
         AND (r.service_id = s.id OR r.message_type = 'alert_status_update' AND r.service_id IS NULL)
@@ -62,6 +65,7 @@ SELECT cm.user_id, s.organization_id, coalesce(
             ELSE false
         END, false))
         FROM related r
+        JOIN outgoing_messages intent ON intent.id = r.id
         LEFT JOIN alerts a ON a.id = r.alert_id
         LEFT JOIN alert_logs l ON l.id = r.alert_log_id)
     AND (m.message_type <> 'alert_notification_bundle'
@@ -69,9 +73,24 @@ SELECT cm.user_id, s.organization_id, coalesce(
     false)
 FROM outgoing_messages m
 JOIN user_contact_methods cm ON cm.id = m.contact_method_id
+JOIN users u ON u.id = cm.user_id
 LEFT JOIN alerts root_alert ON root_alert.id = m.alert_id
 JOIN services s ON s.id = coalesce(m.service_id, root_alert.service_id)
 WHERE m.id = $1
+`
+
+const separateChangedNotificationPaths = relatedAlertMessages + `
+, leaves AS MATERIALIZED (
+    SELECT m.id, public.notification_stage_path_is_current(m.notification_stage_path_id) AS current
+    FROM related r JOIN outgoing_messages m ON m.id = r.id
+    WHERE m.id <> $1 AND m.last_status = 'bundled' AND m.message_type = 'alert_notification'
+)
+UPDATE outgoing_messages m
+SET last_status = CASE WHEN leaf.current THEN 'pending'::enum_outgoing_messages_status ELSE 'failed' END,
+    last_status_at = now(), status_details = CASE WHEN leaf.current THEN '' ELSE 'notification_path_changed' END,
+    next_retry_at = NULL
+FROM leaves leaf
+WHERE m.id = leaf.id AND m.last_status = 'bundled' AND EXISTS (SELECT FROM leaves WHERE NOT current)
 `
 
 // Channels have no Organization owner. Authorize the alert's persisted
@@ -151,9 +170,9 @@ func (p *Engine) guardAlertRecipient(ctx context.Context, msg *message.Message) 
 	}
 
 	// Each actual send attempt observes fresh committed authority in a consistent
-	// snapshot. Release the read-only transaction before any provider network IO.
+	// snapshot. Release the transaction before any provider network IO.
 	// This is not a fence against concurrent external assignment SQL after it.
-	tx, err := p.b.db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true})
+	tx, err := p.b.db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: msg.Type != notification.MessageTypeAlertBundle})
 	if err != nil {
 		return nil, recipientAuthorityError{cause: err}
 	}
@@ -163,11 +182,24 @@ func (p *Engine) guardAlertRecipient(ctx context.Context, msg *message.Message) 
 	var valid bool
 	err = tx.QueryRowContext(ctx, alertRecipientQuery, msg.ID, msg.Type, msg.DestID.CMID,
 		msg.UserID, msg.Dest, msg.ServiceID, msg.AlertID, msg.AlertLogID).Scan(&ownerID, &orgID, &valid)
-	if errors.Is(err, sql.ErrNoRows) || err == nil && !valid {
+	if errors.Is(err, sql.ErrNoRows) {
 		return reject("notification_recipient_invalid")
 	}
 	if err != nil {
 		return nil, recipientAuthorityError{cause: err}
+	}
+	if !valid {
+		if msg.Type == notification.MessageTypeAlertBundle {
+			// Break the old queue link. Each surviving leaf must pass its own
+			// dispatch guard, including current Service and recipient authority.
+			if _, err := tx.ExecContext(ctx, separateChangedNotificationPaths, msg.ID); err != nil {
+				return nil, recipientAuthorityError{cause: err}
+			}
+			if err := tx.Commit(); err != nil {
+				return nil, recipientAuthorityError{cause: err}
+			}
+		}
+		return reject("notification_recipient_invalid")
 	}
 	err = organization.NewStore(p.b.db).ValidateUserOrganizationTx(ctx, tx, ownerID, orgID)
 	if errors.Is(err, organization.ErrNotFound) {

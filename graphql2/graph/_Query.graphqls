@@ -13,6 +13,7 @@ type Query {
   Returns the list of recent messages.
   """
   messageLogs(input: MessageLogSearchOptions): MessageLogConnection!
+  alertNotificationEvidence(messageID: ID!): AlertNotificationEvidence
   debugMessages(input: DebugMessagesInput): [DebugMessage!]!
     @deprecated(reason: "debugMessages is deprecated. Use messageLogs instead.")
 

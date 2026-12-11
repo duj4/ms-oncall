@@ -53,13 +53,6 @@ type Mutation {
 
   createAlert(input: CreateAlertInput!): Alert
 
-  """
-  closeMatchingAlert is used to close an alert without knowing its ID.
-
-  This allows stateless upstream systems to close alerts without needing to store the alert ID.
-  """
-  closeMatchingAlert(input: CloseMatchingAlertInput!): Boolean!
-
   setAlertNoiseReason(input: SetAlertNoiseReasonInput!): Boolean!
     @deprecated(reason: "Use updateAlerts instead with the noiseReason field.")
 

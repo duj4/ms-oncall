@@ -25,7 +25,10 @@ func TestAlertCleanup(t *testing.T) {
 	insert into alerts (id, service_id, summary, status, created_at) 
 	values
 		(1, {{uuid "sid"}}, 'testing', 'closed', now()),
-		(2, {{uuid "sid"}}, 'testing', 'closed', now() - '2 days'::interval);
+		(2, {{uuid "sid"}}, 'testing', 'closed', now() - '4 days'::interval),
+		(3, {{uuid "sid"}}, 'history without close evidence', 'closed', now() - '100 days'::interval);
+	insert into alert_metrics (alert_id, service_id, closed_at) values
+		(2, {{uuid "sid"}}, now() - '2 days'::interval);
 `
 	h := harness.NewHarness(t, sql, "ms-oncall-resource-root-organization-ownership-persistence-v1")
 	defer h.Close()
@@ -60,5 +63,12 @@ func TestAlertCleanup(t *testing.T) {
 		assert.NoError(t, err)
 		// #2 should have been cleaned up
 		assert.Nil(t, data.A)
+		res = h.GraphQLQuery2("{a:alert(id: 3){id}}")
+		assert.Empty(t, res.Errors, "errors")
+		err = json.Unmarshal(res.Data, &data)
+		assert.NoError(t, err)
+		if assert.NotNil(t, data.A) {
+			assert.Equal(t, "3", data.A.ID)
+		}
 	}, 15*time.Second, time.Second)
 }

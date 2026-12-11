@@ -69,7 +69,7 @@ func (s *Server) sendSMS(ctx context.Context, fromValue, to, body, statusURL, de
 	}
 	s.mx.RUnlock()
 
-	if strings.HasPrefix(fromNumber, "rcs:") {
+	if strings.HasPrefix(fromNumber, "rcs:") && !strings.HasPrefix(to, "rcs:") {
 		to = "rcs:" + to
 	}
 	sms := &SMS{
@@ -157,7 +157,7 @@ func (sms *SMS) updateStatus(stat twilio.MessageStatus) {
 	switch stat {
 	case twilio.MessageStatusAccepted, twilio.MessageStatusQueued:
 	default:
-		if sms.msg.MessagingServiceSID == "" {
+		if sms.msg.MessagingServiceSID == "" || strings.HasPrefix(sms.msg.From, "rcs:") {
 			break
 		}
 
@@ -214,7 +214,7 @@ func (s *Server) SMS() chan *SMS {
 // The to parameter must match a value passed to RegisterSMSCallback or an error is returned.
 func (s *Server) SendSMS(from, to, body string) error {
 	s.mx.RLock()
-	cbURL := s.callbacks["SMS:"+to]
+	cbURL := s.callbacks["SMS:"+strings.TrimPrefix(to, "rcs:")]
 	s.mx.RUnlock()
 
 	if cbURL == "" {
