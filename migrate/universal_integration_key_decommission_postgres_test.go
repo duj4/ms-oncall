@@ -113,8 +113,8 @@ func TestPostgresUniversalIntegrationKeyDecommission(t *testing.T) {
 	require.Equal(t, "universal", dump(`SELECT source::text FROM alerts WHERE id=$1`, alertID))
 }
 
-func TestPostgresUniversalIntegrationKeyCanonicalSchema(t *testing.T) {
-	ctx, database, _ := boundedAuditDB(t, 318)
+func TestPostgresCanonicalSchema(t *testing.T) {
+	ctx, database, _ := boundedAuditDB(t, 319)
 	conn, err := database.Connect(ctx)
 	require.NoError(t, err)
 	defer func() { require.NoError(t, conn.Close(ctx)) }()

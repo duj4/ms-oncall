@@ -36,7 +36,6 @@ import (
 	"github.com/target/goalert/notice"
 	"github.com/target/goalert/notification"
 	"github.com/target/goalert/notification/nfydest"
-	"github.com/target/goalert/notification/slack"
 	"github.com/target/goalert/notification/twilio"
 	"github.com/target/goalert/notificationchannel"
 	"github.com/target/goalert/oncall"
@@ -94,8 +93,6 @@ type App struct {
 	twilioSMS    *twilio.SMS
 	twilioVoice  *twilio.Voice
 	twilioConfig *twilio.Config
-
-	slackChan *slack.ChannelSender
 
 	// ConfigStore may be injected before concurrent application startup or use.
 	// Direct concurrent writes to this field are not synchronized.

@@ -19,14 +19,72 @@ import (
 	"github.com/stretchr/testify/require"
 	"github.com/target/goalert/apikey"
 	"github.com/target/goalert/auth"
-	"github.com/target/goalert/expflag"
+	"github.com/target/goalert/executioncontext"
 	"github.com/target/goalert/gadb"
 	"github.com/target/goalert/graphql2"
 	"github.com/target/goalert/integrationkey"
 	"github.com/target/goalert/permission"
 )
 
-const legacySignalQuery = `mutation($input:SendSignalInput!){sendSignal(input:$input)}`
+const legacyWriteQuery = `mutation($input:CreateAlertInput!){createAlert(input:$input){id}}`
+
+type legacyKeyRuntime struct {
+	*calendarPolicyRuntime
+	services, orgs [2]string
+}
+
+func newLegacyKeyRuntime(t *testing.T) *legacyKeyRuntime {
+	t.Helper()
+	h := &legacyKeyRuntime{calendarPolicyRuntime: newCalendarPolicyRuntime(t)}
+	for i, userID := range h.users {
+		require.NoError(t, h.pool.QueryRow(context.Background(), `SELECT effective_normal_organization_id FROM user_organization_assignments WHERE user_id=$1`, userID).Scan(&h.orgs[i]))
+		ep := uuid.NewString()
+		h.services[i] = uuid.NewString()
+		_, err := h.pool.Exec(context.Background(), `INSERT INTO escalation_policies(id,name,organization_id) VALUES($1,$2,$3)`, ep, fmt.Sprintf("Legacy credential Policy %d", i), h.orgs[i])
+		require.NoError(t, err)
+		_, err = h.pool.Exec(context.Background(), `INSERT INTO services(id,name,escalation_policy_id,organization_id) VALUES($1,$2,$3,$4)`, h.services[i], fmt.Sprintf("Legacy credential Service %d", i), ep, h.orgs[i])
+		require.NoError(t, err)
+	}
+	return h
+}
+
+func (h *legacyKeyRuntime) humanContext(t *testing.T, userID string, role permission.Role) context.Context {
+	t.Helper()
+	sessionID := uuid.NewString()
+	ctx := permission.UserSourceContext(context.Background(), userID, role, &permission.SourceInfo{Type: permission.SourceTypeAuthProvider, ID: sessionID})
+	requester, err := auth.NewRequester(userID, sessionID)
+	require.NoError(t, err)
+	ctx = auth.WithRequester(ctx, requester)
+	constructor, err := executioncontext.NewHumanExecutionContextConstructor(h.app.OrganizationStore)
+	require.NoError(t, err)
+	authority, err := constructor.Construct(ctx)
+	require.NoError(t, err)
+	return executioncontext.WithExecutionContext(ctx, authority)
+}
+
+type legacyKeyState struct {
+	Channels, Alerts, Jobs, Outgoing string
+}
+
+func (h *legacyKeyRuntime) state(t *testing.T) legacyKeyState {
+	t.Helper()
+	var s legacyKeyState
+	// Observe full rows plus xmin, rather than counts alone: an upsert into an
+	// existing destination must also be detectable, even if its name is equal.
+	for _, item := range []struct {
+		table, where string
+		value        *string
+	}{
+		{"notification_channels", "", &s.Channels},
+		{"alerts", "", &s.Alerts},
+		{"river_job", "", &s.Jobs},
+		{"outgoing_messages", "", &s.Outgoing},
+	} {
+		q := `SELECT COALESCE(jsonb_agg(to_jsonb(r) || jsonb_build_object('row_version',r.xmin::text) ORDER BY r.id)::text,'[]') FROM ` + item.table + ` r ` + item.where
+		require.NoError(t, h.pool.QueryRow(context.Background(), q).Scan(item.value))
+	}
+	return s
+}
 
 // insertLegacyGraphQLKey is test-only historical issuance. It constructs exact
 // persisted policy/hash/signature evidence without reopening production issuance.
@@ -73,7 +131,7 @@ func legacyKeyRows(t *testing.T, h *calendarPolicyRuntime) [2]string {
 }
 
 func TestLegacyGraphQLStorePostgreSQL(t *testing.T) {
-	h := newSendSignalOrganizationRuntime(t)
+	h := newLegacyKeyRuntime(t)
 	before := legacyKeyRows(t, h.calendarPolicyRuntime)
 	for name, ctx := range map[string]context.Context{
 		"human admin":    h.humanContext(t, h.admin, permission.RoleAdmin),
@@ -82,7 +140,7 @@ func TestLegacyGraphQLStorePostgreSQL(t *testing.T) {
 	} {
 		t.Run("issuance/"+name, func(t *testing.T) {
 			for _, role := range []permission.Role{permission.RoleAdmin, permission.RoleUser} {
-				id, token, err := h.app.APIKeyStore.CreateAdminGraphQLKey(ctx, apikey.NewAdminGQLKeyOpts{Name: "Retired", Query: legacySignalQuery, Role: role, Expires: time.Now().Add(time.Hour)})
+				id, token, err := h.app.APIKeyStore.CreateAdminGraphQLKey(ctx, apikey.NewAdminGQLKeyOpts{Name: "Retired", Query: legacyWriteQuery, Role: role, Expires: time.Now().Add(time.Hour)})
 				require.True(t, permission.IsPermissionError(err))
 				if id != uuid.Nil || token != "" {
 					t.Fatal("issuance returned ID/token")
@@ -106,7 +164,7 @@ func TestLegacyGraphQLStorePostgreSQL(t *testing.T) {
 				if test.expired {
 					expires = time.Now().Add(-time.Hour)
 				}
-				id, token := insertLegacyGraphQLKey(t, h.calendarPolicyRuntime, apikey.GQLPolicy{Version: test.version, Role: role, Query: legacySignalQuery}, expires, test.revoked)
+				id, token := insertLegacyGraphQLKey(t, h.calendarPolicyRuntime, apikey.GQLPolicy{Version: test.version, Role: role, Query: legacyWriteQuery}, expires, test.revoked)
 				if !test.expired && !test.revoked {
 					valid, err := gadb.New(h.app.DB()).APIKeyAuthCheck(context.Background(), id)
 					require.NoError(t, err)
@@ -137,7 +195,7 @@ func TestLegacyGraphQLStorePostgreSQL(t *testing.T) {
 
 func legacyHTTPRequest(t *testing.T, endpoint, carrier, token, query, service string) *http.Request {
 	t.Helper()
-	payload, err := json.Marshal(map[string]any{"query": query, "variables": map[string]any{"input": map[string]any{"serviceID": service, "dest": map[string]any{"type": "c6-test-signal", "args": map[string]string{"target": "must-not-execute"}}}}})
+	payload, err := json.Marshal(map[string]any{"query": query, "variables": map[string]any{"input": map[string]any{"serviceID": service, "summary": "Synthetic legacy key operation"}}})
 	require.NoError(t, err)
 	req, err := http.NewRequest(http.MethodPost, endpoint, bytes.NewReader(payload))
 	require.NoError(t, err)
@@ -172,7 +230,7 @@ func legacyHTTPRequest(t *testing.T, endpoint, carrier, token, query, service st
 }
 
 func TestLegacyGraphQLHTTPRetirement(t *testing.T) {
-	h := newSendSignalOrganizationRuntime(t)
+	h := newLegacyKeyRuntime(t)
 	session, err := h.app.AuthHandler.CreateSession(context.Background(), "legacy-retirement-test", h.admin)
 	require.NoError(t, err)
 	human, err := session.Encode(h.app.SessionKeyring.Sign)
@@ -184,15 +242,14 @@ func TestLegacyGraphQLHTTPRetirement(t *testing.T) {
 			h.stop()
 			h.cfg.HTTPPrefix = prefix
 			h.start()
-			h.app.DestRegistry.RegisterProvider(context.Background(), h.provider)
 		}
 		for _, role := range []permission.Role{permission.RoleAdmin, permission.RoleUser} {
-			_, token := insertLegacyGraphQLKey(t, h.calendarPolicyRuntime, apikey.GQLPolicy{Version: 1, Role: role, Query: legacySignalQuery}, time.Now().Add(time.Hour), false)
+			_, token := insertLegacyGraphQLKey(t, h.calendarPolicyRuntime, apikey.GQLPolicy{Version: 1, Role: role, Query: legacyWriteQuery}, time.Now().Add(time.Hour), false)
 			before := h.state(t)
 			for _, path := range []string{"/api/graphql", "/v1/graphql2"} {
 				for _, carrier := range []string{"bearer", "basic", "query/token", "query/integrationKey", "query/integration_key", "query/key", "form/token", "form/integrationKey", "form/integration_key", "form/key", "multipart"} {
 					t.Run(prefix+"/"+string(role)+path+"/"+carrier, func(t *testing.T) {
-						req := legacyHTTPRequest(t, h.app.URL()+prefix+path, carrier, token, legacySignalQuery, h.services[0])
+						req := legacyHTTPRequest(t, h.app.URL()+prefix+path, carrier, token, legacyWriteQuery, h.services[0])
 						// Even a valid Human cookie cannot rescue an explicit old JWT.
 						req.AddCookie(&http.Cookie{Name: auth.CookieName, Value: human})
 						code, body := h.do(req)
@@ -208,7 +265,7 @@ func TestLegacyGraphQLHTTPRetirement(t *testing.T) {
 						// Real auth handler + Store: count admission to the next handler
 						// independently of the network response and GraphQL error format.
 						next := false
-						probe := legacyHTTPRequest(t, "http://example.test"+path, carrier, token, legacySignalQuery, h.services[0])
+						probe := legacyHTTPRequest(t, "http://example.test"+path, carrier, token, legacyWriteQuery, h.services[0])
 						probe.AddCookie(&http.Cookie{Name: auth.CookieName, Value: human})
 						w := httptest.NewRecorder()
 						h.app.AuthHandler.WrapHandler(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { next = true })).ServeHTTP(w, probe)
@@ -218,13 +275,13 @@ func TestLegacyGraphQLHTTPRetirement(t *testing.T) {
 					})
 				}
 			}
-			for _, query := range []string{"", legacySignalQuery, "query { user { id } }"} {
+			for _, query := range []string{"", legacyWriteQuery, "query { user { id } }"} {
 				req := legacyHTTPRequest(t, h.app.URL()+prefix+"/api/graphql", "bearer", token, query, h.services[0])
 				code, _ := h.do(req)
 				require.Equal(t, http.StatusUnauthorized, code)
 			}
 			for _, cookieName := range []string{auth.CookieName, "goalert_session"} {
-				req := legacyHTTPRequest(t, h.app.URL()+prefix+"/api/graphql", "bearer", "", legacySignalQuery, h.services[0])
+				req := legacyHTTPRequest(t, h.app.URL()+prefix+"/api/graphql", "bearer", "", legacyWriteQuery, h.services[0])
 				req.Header.Del("Authorization")
 				req.AddCookie(&http.Cookie{Name: cookieName, Value: token})
 				code, body := h.do(req)
@@ -271,7 +328,7 @@ func TestLegacyGraphQLHTTPRetirement(t *testing.T) {
 }
 
 func TestLegacyRetirementPreservesIntegrationAndSystem(t *testing.T) {
-	h := newSendSignalOrganizationRuntime(t)
+	h := newLegacyKeyRuntime(t)
 	ctx := h.app.Context(permission.SystemContext(context.Background(), "LegacyRetirementTest"))
 	for _, typ := range []integrationkey.Type{integrationkey.TypeGeneric} {
 		key, err := h.app.IntegrationKeyStore.Create(ctx, h.app.DB(), &integrationkey.IntegrationKey{Name: "Synthetic " + string(typ) + " control", Type: typ, ServiceID: h.services[0]}, nil)
@@ -300,21 +357,22 @@ func TestLegacyRetirementPreservesIntegrationAndSystem(t *testing.T) {
 			}
 		}
 	}
-	_, legacy := insertLegacyGraphQLKey(t, h.calendarPolicyRuntime, apikey.GQLPolicy{Version: 1, Role: permission.RoleAdmin, Query: legacySignalQuery}, time.Now().Add(time.Hour), false)
-	req := legacyHTTPRequest(t, h.app.URL()+"/api/v2/uik", "bearer", legacy, legacySignalQuery, h.services[0])
+	_, legacy := insertLegacyGraphQLKey(t, h.calendarPolicyRuntime, apikey.GQLPolicy{Version: 1, Role: permission.RoleAdmin, Query: legacyWriteQuery}, time.Now().Add(time.Hour), false)
+	req := legacyHTTPRequest(t, h.app.URL()+"/api/v2/uik", "bearer", legacy, legacyWriteQuery, h.services[0])
 	code, _ := h.do(req)
 	require.GreaterOrEqual(t, code, 400)
-	// Existing internal System resolver access remains distinct from Machine
-	// authentication. Exercise an actual enqueue in each fixture Organization.
-	for i, service := range h.services {
-		ok, err := h.app.graphql2.Mutation().SendSignal(expflag.Context(ctx, expflag.FlagSet{expflag.Signals}), graphql2.SendSignalInput{ServiceID: service, Dest: &gadb.DestV1{Type: h.provider.ID(), Args: map[string]string{"target": fmt.Sprintf("internal-system-%d", i)}}})
+	// The shared System resolver retains access in both organizations.
+	for _, service := range h.services {
+		created, err := h.app.graphql2.Mutation().CreateAlert(ctx, graphql2.CreateAlertInput{
+			ServiceID: service, Summary: "Synthetic System control",
+		})
 		require.NoError(t, err)
-		require.True(t, ok)
+		require.Equal(t, service, created.ServiceID)
 	}
 }
 
 func TestUniversalIntegrationKeyRetiredIngress(t *testing.T) {
-	h := newSendSignalOrganizationRuntime(t)
+	h := newLegacyKeyRuntime(t)
 	ctx := h.app.Context(permission.SystemContext(t.Context(), "UIKRetiredIngress"))
 	key, err := h.app.IntegrationKeyStore.Create(ctx, h.app.DB(), &integrationkey.IntegrationKey{
 		ServiceID: h.services[0], Name: "Traditional authentication control", Type: integrationkey.TypeGeneric,
@@ -332,7 +390,7 @@ func TestUniversalIntegrationKeyRetiredIngress(t *testing.T) {
 		"/api/v2/grafana/incoming", "/api/v2/site24x7/incoming",
 		"/api/v2/prometheusalertmanager/incoming",
 	} {
-		req := legacyHTTPRequest(t, h.app.URL()+route, "bearer", token, legacySignalQuery, h.services[0])
+		req := legacyHTTPRequest(t, h.app.URL()+route, "bearer", token, legacyWriteQuery, h.services[0])
 		code, body := h.do(req)
 		switch route {
 		case "/api/graphql":
@@ -347,6 +405,6 @@ func TestUniversalIntegrationKeyRetiredIngress(t *testing.T) {
 	}
 	var effects int
 	require.NoError(t, h.pool.QueryRow(t.Context(), `SELECT
-		(SELECT count(*) FROM alerts)+(SELECT count(*) FROM pending_signals)`).Scan(&effects))
+		(SELECT count(*) FROM alerts)+(SELECT count(*) FROM outgoing_messages)`).Scan(&effects))
 	require.Zero(t, effects)
 }

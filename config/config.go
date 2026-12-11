@@ -88,21 +88,6 @@ type Config struct {
 		EmailDomain string `info:"The TO address for all incoming alerts."`
 	}
 
-	Slack struct {
-		Enable bool `public:"true"`
-
-		ClientID     string
-		ClientSecret string `password:"true"`
-
-		// The `xoxb-` prefix is documented by Slack.
-		// https://api.slack.com/docs/token-types#bot
-		AccessToken string `password:"true" info:"Slack app bot user OAuth access token (should start with xoxb-)."`
-
-		SigningSecret                 string `password:"true" info:"Signing secret to verify requests from slack."`
-		InteractiveMessages           bool   `info:"Enable interactive messages (e.g. buttons)."`
-		DisableBroadcastThreadReplies bool   `info:"Disable broadcasting alert status updates in threads to the main channel." public:"true"`
-	}
-
 	Twilio struct {
 		Enable bool `public:"true" info:"Enables sending and processing of Voice and SMS messages through the Twilio notification provider."`
 
@@ -475,8 +460,6 @@ func (cfg Config) Validate() error {
 		err,
 		validate.Text("General.NotificationDisclaimer", cfg.General.NotificationDisclaimer, 0, 500),
 		validateKey("Mailgun.APIKey", cfg.Mailgun.APIKey),
-		validateKey("Slack.ClientID", cfg.Slack.ClientID),
-		validateKey("Slack.ClientSecret", cfg.Slack.ClientSecret),
 		validateKey("Twilio.AccountSID", cfg.Twilio.AccountSID),
 		validateKey("Twilio.AuthToken", cfg.Twilio.AuthToken),
 		validateLabels("Services.RequiredLabels", cfg.Services.RequiredLabels),
@@ -485,7 +468,6 @@ func (cfg Config) Validate() error {
 		validate.ASCII("Twilio.VoiceLanguage", cfg.Twilio.VoiceLanguage, 0, 10),
 		validateKey("GitHub.ClientID", cfg.GitHub.ClientID),
 		validateKey("GitHub.ClientSecret", cfg.GitHub.ClientSecret),
-		validateKey("Slack.AccessToken", cfg.Slack.AccessToken),
 		validate.Range("Maintenance.AlertCleanupDays", cfg.Maintenance.AlertCleanupDays, 0, 9000),
 		validate.Range("Maintenance.AlertAutoCloseDays", cfg.Maintenance.AlertAutoCloseDays, 0, 9000),
 		validate.Range("Maintenance.APIKeyExpireDays", cfg.Maintenance.APIKeyExpireDays, 0, 9000),
@@ -494,7 +476,6 @@ func (cfg Config) Validate() error {
 		validatePath("OIDC.UserInfoEmailPath", cfg.OIDC.UserInfoEmailPath),
 		validatePath("OIDC.UserInfoEmailVerifiedPath", cfg.OIDC.UserInfoEmailVerifiedPath),
 		validatePath("OIDC.UserInfoNamePath", cfg.OIDC.UserInfoNamePath),
-		validateKey("Slack.SigningSecret", cfg.Slack.SigningSecret),
 	)
 
 	if cfg.General.GoogleAnalyticsID != "" {
@@ -533,21 +514,12 @@ func (cfg Config) Validate() error {
 	if cfg.SMTP.From != "" {
 		err = validate.Many(err, validate.Email("SMTP.From", cfg.SMTP.From))
 	}
-	if cfg.Slack.InteractiveMessages && cfg.Slack.SigningSecret == "" {
-		err = validate.Many(err, validation.NewFieldError("Slack.SigningSecret", "required to enable Slack interactive messages"))
-	}
-
 	err = validate.Many(
 		err,
 
 		validateEnable("Mailgun", cfg.Mailgun.Enable,
 			"APIKey", cfg.Mailgun.APIKey,
 			"EmailDomain", cfg.Mailgun.EmailDomain,
-		),
-
-		validateEnable("Slack", cfg.Slack.Enable,
-			"ClientID", cfg.Slack.ClientID,
-			"ClientSecret", cfg.Slack.ClientSecret,
 		),
 
 		validateEnable("Twilio", cfg.Twilio.Enable,

@@ -3,12 +3,9 @@ package graphqlapp
 import (
 	context "context"
 	"database/sql"
-	"encoding/json"
 	"time"
 
 	"github.com/target/goalert/assignment"
-	"github.com/target/goalert/expflag"
-	"github.com/target/goalert/gadb"
 	"github.com/target/goalert/graphql2"
 	guard "github.com/target/goalert/internal/deletionguard"
 	"github.com/target/goalert/keyring"
@@ -38,55 +35,6 @@ func (a *Mutation) ReEncryptKeyringsAndConfig(ctx context.Context) (bool, error)
 	}
 
 	err = keyring.ReEncryptAll(ctx, a.DB, a.EncryptionKeys)
-	if err != nil {
-		return false, err
-	}
-
-	return true, nil
-}
-
-func (a *Mutation) SendSignal(ctx context.Context, input graphql2.SendSignalInput) (bool, error) {
-	err := permission.LimitCheckAny(ctx, permission.User)
-	if err != nil {
-		return false, err
-	}
-
-	if !expflag.ContextHas(ctx, expflag.Signals) {
-		return false, errors.New("feature not enabled")
-	}
-
-	svcID, err := validate.ParseUUID("ServiceID", input.ServiceID)
-	if err != nil {
-		return false, err
-	}
-
-	organizationID, err := rootStoreOrganizationID(ctx)
-	if err != nil {
-		return false, err
-	}
-	if organizationID != nil {
-		// A Service ID is only a locator. Authorize before MapDestToID,
-		// which already writes notification-channel destination state.
-		if _, err := a.ServiceStore.FindOne(ctx, input.ServiceID, organizationID); err != nil {
-			return false, err
-		}
-	}
-
-	destID, err := a.NCStore.MapDestToID(ctx, a.DB, *input.Dest)
-	if err != nil {
-		return false, err
-	}
-
-	data, err := json.Marshal(input.Params)
-	if err != nil {
-		return false, err
-	}
-
-	err = gadb.New(a.DB).IntKeyInsertSignalMessage(ctx, gadb.IntKeyInsertSignalMessageParams{
-		DestID:    destID,
-		ServiceID: svcID,
-		Params:    data,
-	})
 	if err != nil {
 		return false, err
 	}

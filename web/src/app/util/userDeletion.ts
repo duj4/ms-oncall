@@ -14,7 +14,6 @@ const numericTypes = [
   'ESCALATION_HISTORY',
   'ALERT_LOG',
   'ALERT_STATUS_SUBSCRIPTION',
-  'PENDING_SIGNAL',
   'MESSAGE_STATUS_HISTORY',
 ]
 const uuidTypes = [
@@ -247,10 +246,6 @@ function directShape(d: DeletionImpact, root: DeletionResource): boolean {
         r === 'OUTGOING_MESSAGE' &&
         deleted(t === 'VERIFICATION_STATE' ? 'INFORMATIONAL' : 'WARNING')
       break
-    case 'PENDING_SIGNAL':
-      shape =
-        t === 'OUTGOING_MESSAGE' && r === 'PENDING_SIGNAL' && deleted('WARNING')
-      break
     case 'MESSAGE_STATUS':
       shape =
         t === 'OUTGOING_MESSAGE' &&
@@ -455,7 +450,6 @@ export const userDeletionProfile: DeletionRootProfile = {
     'NOTIFICATION_CONFIGURATION',
     'RETAINED_CONTACT',
     'OUTGOING_MESSAGE',
-    'PENDING_SIGNAL',
     'MESSAGE_STATUS',
   ],
   validateResource: validIdentity,

@@ -204,7 +204,6 @@ VALUES ({{uuid "target"}},%s,'NORMAL',%s,'ORG_MEMBER','EXACTLY_ONE',now(),'d08-t
 		h.SetD08EngineEvidence(logfile)
 	}
 	h.StartWithAppCfgHook(func(c *app.Config) {
-		c.InitialConfig.Slack.Enable = false
 		c.InitialConfig.Twilio.Enable = false
 		c.InitialConfig.Mailgun.Enable = false
 		c.InitialConfig.Webhook.Enable = false

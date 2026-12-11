@@ -59,7 +59,6 @@ type Config struct {
 	EnableSecureHeaders bool
 
 	TwilioBaseURL string
-	SlackBaseURL  string
 
 	DBURL     string
 	DBURLNext string

@@ -46,6 +46,7 @@ export default function UserContactMethodSelect({
   return (
     <TextField select {...rest}>
       {sortContactMethods(cms)
+        .filter((cm) => cm.type !== 'SLACK_DM')
         .map((cm) => (
           <MenuItem key={cm.id} value={cm.id}>
             {cm.name} ({cm.type})

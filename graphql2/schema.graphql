@@ -138,42 +138,6 @@ type TimeSeriesBucket {
   value: Float!
 }
 
-input SlackUserGroupSearchOptions {
-  first: Int = 15
-  after: String = ""
-  search: String = ""
-  omit: [ID!]
-}
-
-type SlackUserGroup {
-  id: ID!
-  name: String!
-  handle: String!
-}
-
-type SlackUserGroupConnection {
-  nodes: [SlackUserGroup!]!
-  pageInfo: PageInfo!
-}
-
-input SlackChannelSearchOptions {
-  first: Int = 15
-  after: String = ""
-  search: String = ""
-  omit: [ID!]
-}
-
-type SlackChannel {
-  id: ID!
-  name: String!
-  teamID: String!
-}
-
-type SlackChannelConnection {
-  nodes: [SlackChannel!]!
-  pageInfo: PageInfo!
-}
-
 type SystemLimit {
   id: SystemLimitID!
   description: String!
@@ -1305,8 +1269,8 @@ input TargetInput {
 enum TargetType {
   escalationPolicy
   notificationChannel
-  slackChannel
-  slackUserGroup
+  slackChannel @deprecated(reason: "Retired Slack channel")
+  slackUserGroup @deprecated(reason: "Retired Slack user group")
   notificationPolicy
   rotation
   service
@@ -1440,7 +1404,7 @@ enum ContactMethodType {
   VOICE
   EMAIL
   WEBHOOK
-  SLACK_DM
+  SLACK_DM @deprecated(reason: "Retired Slack direct message")
 }
 
 type UserContactMethod {
@@ -1496,7 +1460,6 @@ input CreateUserContactMethodInput {
   """
   If true, this contact method will receive status updates.
 
-  Note: Some contact method types, like Slack, will always receive status updates and this value is ignored.
   """
   enableStatusUpdates: Boolean
 
@@ -1523,7 +1486,6 @@ input UpdateUserContactMethodInput {
   """
   If true, this contact method will receive status updates.
 
-  Note: Some contact method types, like Slack, will always receive status updates and this value is ignored.
   """
   enableStatusUpdates: Boolean
 

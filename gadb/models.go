@@ -1437,15 +1437,6 @@ type OutgoingMessage struct {
 	UserVerificationCodeID uuid.NullUUID
 }
 
-type PendingSignal struct {
-	CreatedAt time.Time
-	DestID    uuid.UUID
-	ID        int32
-	MessageID uuid.NullUUID
-	Params    json.RawMessage
-	ServiceID uuid.UUID
-}
-
 type PersonalGraphqlApiKey struct {
 	AuthorityVersion   int64
 	CreatedAt          time.Time
@@ -1832,6 +1823,11 @@ type ServiceUpdateAuditEvent struct {
 	TargetOrganizationID uuid.NullUUID
 }
 
+type SignalDecommissionReceipt struct {
+	RetiredAt        time.Time
+	UnscheduledCount int64
+}
+
 type SwitchoverLog struct {
 	Data      json.RawMessage
 	ID        int64
@@ -2096,11 +2092,6 @@ type UserSessionRevokeAuditEvent struct {
 	RequestID          uuid.UUID
 	SchemaVersion      int16
 	SelectionMode      string
-}
-
-type UserSlackDatum struct {
-	AccessToken string
-	ID          uuid.UUID
 }
 
 type UserVerificationCode struct {

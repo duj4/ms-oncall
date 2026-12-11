@@ -36,6 +36,9 @@ func (a *ContactMethod) Value(ctx context.Context, obj *contactmethod.ContactMet
 }
 
 func (a *ContactMethod) StatusUpdates(ctx context.Context, obj *contactmethod.ContactMethod) (graphql2.StatusUpdateState, error) {
+	if retiredSlackName(obj.Dest.Type) != "" {
+		return graphql2.StatusUpdateStateDisabledForced, nil
+	}
 	info, err := a.DestReg.TypeInfo(ctx, obj.Dest.Type)
 	if err != nil {
 		return "", err

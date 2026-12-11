@@ -8,7 +8,6 @@ import (
 	"github.com/target/goalert/gadb"
 	"github.com/target/goalert/graphql2"
 	"github.com/target/goalert/notification/email"
-	"github.com/target/goalert/notification/slack"
 	"github.com/target/goalert/notification/twilio"
 	"github.com/target/goalert/notification/webhook"
 	"github.com/target/goalert/schedule"
@@ -17,6 +16,26 @@ import (
 	"github.com/target/goalert/validation"
 	"github.com/target/goalert/validation/validate"
 )
+
+// Historical destination labels are independent of the active Registry.
+const (
+	retiredSlackDM        = "builtin-slack-dm"
+	retiredSlackChannel   = "builtin-slack-channel"
+	retiredSlackUserGroup = "builtin-slack-usergroup"
+)
+
+func retiredSlackName(typeID string) string {
+	switch typeID {
+	case retiredSlackDM:
+		return "Slack direct message (retired)"
+	case retiredSlackChannel:
+		return "Slack channel (retired)"
+	case retiredSlackUserGroup:
+		return "Slack user group (retired)"
+	default:
+		return ""
+	}
+}
 
 // CompatTargetToDest converts an assignment.Target to a gadb.DestV1.
 func (a *App) CompatTargetToDest(ctx context.Context, tgt assignment.Target) (gadb.DestV1, error) {
@@ -40,11 +59,6 @@ func (a *App) CompatTargetToDest(ctx context.Context, tgt assignment.Target) (ga
 		return gadb.DestV1{
 			Type: webhook.DestTypeWebhook,
 			Args: map[string]string{webhook.FieldWebhookURL: tgt.TargetID()},
-		}, nil
-	case assignment.TargetTypeSlackChannel:
-		return gadb.DestV1{
-			Type: slack.DestTypeSlackChannel,
-			Args: map[string]string{slack.FieldSlackChannelID: tgt.TargetID()},
 		}, nil
 	case assignment.TargetTypeNotificationChannel:
 		id, err := validate.ParseUUID("TargetID", tgt.TargetID())
@@ -74,8 +88,8 @@ func CompatDestToCMTypeVal(d gadb.DestV1) (graphql2.ContactMethodType, string) {
 		return graphql2.ContactMethodTypeEmail, d.Arg(email.FieldEmailAddress)
 	case webhook.DestTypeWebhook:
 		return graphql2.ContactMethodTypeWebhook, d.Arg(webhook.FieldWebhookURL)
-	case slack.DestTypeSlackDirectMessage:
-		return graphql2.ContactMethodTypeSLACkDm, d.Arg(slack.FieldSlackUserID)
+	case retiredSlackDM:
+		return graphql2.ContactMethodTypeSLACkDm, ""
 	}
 
 	return "", ""
@@ -89,8 +103,6 @@ func CompatCMTypeValToDest(cmType graphql2.ContactMethodType, value string) (gad
 		return twilio.NewSMSDest(value), nil
 	case graphql2.ContactMethodTypeVoice:
 		return twilio.NewVoiceDest(value), nil
-	case graphql2.ContactMethodTypeSLACkDm:
-		return slack.NewDirectMessageDest(value), nil
 	case graphql2.ContactMethodTypeWebhook:
 		return webhook.NewWebhookDest(value), nil
 	}
@@ -116,15 +128,15 @@ func CompatDestToTarget(d gadb.DestV1) (assignment.RawTarget, error) {
 			Type: assignment.TargetTypeSchedule,
 			ID:   d.Arg(schedule.FieldScheduleID),
 		}, nil
-	case slack.DestTypeSlackChannel:
+	case retiredSlackChannel:
 		return assignment.RawTarget{
 			Type: assignment.TargetTypeSlackChannel,
-			ID:   d.Arg(slack.FieldSlackChannelID),
+			ID:   d.Arg("slack_channel_id"),
 		}, nil
-	case slack.DestTypeSlackUsergroup:
+	case retiredSlackUserGroup:
 		return assignment.RawTarget{
 			Type: assignment.TargetTypeSlackUserGroup,
-			ID:   d.Arg(slack.FieldSlackUsergroupID) + ":" + d.Arg(slack.FieldSlackChannelID),
+			ID:   d.Arg("slack_usergroup_id") + ":" + d.Arg("slack_channel_id"),
 		}, nil
 	case webhook.DestTypeWebhook:
 		return assignment.RawTarget{

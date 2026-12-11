@@ -33,7 +33,7 @@ func TestUniversalIntegrationKeyRetired(t *testing.T) {
 	}`)
 	require.Empty(t, introspection.Errors)
 	body := string(introspection.Data)
-	require.Contains(t, body, `"sendSignal"`)
+	require.NotContains(t, body, `"sendSignal"`)
 	for _, name := range []string{"universal", "generateKeyToken", "promoteSecondaryToken", "deleteSecondaryToken", "updateKeyConfig", "actionInputValidate", "tokenInfo", "builtin-alert"} {
 		require.NotContains(t, body, fmt.Sprintf("%q", name))
 	}

@@ -175,28 +175,6 @@ type Query {
   """
   userContactMethod(id: ID!): UserContactMethod
 
-  """
-  Returns the list of Slack channels available to the current user.
-  """
-  slackChannels(input: SlackChannelSearchOptions): SlackChannelConnection!
-
-  """
-  Returns a Slack channel with the given ID.
-  """
-  slackChannel(id: ID!): SlackChannel
-
-  """
-  Returns the list of Slack user groups available.
-  """
-  slackUserGroups(input: SlackUserGroupSearchOptions): SlackUserGroupConnection!
-
-  """
-  Returns a Slack user group with the given ID.
-  """
-  slackUserGroup(id: ID!): SlackUserGroup
-
-  generateSlackAppManifest: String!
-
   linkAccountInfo(token: ID!): LinkAccountInfo
 
   swoStatus: SWOStatus!

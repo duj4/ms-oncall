@@ -49,11 +49,12 @@ func NewDB(ctx context.Context, db *sql.DB) (*DB, error) {
 			where code.id = rows.id
 		`),
 
+		// Code -1 is a retired verification anchor referenced by history.
 		cleanupExpired: p.P(`
 			with rows as (
 				select id, contact_method_id
 				from user_verification_codes
-				where now() >= expires_at
+				where code <> -1 and now() >= expires_at
 				limit 100
 				for update skip locked
 			), _cms as (

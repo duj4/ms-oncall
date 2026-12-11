@@ -155,7 +155,7 @@ func changedConfigCategories(current, next config.Config) int {
 			mask |= 1 << 0
 		case "Auth", "OIDC", "GitHub":
 			mask |= 1 << 1
-		case "Email", "SMTP", "Twilio", "Slack", "Webhook", "Mailgun":
+		case "Email", "SMTP", "Twilio", "Webhook", "Mailgun":
 			mask |= 1 << 2
 		case "Services":
 			mask |= 1 << 3

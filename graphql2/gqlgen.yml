@@ -78,10 +78,6 @@ models:
     model: github.com/target/goalert/override.UserOverride
   OnCallShift:
     model: github.com/target/goalert/oncall.Shift
-  SlackChannel:
-    model: github.com/target/goalert/notification/slack.Channel
-  SlackUserGroup:
-    model: github.com/target/goalert/notification/slack.UserGroup
   HeartbeatMonitor:
     model: github.com/target/goalert/heartbeat.Monitor
   HeartbeatMonitorState:
@@ -113,8 +109,6 @@ models:
       - github.com/target/goalert/schedule.RuleID
   MessageLogConnectionStats:
     model: github.com/target/goalert/notification.SearchOptions
-  ExprStringExpression:
-    model: github.com/99designs/gqlgen/graphql.String
   StringMap:
     model: github.com/target/goalert/graphql2.StringMap
   DestinationInput:
@@ -125,7 +119,5 @@ models:
     model: github.com/target/goalert/notification/nfydest.FieldConfig
   DestinationTypeInfo:
     model: github.com/target/goalert/notification/nfydest.TypeInfo
-  DynamicParamConfig:
-    model: github.com/target/goalert/notification/nfydest.DynamicParamConfig
   DestinationDisplayInfo:
     model: github.com/target/goalert/notification/nfydest.DisplayInfo

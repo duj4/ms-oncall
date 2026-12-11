@@ -4,16 +4,6 @@ import React = require('react')
 import { renderToStaticMarkup } from 'react-dom/server'
 import { print } from 'graphql'
 
-// Static image URLs only; keep the real icon components and policy UI.
-jest.mock('../../public/icons/slack.svg', () => 'slack.svg')
-jest.mock(
-  '../../public/icons/slack_monochrome_black.svg',
-  () => 'slack-black.svg',
-)
-jest.mock(
-  '../../public/icons/slack_monochrome_white.svg',
-  () => 'slack-white.svg',
-)
 // These render-only policy tests have no organization management provider.
 jest.mock('../../main/OrganizationManagement', () => ({
   useOrganizationManagement: () => null,

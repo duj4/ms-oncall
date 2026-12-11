@@ -22,7 +22,6 @@ import (
 	"github.com/target/goalert/notice"
 	"github.com/target/goalert/notification"
 	"github.com/target/goalert/notification/nfydest"
-	"github.com/target/goalert/notification/slack"
 	"github.com/target/goalert/notificationchannel"
 	"github.com/target/goalert/oncall"
 	"github.com/target/goalert/organization"
@@ -217,9 +216,6 @@ func (app *App) initStores(ctx context.Context) error {
 			LogStore: app.AlertLogStore,
 			NCStore:  app.NCStore,
 			Registry: app.DestRegistry,
-			SlackLookupFunc: func(ctx context.Context, channelID string) (*slack.Channel, error) {
-				return app.slackChan.Channel(ctx, channelID)
-			},
 		})
 	}
 	if err != nil {

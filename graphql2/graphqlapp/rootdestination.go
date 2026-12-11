@@ -70,6 +70,10 @@ func (a *App) findDestinationUser(ctx context.Context, fieldID, value string) (*
 // resources represented as destinations. Other destination types continue to
 // use the shared registry unchanged.
 func (a *App) destinationDisplayInfo(ctx context.Context, dest gadb.DestV1) (*nfydest.DisplayInfo, error) {
+	if name := retiredSlackName(dest.Type); name != "" {
+		return &nfydest.DisplayInfo{Text: name}, nil
+	}
+
 	switch dest.Type {
 	case user.DestTypeUser:
 		u, err := a.findDestinationUser(ctx, user.FieldUserID, dest.Arg(user.FieldUserID))

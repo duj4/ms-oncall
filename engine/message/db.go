@@ -154,7 +154,11 @@ func NewDB(ctx context.Context, db *sql.DB, a *alertlog.Store, pausable lifecycl
 				where
 					last_status = 'queued_remotely' and
 					last_status_at < now()-'1 minute'::interval and
-					provider_msg_id notnull
+					provider_msg_id notnull and
+					message_type <> 'signal_message' and
+					split_part(provider_msg_id, ':', 1) not in (
+						'builtin-slack-channel', 'builtin-slack-dm', 'builtin-slack-usergroup'
+					)
 				order by
 					last_status_at
 				limit 10

@@ -572,12 +572,10 @@ export interface DestinationInput {
 export type DestinationType = string
 
 export interface DestinationTypeInfo {
-  dynamicParams: DynamicParamConfig[]
   enabled: boolean
   iconAltText: string
   iconURL: string
   isContactMethod: boolean
-  isDynamicAction: boolean
   isEPTarget: boolean
   isSchedOnCallNotify: boolean
   name: string
@@ -586,14 +584,6 @@ export interface DestinationTypeInfo {
   supportsStatusUpdates: boolean
   type: DestinationType
   userDisclaimer: string
-}
-
-export interface DynamicParamConfig {
-  defaultValue: ExprStringExpression
-  hint: string
-  hintURL: string
-  label: string
-  paramID: string
 }
 
 export type ErrorCode =
@@ -643,8 +633,6 @@ export interface EscalationPolicyStep {
   stepNumber: number
   targets: Target[]
 }
-
-export type ExprStringExpression = string
 
 export interface FieldSearchConnection {
   nodes: FieldSearchResult[]
@@ -890,7 +878,6 @@ export interface Mutation {
   revokeIntegrationKey: boolean
   revokePersonalKey: boolean
   sendContactMethodVerification: boolean
-  sendSignal: boolean
   setAlertNoiseReason: boolean
   setConfig: boolean
   setFavorite: boolean
@@ -1130,7 +1117,6 @@ export interface Query {
   escalationPolicies: EscalationPolicyConnection
   escalationPolicy?: null | EscalationPolicy
   experimentalFlags: string[]
-  generateSlackAppManifest: string
   gqlAPIKeys: GQLAPIKey[]
   heartbeatMonitor?: null | HeartbeatMonitor
   integrationKey?: null | IntegrationKey
@@ -1168,10 +1154,6 @@ export interface Query {
   schedules: ScheduleConnection
   service?: null | Service
   services: ServiceConnection
-  slackChannel?: null | SlackChannel
-  slackChannels: SlackChannelConnection
-  slackUserGroup?: null | SlackUserGroup
-  slackUserGroups: SlackUserGroupConnection
   swoStatus: SWOStatus
   systemLimits: SystemLimit[]
   timeZones: TimeZoneConnection
@@ -1342,12 +1324,6 @@ export interface SendContactMethodVerificationInput {
   contactMethodID: string
 }
 
-export interface SendSignalInput {
-  dest: DestinationInput
-  params?: null | StringMap
-  serviceID: string
-}
-
 export interface Service {
   alertStats: AlertStats
   alertsByStatus: AlertsByStatus
@@ -1431,42 +1407,6 @@ export interface SetTemporaryScheduleInput {
   scheduleID: string
   shifts: SetScheduleShiftInput[]
   start: ISOTimestamp
-}
-
-export interface SlackChannel {
-  id: string
-  name: string
-  teamID: string
-}
-
-export interface SlackChannelConnection {
-  nodes: SlackChannel[]
-  pageInfo: PageInfo
-}
-
-export interface SlackChannelSearchOptions {
-  after?: null | string
-  first?: null | number
-  omit?: null | string[]
-  search?: null | string
-}
-
-export interface SlackUserGroup {
-  handle: string
-  id: string
-  name: string
-}
-
-export interface SlackUserGroupConnection {
-  nodes: SlackUserGroup[]
-  pageInfo: PageInfo
-}
-
-export interface SlackUserGroupSearchOptions {
-  after?: null | string
-  first?: null | number
-  omit?: null | string[]
-  search?: null | string
 }
 
 export type StatusUpdateState =
@@ -1961,13 +1901,6 @@ type ConfigID =
   | 'Mailgun.Enable'
   | 'Mailgun.APIKey'
   | 'Mailgun.EmailDomain'
-  | 'Slack.Enable'
-  | 'Slack.ClientID'
-  | 'Slack.ClientSecret'
-  | 'Slack.AccessToken'
-  | 'Slack.SigningSecret'
-  | 'Slack.InteractiveMessages'
-  | 'Slack.DisableBroadcastThreadReplies'
   | 'Twilio.Enable'
   | 'Twilio.VoiceName'
   | 'Twilio.VoiceLanguage'

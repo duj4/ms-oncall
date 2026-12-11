@@ -2513,6 +2513,35 @@
           "sha256": "b5c37f880805d4f5e1e87829d41f57bbc23386506c5c69e056122b0be655f1ce"
         }
       ]
+    },
+    {
+      "id": "ms-oncall-slack-signal-decommission",
+      "first_position": 319,
+      "provenance": "MS_ONCALL",
+      "source": {
+        "kind": "MS_ONCALL_CHECKPOINT_BASE",
+        "repository": "https://github.com/duj4/ms-oncall",
+        "checkpoint": "SLACK-SIGNAL-DECOMMISSION",
+        "base_commit": "eb067c6f3b6760f1fb3568462d35c9b3868606a4",
+        "base_tree": "ed8ee8b647149bdce13382e12d2abdbef40cf539",
+        "authorization_repository": "https://github.com/duj4/ms-oncall-project",
+        "authorization_commit": "f0d89fbc90a365671a8d0c502450f55ad42c21f7",
+        "authorization_tree": "cca36147c4781457b090be7065b2bc54ba92e2f2"
+      },
+      "depends_on": {
+        "bundle_id": "ms-oncall-universal-integration-key-decommission",
+        "migration_id": "20261209094039-universal-integration-key-decommission.sql",
+        "sha256": "b5c37f880805d4f5e1e87829d41f57bbc23386506c5c69e056122b0be655f1ce",
+        "evidence": "APPEND_AFTER_EXACT_POSITION_318"
+      },
+      "adaptation_evidence": "SLACK_AND_SIGNAL_RETIREMENT_PRESERVES_HISTORICAL_MESSAGES_AND_ATTRIBUTION",
+      "entries": [
+        {
+          "id": "20261211090000-slack-signal-decommission.sql",
+          "original_id": "20261211090000-slack-signal-decommission.sql",
+          "sha256": "f358c812fc1021c2546af65ca29d056d37bb673bc8ff1732d94c6a1c6f0bb091"
+        }
+      ]
     }
   ]
 }

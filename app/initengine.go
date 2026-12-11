@@ -50,8 +50,6 @@ func (app *App) initEngine(ctx context.Context) error {
 		NCStore:             app.NCStore,
 		OnCallStore:         app.OnCallStore,
 		ScheduleStore:       app.ScheduleStore,
-		AuthLinkStore:       app.AuthLinkStore,
-		SlackStore:          app.slackChan,
 		DestRegistry:        app.DestRegistry,
 
 		ConfigSource: app.ConfigStore,

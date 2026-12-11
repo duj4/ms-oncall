@@ -61,7 +61,7 @@ func TestGlobalOrganizationHistoricalForeignRulesClear(t *testing.T) {
 			require.Equal(t, stable, a12BusinessSnapshot(t, f))
 			require.Equal(t, sentinels, s2Rows(t, f, `SELECT * FROM schedule_data WHERE schedule_id<>$1`, f.h.UUID("sched-b")))
 			require.Equal(t, initial["notification_channels"], a12BusinessSnapshot(t, f)["notification_channels"])
-			for _, typ := range []string{"builtin-webhook", "builtin-slack-channel", "builtin-user"} {
+			for _, typ := range []string{"builtin-webhook", "builtin-user"} {
 				denied := map[string]any{"dest": map[string]any{"type": typ, "args": map[string]string{"g1-invalid": "must-not-map"}}}
 				r := a12Call(t, f, "G1-Foreign-nonempty-before-channel-mapping", actor, query, vars(f.h.UUID("sched-b"), []any{denied}))
 				require.NotEmpty(t, r.Errors)

@@ -33,7 +33,6 @@ func (app *App) initGraphQL(ctx context.Context) error {
 		ConfigStore:         app.ConfigStore,
 		LimitStore:          app.LimitStore,
 		NotificationStore:   app.NotificationStore,
-		SlackStore:          app.slackChan,
 		HeartbeatStore:      app.HeartbeatStore,
 		NoticeStore:         app.NoticeStore,
 		Twilio:              app.twilioConfig,

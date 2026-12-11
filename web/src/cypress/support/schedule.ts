@@ -83,8 +83,7 @@ function setScheduleNotificationRules(
   }`
 
   return cy
-    .getSlackChannels()
-    .then((channels: SlackChannel[]) => {
+    .then(() => {
       const rules = _rules.map((r) => {
         let time = r.time
         if (time === undefined) {
@@ -97,8 +96,8 @@ function setScheduleNotificationRules(
         }
         return {
           target: r.target ?? {
-            type: 'slackChannel',
-            id: c.pickone(channels).id,
+            type: 'chanWebhook',
+            id: 'https://example.test/on-call',
           },
           weekdayFilter,
           time,

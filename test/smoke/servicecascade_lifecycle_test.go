@@ -28,7 +28,6 @@ func TestServiceCascadePG11LifecycleAndPG12ExcludedResources(t *testing.T) {
 		{`INSERT INTO alert_metrics(alert_id,service_id,closed_at) VALUES($1,$2,now())`, []any{alert, root}},
 		{`INSERT INTO alert_status_subscriptions(alert_id,contact_method_id,last_alert_status) VALUES($1,$2,'triggered')`, []any{alert, cm}},
 		{`INSERT INTO notification_policy_cycles(id,alert_id,user_id) VALUES($1,$2,$3)`, []any{cycle, alert, owner}},
-		{`INSERT INTO pending_signals(dest_id,service_id,params) VALUES($1,$2,'{"synthetic":"SD3_SIGNAL_SENTINEL"}')`, []any{channel, root}},
 		{`INSERT INTO heartbeat_monitors(id,service_id,name,heartbeat_interval) VALUES($1,$2,'SD3 excluded',interval '5 minutes')`, []any{uuid.New(), root}},
 		{`INSERT INTO labels(tgt_service_id,key,value) VALUES($1,'SD3_EXCLUDED_KEY','SD3_EXCLUDED_VALUE')`, []any{root}},
 	} {
@@ -48,7 +47,7 @@ func TestServiceCascadePG11LifecycleAndPG12ExcludedResources(t *testing.T) {
 	var beforeArray string
 	require.NoError(t, db.QueryRow(`SELECT to_jsonb(m)::text FROM outgoing_messages m WHERE id=$1`, arrayOnly).Scan(&beforeArray))
 	// CONTRACT ADAPTATION: retain the entire original lifecycle fixture. Its
-	// Label/Signal/Message shapes are unsupported, independent of Alert status.
+	// Label/Message shapes are unsupported, independent of Alert status.
 	input := []assignment.RawTarget{sd3Target(assignment.TargetTypeService, root)}
 	before, audits := serviceManagementSnapshot(t, h), smokeContract4SuccessState(t, h)
 	_, err = smokeDeletionPreview(t, h, sd3System(), input)
@@ -64,7 +63,7 @@ func TestServiceCascadePG11LifecycleAndPG12ExcludedResources(t *testing.T) {
 		smokeContract4Blocked(t, h, sd3App(h), []assignment.RawTarget{sd3Target(assignment.TargetTypeService, blocked)})
 		require.EqualValues(t, 1, sd8Scalar(t, h, `SELECT count(*) FROM alerts WHERE id=$1 AND status=$2`, id, status))
 	}
-	for _, shape := range []string{"message", "signal", "label"} {
+	for _, shape := range []string{"message", "label"} {
 		unsupported := smokeContract4Service(t, h, false)
 		switch shape {
 		case "message":
@@ -72,8 +71,6 @@ func TestServiceCascadePG11LifecycleAndPG12ExcludedResources(t *testing.T) {
 			// actual Alert, Service and Policy identities together.
 			messageAlert := sd3Alert(t, h, unsupported, "closed")
 			sd8Exec(t, h, `INSERT INTO outgoing_messages(id,channel_id,message_type,last_status,service_id,alert_id,escalation_policy_id) VALUES($1,$2,'alert_notification','failed',$3,$4,$5)`, uuid.New(), channel, unsupported, messageAlert, h.UUID("policy-b"))
-		case "signal":
-			sd8Exec(t, h, `INSERT INTO pending_signals(dest_id,service_id,params) VALUES($1,$2,'{}')`, channel, unsupported)
 		case "label":
 			sd8Exec(t, h, `INSERT INTO labels(tgt_service_id,key,value) VALUES($1,'closure-unsupported','synthetic')`, unsupported)
 		}

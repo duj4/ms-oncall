@@ -159,7 +159,7 @@ func TestAuthSubjectDeleteSignedMixedErrorDiagnostics(t *testing.T) {
 			var id int64
 			require.NoError(t, h.App().DB().QueryRow(`INSERT INTO auth_subjects(user_id,provider_id,subject_id) VALUES($1,'SYNTHETIC_MIXED_PROVIDER','SYNTHETIC_MIXED_SUBJECT') RETURNING id`, owner).Scan(&id))
 			sensitive := `deleteAuthSubject(input:{userID:"` + owner + `",providerID:"SYNTHETIC_MIXED_PROVIDER",subjectID:"SYNTHETIC_MIXED_SUBJECT"})`
-			sibling := `SYNTHETIC_MIXED_ALIAS:sendSignal(input:{serviceID:"22222222-2222-4222-8222-222222222222",dest:{type:"synthetic-review",args:{}}})`
+			sibling := `SYNTHETIC_MIXED_ALIAS:createAlert(input:{serviceID:"22222222-2222-4222-8222-222222222222",summary:"Synthetic mixed operation"}){id}`
 			if mode == "wrapped_sql" {
 				sd8Exec(t, h, `CREATE FUNCTION as_mixed_fault() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION USING ERRCODE='P0001',MESSAGE='SYNTHETIC_MIXED_SQL',DETAIL='SYNTHETIC_MIXED_DETAIL',HINT='SYNTHETIC_MIXED_HINT'; END $$`)
 				sd8Exec(t, h, `CREATE TRIGGER as_mixed_fault BEFORE UPDATE ON users FOR EACH ROW EXECUTE FUNCTION as_mixed_fault()`)
@@ -240,14 +240,14 @@ func TestAuthSubjectDeleteSignedDiagnosticIsolation(t *testing.T) {
 	h.IgnoreErrorsWith("feature not enabled")
 	h.IgnoreErrorsWith("GraphQL operation failed")
 	sensitive := `deleteAuthSubject(input:` + asInput(h.UUID("b"), "SYNTHETIC_MIXED_SUBJECT") + `)`
-	signal := `sendSignal(input:{serviceID:"22222222-2222-4222-8222-222222222222",dest:{type:"synthetic-review",args:{}}})`
+	alertMutation := `createAlert(input:{serviceID:"22222222-2222-4222-8222-222222222222",summary:"Synthetic mixed operation"}){id}`
 	request := func(t *testing.T, private bool) {
 		t.Helper()
 		operation, alias := "ORDINARY_DIAGNOSTIC_OPERATION", "ORDINARY_DIAGNOSTIC_ALIAS"
-		query := `mutation ` + operation + `{` + alias + `:` + signal + `} mutation SYNTHETIC_MIXED_UNUSED{` + sensitive + `}`
+		query := `mutation ` + operation + `{` + alias + `:` + alertMutation + `} mutation SYNTHETIC_MIXED_UNUSED{` + sensitive + `}`
 		if private {
 			operation, alias = "SYNTHETIC_MIXED_OPERATION", "SYNTHETIC_MIXED_ALIAS"
-			query = `mutation ` + operation + `{` + sensitive + ` ` + alias + `:` + signal + `}`
+			query = `mutation ` + operation + `{` + sensitive + ` ` + alias + `:` + alertMutation + `}`
 		}
 		r := asMixedRequest(t, h, f.tokens["pam"], query, operation)
 		var errs []struct {

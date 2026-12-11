@@ -240,11 +240,13 @@ func TestPostgresRiverCorrectnessUpgradeAndReusedSession(t *testing.T) {
 		runRiverGuardTransaction(t, ctx, conn, observer, path, 2, 1, false)
 	}
 
-	if count, err := Connector(testDB.Connect).Up(ctx, ""); err != nil || count != 1 {
+	target := history.entries[288].Name
+	if count, err := Connector(testDB.Connect).Up(ctx, target); err != nil || count != 1 {
 		t.Fatalf("288 -> 289 = (%d, %v)", count, err)
 	}
 	t.Log("288 -> 289: applied 1")
-	after := assertDeterministicProvenanceState(t, ctx, testDB, history)
+	prefix.entries = history.entries[:289]
+	after := assertDeterministicProvenanceState(t, ctx, testDB, &prefix)
 	if !slices.Equal(before, after[:288]) {
 		t.Fatal("upgrade changed position 1–288 provenance")
 	}
@@ -261,18 +263,13 @@ func TestPostgresRiverCorrectnessUpgradeAndReusedSession(t *testing.T) {
 	if migrationCount != 289 || provenanceCount != 289 {
 		t.Fatalf("execution/provenance counts = %d/%d, want 289/289", migrationCount, provenanceCount)
 	}
-	for name, verify := range map[string]func(context.Context) error{
-		"VerifyAll": Connector(testDB.Connect).VerifyAll, "VerifyIsLatest": Connector(testDB.Connect).VerifyIsLatest,
-	} {
-		if err := verify(ctx); err != nil {
-			t.Fatalf("%s: %v", name, err)
-		}
-		t.Logf("%s: PASS", name)
+	if err := Connector(testDB.Connect).VerifyAll(ctx); err == nil || !strings.Contains(err.Error(), history.latest().Name) {
+		t.Fatalf("position-289 VerifyAll = %v, want pending canonical tail", err)
 	}
-	if count, err := Connector(testDB.Connect).Up(ctx, ""); err != nil || count != 0 {
-		t.Fatalf("repeated upgrade = (%d, %v), want no-op", count, err)
+	if count, err := Connector(testDB.Connect).Up(ctx, target); err != nil || count != 0 {
+		t.Fatalf("repeated targeted upgrade = (%d, %v), want no-op", count, err)
 	}
-	t.Logf("gorp=%d provenance=%d tail=%s; repeated upgrade applied 0", migrationCount, provenanceCount, LatestID())
+	t.Logf("gorp=%d provenance=%d tail=%s; repeated targeted upgrade applied 0", migrationCount, provenanceCount, prefix.latest().ID)
 }
 
 type riverGuardPath struct {

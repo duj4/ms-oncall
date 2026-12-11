@@ -88,7 +88,3 @@ WHERE k.id = ANY (@ids::uuid[])
         JOIN services parent ON parent.id = matched.service_id
         WHERE matched.id = ANY (@ids::uuid[]) AND parent.organization_id = @organization_id
     );
-
--- name: IntKeyInsertSignalMessage :exec
-INSERT INTO pending_signals(dest_id, service_id, params)
-    VALUES ($1, $2, $3);

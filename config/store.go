@@ -1,6 +1,7 @@
 package config
 
 import (
+	"bytes"
 	"context"
 	cryptoRand "crypto/rand"
 	"database/sql"
@@ -10,6 +11,7 @@ import (
 	"io"
 	"math/rand"
 	"net/http"
+	"strings"
 	"sync"
 	"time"
 
@@ -77,7 +79,10 @@ func NewStore(ctx context.Context, cfg StoreConfig) (*Store, error) {
 
 	var err error
 	permission.SudoContext(ctx, func(ctx context.Context) {
-		err = s.Reload(ctx)
+		err = s.scrubCurrentConfig(ctx)
+		if err == nil {
+			err = s.Reload(ctx)
+		}
 	})
 	if err != nil {
 		return nil, err
@@ -268,8 +273,12 @@ func (s *Store) setConfigDataTx(ctx context.Context, tx *sql.Tx, data []byte, ne
 }
 
 func (s *Store) saveConfigData(ctx context.Context, tx *sql.Tx, data []byte) (int, error) {
+	data, _, err := stripRetiredSlackConfig(data)
+	if err != nil {
+		return 0, err
+	}
 
-	data, err := s.keys.Encrypt("CONFIG", data)
+	data, err = s.keys.Encrypt("CONFIG", data)
 	if err != nil {
 		return 0, errors.Wrap(err, "encrypt config")
 	}
@@ -281,6 +290,83 @@ func (s *Store) saveConfigData(ctx context.Context, tx *sql.Tx, data []byte) (in
 	}
 
 	return id, nil
+}
+
+func stripRetiredSlackConfig(data []byte) ([]byte, bool, error) {
+	if !json.Valid(data) {
+		return nil, false, errors.New("invalid configuration JSON")
+	}
+	document := bytes.TrimSpace(data)
+	if bytes.Equal(document, []byte("null")) {
+		return data, false, nil
+	}
+	if document[0] != '{' {
+		return nil, false, errors.New("configuration must be a JSON object or null")
+	}
+
+	// Preserve the order and spelling of remaining fields. The config decoder
+	// merges repeated fields and matches known names case-insensitively.
+	decoder := json.NewDecoder(bytes.NewReader(document))
+	if _, err := decoder.Token(); err != nil {
+		return nil, false, err
+	}
+	var fields [][]byte
+	changed := false
+	for decoder.More() {
+		start := decoder.InputOffset()
+		key, err := decoder.Token()
+		if err != nil {
+			return nil, false, err
+		}
+		var value json.RawMessage
+		if err := decoder.Decode(&value); err != nil {
+			return nil, false, err
+		}
+		if strings.EqualFold(key.(string), "Slack") {
+			changed = true
+			continue
+		}
+		field := bytes.TrimLeft(document[start:decoder.InputOffset()], ", \t\r\n")
+		fields = append(fields, field)
+	}
+	if !changed {
+		return data, false, nil
+	}
+	clean := append([]byte{'{'}, bytes.Join(fields, []byte{','})...)
+	return append(clean, '}'), true, nil
+}
+
+// Config records are encrypted with application keys. Scrub the effective
+// revision under the normal config lock before making it available to readers.
+// Historical encrypted revisions retain their existing retention policy.
+func (s *Store) scrubCurrentConfig(ctx context.Context) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer sqlutil.Rollback(ctx, "config: scrub retired configuration", tx)
+	if _, err := tx.StmtContext(ctx, s.lock).ExecContext(ctx); err != nil {
+		return err
+	}
+	id, _, data, err := s.ConfigData(ctx, tx)
+	if err != nil {
+		return err
+	}
+	data, changed, err := stripRetiredSlackConfig(data)
+	if err != nil {
+		return err
+	}
+	if !changed {
+		return tx.Commit()
+	}
+	data, err = s.keys.Encrypt("CONFIG", data)
+	if err != nil {
+		return errors.Wrap(err, "encrypt sanitized configuration")
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE config SET data = $2 WHERE id = $1`, id, data); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 func (s *Store) reloadTx(ctx context.Context, tx *sql.Tx) (*Config, int, error) {

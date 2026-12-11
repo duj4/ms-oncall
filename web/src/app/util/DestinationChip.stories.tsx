@@ -17,7 +17,7 @@ const meta = {
         'builtin://schedule',
         'builtin://rotation',
         'builtin://webhook',
-        'builtin://slack',
+        'builtin://webhook',
       ],
     },
     onDelete: {

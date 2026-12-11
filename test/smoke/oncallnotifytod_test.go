@@ -10,11 +10,12 @@ import (
 // TestOnCallNotifyTOD will test that time-of-day on-call notifications work.
 func TestOnCallNotifyTOD(t *testing.T) {
 	t.Parallel()
+	baseURL, messages := recordedWebhookChannels(t, "/test1", "/test2")
 
 	sql := `
-	insert into users (id, name, email)
+	insert into users (id, name, email, role)
 	values
-		({{uuid "uid"}}, 'bob', 'bob@example.com');
+		({{uuid "uid"}}, 'bob', 'bob@example.com', 'user');
 
 	insert into schedules (id, name, time_zone, organization_id)
 	values
@@ -26,12 +27,12 @@ func TestOnCallNotifyTOD(t *testing.T) {
 
 	insert into notification_channels (id, type, name, value)
 	values
-		({{uuid "chan1"}}, 'SLACK', '#test1', {{slackChannelID "test1"}}),
-		({{uuid "chan2"}}, 'SLACK', '#test2', {{slackChannelID "test2"}});
+		({{uuid "chan1"}}, 'WEBHOOK', '#test1', '` + baseURL + `/test1'),
+		({{uuid "chan2"}}, 'WEBHOOK', '#test2', '` + baseURL + `/test2');
 	
 	insert into schedule_data (schedule_id, data)
 	values
-		({{uuid "sid"}}, '{"V1":{"OnCallNotificationRules": [{"ChannelID": {{uuidJSON "chan1"}}, "Time": "00:00" },{"ChannelID": {{uuidJSON "chan1"}}, "Time": "01:00" },{"ChannelID": {{uuidJSON "chan2"}}, "Time": "00:00" }]}}');
+		({{uuid "sid"}}, ('{"V1":{"TemporarySchedules":null,"OnCallNotificationRules": [{"ID":"' || {{uuid "sid"}} || ':0", "ChannelID": {{uuidJSON "chan1"}}, "Time": "00:00" },{"ID":"' || {{uuid "sid"}} || ':1", "ChannelID": {{uuidJSON "chan1"}}, "Time": "01:00" },{"ID":"' || {{uuid "sid"}} || ':2", "ChannelID": {{uuidJSON "chan2"}}, "Time": "00:00" }]}}')::jsonb);
 `
 	h := harness.NewHarness(t, sql, "ms-oncall-resource-root-organization-ownership-persistence-v1")
 	defer h.Close()
@@ -41,6 +42,6 @@ func TestOnCallNotifyTOD(t *testing.T) {
 	h.FastForward(24 * time.Hour)
 
 	// should only send 1 message to each channel
-	h.Slack().Channel("test1").ExpectMessage("on-call", "testschedule", "bob")
-	h.Slack().Channel("test2").ExpectMessage("on-call", "testschedule", "bob")
+	expectWebhookOnCall(t, messages["/test1"], "testschedule", "bob")
+	expectWebhookOnCall(t, messages["/test2"], "testschedule", "bob")
 }

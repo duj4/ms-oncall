@@ -180,14 +180,10 @@ func (h *Harness) closeResources() {
 		if h.cancelWork != nil {
 			h.cancelWork()
 		}
-		if h.cancelSlackHTTP != nil {
-			h.cancelSlackHTTP()
-		}
 		if h.cancelTwilioHTTP != nil {
 			h.cancelTwilioHTTP()
 		}
 		h.cleanupPhase(budget.resources,
-			cleanupStep{"close Slack HTTP server", serverCloser(h.slackS)},
 			cleanupStep{"close Twilio HTTP server", serverCloser(h.twS)},
 			cleanupStep{"stop Twilio workers", h.twilioCloser()},
 			cleanupStep{"stop Mailpit", h.mailpitCloser()},

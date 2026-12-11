@@ -209,7 +209,7 @@ func (db *alertStatusTestDB) rows(query string) (driver.Rows, error) {
 	case strings.Contains(strings.ToLower(query), "from alert_logs log"):
 		values = []driver.Value{
 			int64(101), int64(42), now, string(db.logType), "", nil, nil, nil,
-			nil, nil, nil, nil, nil, nil, "", nil,
+			nil, nil, nil, nil, nil, nil, nil, "", nil,
 		}
 	case strings.Contains(strings.ToLower(query), "-- name: nfyoriginalmessagestatus"):
 		values = []driver.Value{

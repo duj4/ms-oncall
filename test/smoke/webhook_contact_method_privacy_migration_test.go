@@ -31,6 +31,8 @@ func TestWebhookContactMethodPrivacyMigration(t *testing.T) {
 	count, err := migrations.Up(ctx, baseline)
 	require.NoError(t, err)
 	require.Equal(t, 316, count)
+	baselineCount := count
+	tailCount := len(migrate.Names())
 
 	exec := func(query string, args ...any) {
 		t.Helper()
@@ -80,14 +82,14 @@ func TestWebhookContactMethodPrivacyMigration(t *testing.T) {
 	check(`SELECT private FROM user_contact_methods WHERE id=$1`, webhook)
 	count, err = migrations.Up(ctx, "")
 	require.NoError(t, err)
-	require.Equal(t, 2, count)
+	require.Equal(t, tailCount-baselineCount, count)
 	check(`SELECT private FROM user_contact_methods WHERE id=$1`, webhook)
 	canonical := canonicalSchemaThrough(t, conn, "")
 
 	fresh, freshConn := allocate()
 	count, err = fresh.Up(ctx, "")
 	require.NoError(t, err)
-	require.Equal(t, 318, count)
+	require.Equal(t, tailCount, count)
 	require.NoError(t, fresh.VerifyAll(ctx))
 	require.Equal(t, canonical, canonicalSchemaThrough(t, freshConn, ""))
 	expected, err := os.ReadFile("../../migrate/schema.sql")

@@ -11,9 +11,7 @@ import (
 	"github.com/pkg/errors"
 	"github.com/target/goalert/alert"
 	"github.com/target/goalert/app/lifecycle"
-	"github.com/target/goalert/auth/authlink"
 	"github.com/target/goalert/engine/cleanupmanager"
-	"github.com/target/goalert/engine/compatmanager"
 	"github.com/target/goalert/engine/escalationmanager"
 	"github.com/target/goalert/engine/heartbeatmanager"
 	"github.com/target/goalert/engine/message"
@@ -22,10 +20,8 @@ import (
 	"github.com/target/goalert/engine/processinglock"
 	"github.com/target/goalert/engine/rotationmanager"
 	"github.com/target/goalert/engine/schedulemanager"
-	"github.com/target/goalert/engine/signalmgr"
 	"github.com/target/goalert/engine/statusmgr"
 	"github.com/target/goalert/engine/verifymanager"
-	"github.com/target/goalert/expflag"
 	"github.com/target/goalert/gadb"
 	"github.com/target/goalert/notification"
 	"github.com/target/goalert/notification/twilio"
@@ -138,13 +134,7 @@ func NewEngine(ctx context.Context, db *sql.DB, c *Config) (*Engine, error) {
 	if err != nil {
 		return nil, errors.Wrap(err, "metrics management backend")
 	}
-	compatMgr, err := compatmanager.NewDB(ctx, db, c.SlackStore)
-	if err != nil {
-		return nil, errors.Wrap(err, "compatibility backend")
-	}
-
 	p.modules = []processinglock.Module{
-		compatMgr,
 		rotMgr,
 		schedMgr,
 		epMgr,
@@ -154,14 +144,6 @@ func NewEngine(ctx context.Context, db *sql.DB, c *Config) (*Engine, error) {
 		hbMgr,
 		cleanMgr,
 		metricsMgr,
-	}
-
-	if expflag.ContextHas(ctx, expflag.Signals) {
-		signalMgr, err := signalmgr.NewDB(ctx, db)
-		if err != nil {
-			return nil, errors.Wrap(err, "signal manager backend")
-		}
-		p.modules = append(p.modules, signalMgr)
 	}
 
 	p.msg, err = message.NewDB(ctx, db, c.AlertLogStore, p.mgr)
@@ -189,13 +171,6 @@ func NewEngine(ctx context.Context, db *sql.DB, c *Config) (*Engine, error) {
 	}
 
 	return p, nil
-}
-
-func (p *Engine) AuthLinkURL(ctx context.Context, providerID, subjectID string, meta authlink.Metadata) (url string, err error) {
-	permission.SudoContext(ctx, func(ctx context.Context) {
-		url, err = p.cfg.AuthLinkStore.AuthLinkURL(ctx, providerID, subjectID, meta)
-	})
-	return url, err
 }
 
 func (p *Engine) processModule(ctx context.Context, m processinglock.Updatable) {
@@ -386,63 +361,6 @@ func (p *Engine) SetSendResult(ctx context.Context, res *notification.SendResult
 		err = p.msg.UpdateMessageStatus(ctx, res)
 	})
 	return err
-}
-
-// ReceiveSubject will process a notification result.
-func (p *Engine) ReceiveSubject(ctx context.Context, providerID, subjectID, callbackID string, result notification.Result) error {
-	cb, err := p.b.FindOne(ctx, callbackID)
-	if err != nil {
-		return err
-	}
-	if cb.ServiceID != "" {
-		ctx = log.WithField(ctx, "ServiceID", cb.ServiceID)
-	}
-	if cb.AlertID != 0 {
-		ctx = log.WithField(ctx, "AlertID", cb.AlertID)
-	}
-
-	var usr *user.User
-	permission.SudoContext(ctx, func(ctx context.Context) {
-		usr, err = p.cfg.UserStore.FindOneBySubject(ctx, providerID, subjectID)
-	})
-	if err != nil {
-		return fmt.Errorf("failed to find user: %w", err)
-	}
-	if usr == nil {
-		return &notification.UnknownSubjectError{
-			AlertID: cb.AlertID,
-		}
-	}
-
-	ctx = permission.UserSourceContext(ctx, usr.ID, usr.Role, &permission.SourceInfo{
-		Type: permission.SourceTypeNotificationCallback,
-		ID:   callbackID,
-	})
-
-	var newStatus alert.Status
-	switch result {
-	case notification.ResultAcknowledge:
-		newStatus = alert.StatusActive
-	case notification.ResultResolve:
-		newStatus = alert.StatusClosed
-	case notification.ResultEscalate:
-		err = p.a.EscalateAsOf(ctx, cb.AlertID, cb.CreatedAt)
-		if err != nil {
-			return fmt.Errorf("escalate alert: %w", err)
-		}
-		return nil
-	default:
-		return errors.New("unknown result type")
-	}
-
-	if cb.AlertID != 0 {
-		return errors.Wrap(p.a.UpdateStatus(ctx, cb.AlertID, newStatus), "update alert")
-	}
-	if cb.ServiceID != "" {
-		return errors.Wrap(p.a.UpdateStatusByService(ctx, cb.ServiceID, newStatus), "update all alerts")
-	}
-
-	return errors.New("unknown callback type")
 }
 
 // Receive will process a notification result.

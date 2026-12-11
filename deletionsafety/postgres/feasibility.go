@@ -89,8 +89,8 @@ func checkDeletePlan(plan ds.DeletionPlan) error {
 		switch kind {
 		case ds.ResourceService:
 			// SD3 permits Alert/Key/Favorite business effects and approved
-			// Alert-owned cleanup, but has no Message/Signal B2 projection.
-			unsupported = change.Resource.Kind == ds.ResourceOutgoingMessage || change.Resource.Kind == ds.ResourcePendingSignal
+			// Alert-owned cleanup, but has no Message B2 projection.
+			unsupported = change.Resource.Kind == ds.ResourceOutgoingMessage
 		case ds.ResourceEscalationPolicy:
 			unsupported = change.Resource.Kind == ds.ResourceOutgoingMessage || change.Resource.Kind == ds.ResourceEscalationHistory
 		case ds.ResourceSchedule:

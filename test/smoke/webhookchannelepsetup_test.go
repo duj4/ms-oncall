@@ -2,14 +2,16 @@ package smoke
 
 import (
 	"fmt"
+	"github.com/stretchr/testify/require"
 	"testing"
 
 	"github.com/target/goalert/test/smoke/harness"
 )
 
-// TestSlackAddToEPStep tests that slack channels can be added to an EPStep.
-func TestSlackAddToEPStep(t *testing.T) {
+// TestWebhookChannelAddToEPStep tests that webhook channels can be added to an EPStep.
+func TestWebhookChannelAddToEPStep(t *testing.T) {
 	t.Parallel()
+	baseURL, messages := recordedWebhookChannels(t, "/test")
 
 	sql := `
 	insert into escalation_policies (id, name, organization_id)
@@ -35,8 +37,6 @@ func TestSlackAddToEPStep(t *testing.T) {
 		t.Log("Response:", string(g.Data))
 	}
 
-	channel := h.Slack().Channel("test")
-
 	doQL(t, fmt.Sprintf(`
 		mutation { 
 			createEscalationPolicyStep(input:{
@@ -44,14 +44,14 @@ func TestSlackAddToEPStep(t *testing.T) {
 				delayMinutes: 5,
 				targets: [{
 					id: "%s", 
-					type: slackChannel,
+					type: chanWebhook,
 				}],
 			}){
 				id
 			}
 		}
-	`, h.UUID("eid"), channel.ID()))
+	`, h.UUID("eid"), baseURL+"/test"))
 
 	h.CreateAlert(h.UUID("sid"), "testing")
-	channel.ExpectMessage("testing")
+	require.Equal(t, "testing", takeWebhookChannelMessage(t, messages["/test"]).Summary)
 }

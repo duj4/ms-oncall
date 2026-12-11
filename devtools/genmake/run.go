@@ -70,7 +70,6 @@ func main() {
 	data.Bundles = []Bundle{
 		{Name: "goalert", Binaries: []string{
 			"goalert",
-			"goalert-slack-email-sync",
 		}},
 	}
 

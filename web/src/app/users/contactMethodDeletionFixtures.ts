@@ -203,15 +203,6 @@ export function contactMethodPreview(
       true,
     )
     add(
-      'signal',
-      message,
-      contactResource('PENDING_SIGNAL', '2'),
-      'PENDING_SIGNAL',
-      'WARNING',
-      'DELETED',
-      true,
-    )
-    add(
       'message-status',
       message,
       contactResource('MESSAGE_STATUS_HISTORY', '3'),

@@ -31,7 +31,7 @@ func TestHarnessBoundedCleanup(t *testing.T) {
 		exit int
 		want []string
 	}{
-		{"active-handler", 1, []string{"shutdown backend cleanly: database operation timed out", "drop database: COMPLETED", "mock cancellation observed before release", "close Slack HTTP server: TIMED OUT / STILL ACTIVE / NOT VERIFIED"}},
+		{"active-handler", 1, []string{"shutdown backend cleanly: database operation timed out", "drop database: COMPLETED", "mock cancellation observed before release", "close Twilio HTTP server: TIMED OUT / STILL ACTIVE / NOT VERIFIED"}},
 		{"multiple-stalls", 1, []string{"shutdown backend cleanly: TIMED OUT / STILL ACTIVE / NOT VERIFIED", "stop Twilio workers: TIMED OUT / STILL ACTIVE / NOT VERIFIED", "close application pool: TIMED OUT / STILL ACTIVE / NOT VERIFIED", "close backend log writer: TIMED OUT / STILL ACTIVE / NOT VERIFIED", "timed out draining backend logs", "drop database: FAILED", "fresh drop context verified", "blocked fixtures released and joined"}},
 		{"panic-with-cleanup-panic", 2, []string{"panic: fix1 primary panic", "shutdown backend cleanly: FAILED (cleanup panic)", "drop database: COMPLETED"}},
 		{"panic-with-write-failure", 2, []string{"panic: fix1 primary panic", "close backend log writer: I/O error", "drop database: COMPLETED"}},
@@ -89,20 +89,20 @@ func probeActiveMockCleanup(t *testing.T, h *Harness) {
 	var once sync.Once
 	releaseHandler := func() { once.Do(func() { close(release) }) }
 	defer releaseHandler()
-	h.slackS, h.cancelSlackHTTP = newMockHTTPServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+	h.twS, h.cancelTwilioHTTP = newMockHTTPServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
 		defer close(exited)
 		close(active)
 		<-r.Context().Done()
 		close(canceled)
 		<-release
 	}))
-	t.Cleanup(h.slackS.Close)
+	t.Cleanup(h.twS.Close)
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
 	clientDone := make(chan struct{})
 	go func() {
 		defer close(clientDone)
-		req, err := http.NewRequestWithContext(ctx, http.MethodGet, h.slackS.URL, nil)
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, h.twS.URL, nil)
 		if err == nil {
 			if resp, err := http.DefaultClient.Do(req); err == nil {
 				resp.Body.Close()

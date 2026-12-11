@@ -27,7 +27,7 @@ func (a *DestinationInput) Values(ctx context.Context, obj *gadb.DestV1, values 
 }
 
 func (a *Destination) Values(ctx context.Context, obj *gadb.DestV1) ([]graphql2.FieldValuePair, error) {
-	if obj.Args != nil {
+	if obj.Args != nil && retiredSlackName(obj.Type) == "" {
 		pairs := make([]graphql2.FieldValuePair, 0, len(obj.Args))
 		for k, v := range obj.Args {
 			pairs = append(pairs, graphql2.FieldValuePair{FieldID: k, Value: v})

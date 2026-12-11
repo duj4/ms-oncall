@@ -195,30 +195,6 @@ If you use the TLS variant, you must also pass the TLS cert and key. To do so, u
 
 By default, only the `--email-integration-domain` will be allowed for the TO address on incoming emails. To allow other domains, you can pass a comma-separated list of domains to `--smtp-additional-domains`, e.g. `--smtp-allowed-domains="example.com,foo.io"`. Messages addressed to domains not matching the given list will be rejected.
 
-### Slack
-
-GoAlert supports generating a notification to a Slack channel as part of the Escalation Policy.
-
-For the time being you will need to create your own Slack app in your workspace for GoAlert to interface with.
-
-To configure Slack, first [create a workspace](https://slack.com/create#email) or log in to an existing one.
-
-1. Open the **Slack** section of the GoAlert Admin page
-2. Click `App Manifest`
-3. Click `Create New App`
-4. Follow the prompts to install the app in your workspace
-
-You may now configure the **Slack** section of the GoAlert Admin page.
-
-- You may find your **Access Token** under **OAuth & Permissions** -- it is the **Bot User OAuth Access Token**
-- **Client ID**, **Client Secret**, and **Signing Secret** are found under **Basic Information** in the **App Credentials** section.
-
-Be sure to **Enable** Slack using the toggle.
-
-You must invite the new app (e.g. GoAlert) by typing `/invite @GoAlert` in the desired Slack channel(s).
-
-To have `Interactive Messages` work, you will need to link Slack and GoAlert users using a tool like `goalert-slack-email-sync` in this repo. This will be made easier (e.g., user-initiated) in the future.
-
 ### Twilio
 
 GoAlert relies on bidirectional communication (outbound & inbound) with certain third-party services in order to provide convenient alerting capabilities.
@@ -284,7 +260,6 @@ Additional options are available for running GoAlert in the form of CLI flags. T
 | `--max-request-body-bytes`   | `GOALERT_MAX_REQUEST_BODY_BYTES`   | Max body size for all incoming requests (in bytes). Set to 0 to disable limit. (default 262144)                                                                               |
 | `--max-request-header-bytes` | `GOALERT_MAX_REQUEST_HEADER_BYTES` | Max header size for all incoming requests (in bytes). Set to 0 to disable limit. (default 4096)                                                                               |
 | `--region-name`              | `GOALERT_REGION_NAME`              | Name of region for message processing (case sensitive). Only one instance per-region-name will process outgoing messages. (default "default")                                 |
-| `--slack-base-url`           | `GOALERT_SLACK_BASE_URL`           | Override the Slack base URL.                                                                                                                                                  |
 | `--smtp-additional-domains`  | `GOALERT_SMTP_ADDITIONAL_DOMAINS`  | Specifies additional destination domains that are allowed for the SMTP server. For multiple domains, separate them with a comma, e.g., "domain1.com,domain2.org,domain3.net". |
 | `--smtp-listen`              | `GOALERT_SMTP_LISTEN`              | Listen address:port for an internal SMTP server.                                                                                                                              |
 | `--smtp-listen-tls`          | `GOALERT_SMTP_LISTEN_TLS`          | SMTPS listen address:port for an internal SMTP server. Requires setting --smtp-tls-cert-data and --smtp-tls-key-data OR --smtp-tls-cert-file and --smtp-tls-key-file.         |
@@ -308,9 +283,12 @@ Additional options are available for running GoAlert in the form of CLI flags. T
 | `--ui-dir`                   | `GOALERT_UI_DIR`                   | Serve UI assets from a local directory instead of from memory.                                                                                                                |
 | `--verbose`, `-v`            | `GOALERT_VERBOSE`                  | Enable verbose logging.                                                                                                                                                       |
 
-## Standalone Signal delivery
+## Retired notification features
 
-Standalone Signal delivery uses the `signals` experimental flag. Add
-`--experimental=signals` or include `signals` in `GOALERT_EXPERIMENTAL` to enable
-`sendSignal` and its queue processor. Startup rejects the retired `univ-keys`
-flag.
+Native Slack destinations and standalone Signal delivery have been removed.
+Remove the old `--slack-base-url` option and the `signals` experimental flag
+from startup configuration. An upgrade with Slack notification rules or
+routing targets requires explicit disposition of those references before it
+can proceed. Historical notification records remain available under their
+existing access controls. Webhook destinations continue to support ordinary
+notification delivery.

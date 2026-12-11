@@ -83,7 +83,7 @@ var unsupportedQueries = map[ds.ResourceKind]string{
 	ds.ResourceRotation:            `SELECT EXISTS(SELECT 1 FROM public.labels WHERE tgt_rotation_id=ANY($1::uuid[]))`,
 	ds.ResourceRotationParticipant: `SELECT EXISTS(SELECT 1 FROM public.rotation_state WHERE rotation_participant_id=ANY($1::uuid[]))`,
 	ds.ResourceRotationState:       `SELECT EXISTS(SELECT 1 FROM public.rotation_state WHERE id=ANY($1::bigint[]))`,
-	ds.ResourceUser:                `SELECT EXISTS(SELECT 1 FROM public.user_slack_data WHERE id=ANY($1::uuid[])) OR EXISTS(SELECT 1 FROM public.user_calendar_subscriptions WHERE user_id=ANY($1::uuid[]))`,
+	ds.ResourceUser:                `SELECT EXISTS(SELECT 1 FROM public.user_calendar_subscriptions WHERE user_id=ANY($1::uuid[]))`,
 	ds.ResourceAlert:               `SELECT EXISTS(SELECT 1 FROM public.twilio_sms_callbacks WHERE alert_id=ANY($1::bigint[])) OR EXISTS(SELECT 1 FROM public.outgoing_messages WHERE status_alert_ids && $1::bigint[])`,
 	ds.ResourceOutgoingMessage:     `SELECT EXISTS(SELECT 1 FROM public.outgoing_messages WHERE id=ANY($1::uuid[]) AND status_alert_ids IS NOT NULL)`,
 }
@@ -122,7 +122,7 @@ func (c *collector) collectKind(kind ds.ResourceKind, ids []string) error {
 
 func numericIdentity(kind ds.ResourceKind) bool {
 	switch kind {
-	case ds.ResourceAlert, ds.ResourceEscalationPolicyState, ds.ResourcePendingSignal, ds.ResourceRotationState,
+	case ds.ResourceAlert, ds.ResourceEscalationPolicyState, ds.ResourceRotationState,
 		ds.ResourceScheduleHistory, ds.ResourceEscalationHistory, ds.ResourceFavorite, ds.ResourceAuthSubject,
 		ds.ResourceBasicAuthLink, ds.ResourceAlertData, ds.ResourceAlertFeedback, ds.ResourceAlertMetrics,
 		ds.ResourceAlertStatusSubscription, ds.ResourceMessageStatusHistory, ds.ResourceAlertLog:
@@ -308,13 +308,6 @@ func projections(kind ds.ResourceKind) []projection {
 		from := `public.outgoing_messages m LEFT JOIN public.services s ON s.id=m.service_id LEFT JOIN public.schedules sc ON sc.id=m.schedule_id LEFT JOIN public.escalation_policies ep ON ep.id=m.escalation_policy_id LEFT JOIN user_org u ON u.user_id=m.user_id`
 		add(edge(ds.RelationshipOutgoingMessage, kind, ds.ResourceOutgoingMessage, from, "m."+column, "m."+column, "m.id", "COALESCE(s.organization_id,sc.organization_id,ep.organization_id,u.organization_id)"))
 	}
-	if kind == ds.ResourceService || kind == ds.ResourceOutgoingMessage {
-		column := "service_id"
-		if kind == ds.ResourceOutgoingMessage {
-			column = "message_id"
-		}
-		add(edge(ds.RelationshipPendingSignal, kind, ds.ResourcePendingSignal, `public.pending_signals p LEFT JOIN public.services s ON s.id=p.service_id`, "p."+column, "p."+column, "p.id", "s.organization_id"))
-	}
 	if kind == ds.ResourceOutgoingMessage {
 		add(edge(ds.RelationshipMessageStatus, kind, ds.ResourceMessageStatusHistory, `public.message_status_history h LEFT JOIN public.outgoing_messages m ON m.id=h.message_id LEFT JOIN user_org u ON u.user_id=m.user_id LEFT JOIN public.services s ON s.id=m.service_id`, "h.message_id", "h.message_id", "h.id", "COALESCE(u.organization_id,s.organization_id)"))
 	}
@@ -410,8 +403,6 @@ func projectionReferences(p projection) string {
 	switch p.referencing {
 	case ds.ResourceOutgoingMessage:
 		refs = []ref{{ds.ResourceUser, "m.user_id"}, {ds.ResourceContactMethod, "m.contact_method_id"}, {ds.ResourceService, "m.service_id"}, {ds.ResourceEscalationPolicy, "m.escalation_policy_id"}, {ds.ResourceSchedule, "m.schedule_id"}, {ds.ResourceAlert, "m.alert_id"}, {ds.ResourceAlertLog, "m.alert_log_id"}, {ds.ResourceNotificationPolicyCycle, "m.cycle_id"}, {ds.ResourceVerificationState, "m.user_verification_code_id"}, {ds.ResourceNotificationChannel, "m.channel_id"}}
-	case ds.ResourcePendingSignal:
-		refs = []ref{{ds.ResourceService, "p.service_id"}, {ds.ResourceOutgoingMessage, "p.message_id"}, {ds.ResourceNotificationChannel, "p.dest_id"}}
 	case ds.ResourceFavorite:
 		refs = []ref{{ds.ResourceUser, "f.user_id"}, {ds.ResourceUser, "f.tgt_user_id"}, {ds.ResourceService, "f.tgt_service_id"}, {ds.ResourceSchedule, "f.tgt_schedule_id"}, {ds.ResourceRotation, "f.tgt_rotation_id"}, {ds.ResourceEscalationPolicy, "f.tgt_escalation_policy_id"}}
 	case ds.ResourceScheduleHistory:

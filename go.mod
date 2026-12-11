@@ -9,7 +9,6 @@ require (
 	github.com/brianvoe/gofakeit/v7 v7.15.0
 	github.com/coreos/go-oidc/v3 v3.19.0
 	github.com/creack/pty/v2 v2.0.1
-	github.com/davecgh/go-spew v1.1.2-0.20180830191138-d8f796af33cc
 	github.com/deckarep/golang-set/v2 v2.9.0
 	github.com/emersion/go-smtp v0.24.0
 	github.com/fatih/color v1.19.0
@@ -39,7 +38,6 @@ require (
 	github.com/riverqueue/river/rivertype v0.39.0
 	github.com/samber/slog-logrus/v2 v2.5.4
 	github.com/sirupsen/logrus v1.9.4
-	github.com/slack-go/slack v0.26.0
 	github.com/spf13/cobra v1.10.2
 	github.com/spf13/viper v1.21.0
 	github.com/sqlc-dev/pqtype v0.3.0
@@ -80,6 +78,7 @@ require (
 	github.com/coder/websocket v1.8.14 // indirect
 	github.com/coreos/go-semver v0.3.1 // indirect
 	github.com/cubicdaiya/gonp v1.0.4 // indirect
+	github.com/davecgh/go-spew v1.1.2-0.20180830191138-d8f796af33cc // indirect
 	github.com/dustin/go-humanize v1.0.1 // indirect
 	github.com/emersion/go-sasl v0.0.0-20241020182733-b788ff22d5a6 // indirect
 	github.com/envoyproxy/go-control-plane/envoy v1.37.0 // indirect
@@ -226,7 +225,6 @@ tool (
 	github.com/target/goalert/devtools/gqltsgen
 	github.com/target/goalert/devtools/limitapigen
 	github.com/target/goalert/devtools/mockoidc
-	github.com/target/goalert/devtools/mockslack/cmd/mockslack
 	github.com/target/goalert/devtools/ordermigrations
 	github.com/target/goalert/devtools/pgdump-lite/cmd/pgdump-lite
 	github.com/target/goalert/devtools/pgmocktime/cmd/pgmocktime

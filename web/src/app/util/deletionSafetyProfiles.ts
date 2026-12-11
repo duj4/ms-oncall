@@ -128,7 +128,6 @@ export const scheduleDeletionProfile: DeletionRootProfile = {
     'SCHEDULE_HISTORY',
     'OUTGOING_MESSAGE',
     'MESSAGE_STATUS_HISTORY',
-    'PENDING_SIGNAL',
   ],
   relations: [
     'ACTION_TARGET',
@@ -148,7 +147,6 @@ export const scheduleDeletionProfile: DeletionRootProfile = {
     'SCHEDULE_HISTORY',
     'OUTGOING_MESSAGE',
     'MESSAGE_STATUS',
-    'PENDING_SIGNAL',
   ],
 }
 
@@ -257,7 +255,7 @@ export const userOverrideDeletionProfile: DeletionRootProfile = {
 }
 
 // ContactMethod closure: contactProjections plus OutgoingMessage ->
-// PendingSignal/MessageStatus and VerificationState -> OutgoingMessage.
+// MessageStatus and VerificationState -> OutgoingMessage.
 // Planner derived rows retain the original edge identities; co-deletion refers
 // to referencingResource, never necessarily the displayed target or parent.
 export const contactMethodDeletionProfile: DeletionRootProfile = {
@@ -275,7 +273,6 @@ export const contactMethodDeletionProfile: DeletionRootProfile = {
     'VERIFICATION_STATE',
     'ALERT_STATUS_SUBSCRIPTION',
     'OUTGOING_MESSAGE',
-    'PENDING_SIGNAL',
     'MESSAGE_STATUS_HISTORY',
   ],
   relations: [
@@ -288,7 +285,6 @@ export const contactMethodDeletionProfile: DeletionRootProfile = {
     'NOTIFICATION_CONFIGURATION',
     'RETAINED_CONTACT',
     'OUTGOING_MESSAGE',
-    'PENDING_SIGNAL',
     'MESSAGE_STATUS',
   ],
   supportsImpact: (impact, rootID) => {
@@ -385,14 +381,6 @@ export const contactMethodDeletionProfile: DeletionRootProfile = {
           ((root && confirmed('WARNING')) ||
             (target.type === 'VERIFICATION_STATE' && info))
         )
-      case 'PENDING_SIGNAL':
-        return (
-          target.type === 'OUTGOING_MESSAGE' &&
-          ref.type === 'PENDING_SIGNAL' &&
-          co &&
-          confirmed('WARNING') &&
-          change === 'DELETED'
-        )
       case 'MESSAGE_STATUS':
         return (
           target.type === 'OUTGOING_MESSAGE' &&
@@ -427,7 +415,6 @@ export const serviceDeletionProfile: DeletionRootProfile = {
     'ESCALATION_POLICY_STATE',
     'FAVORITE',
     'OUTGOING_MESSAGE',
-    'PENDING_SIGNAL',
     'MESSAGE_STATUS_HISTORY',
     'ALERT_DATA',
     'ALERT_FEEDBACK',
@@ -443,7 +430,6 @@ export const serviceDeletionProfile: DeletionRootProfile = {
     'SERVICE_STATE',
     'FAVORITE',
     'OUTGOING_MESSAGE',
-    'PENDING_SIGNAL',
     'MESSAGE_STATUS',
     'ALERT_DATA',
     'ALERT_FEEDBACK',
@@ -566,12 +552,6 @@ export const serviceDeletionProfile: DeletionRootProfile = {
           (root ||
             ['ALERT', 'NOTIFICATION_POLICY_CYCLE'].includes(target.type)) &&
           ref.type === 'OUTGOING_MESSAGE' &&
-          deleted('WARNING')
-        )
-      case 'PENDING_SIGNAL':
-        return (
-          (root || target.type === 'OUTGOING_MESSAGE') &&
-          ref.type === 'PENDING_SIGNAL' &&
           deleted('WARNING')
         )
       case 'MESSAGE_STATUS':

@@ -1,6 +1,7 @@
 package smoke
 
 import (
+	"github.com/stretchr/testify/require"
 	"testing"
 
 	"github.com/target/goalert/test/smoke/harness"
@@ -9,6 +10,7 @@ import (
 // TestStatusUpdatesChannel tests status updates to notification channels.
 func TestStatusUpdatesChannel(t *testing.T) {
 	t.Parallel()
+	baseURL, messages := recordedWebhookChannels(t, "/test")
 
 	sql := `
 	insert into escalation_policies (id, name, organization_id)
@@ -20,7 +22,7 @@ func TestStatusUpdatesChannel(t *testing.T) {
 
 	insert into notification_channels (id, type, name, value)
 	values
-		({{uuid "chan"}}, 'SLACK', '#test', {{slackChannelID "test"}});
+		({{uuid "chan"}}, 'WEBHOOK', '#test', '` + baseURL + `/test');
 
 	insert into escalation_policy_actions (escalation_policy_step_id, channel_id) 
 	values 
@@ -34,32 +36,28 @@ func TestStatusUpdatesChannel(t *testing.T) {
 	defer h.Close()
 
 	a := h.CreateAlertWithDetails(h.UUID("sid"), "testing", "details")
-	msg := h.Slack().Channel("test").ExpectMessage("testing")
-	msg.AssertColor("#862421")
-	msg.AssertActions()
+	msg := takeWebhookChannelMessage(t, messages["/test"])
+	require.Equal(t, "Alert", msg.Type)
+	require.Equal(t, "testing", msg.Summary)
+	require.Equal(t, "details", msg.Details)
+
+	checkUpdate := func(update webhookChannelMessage, event string) {
+		t.Helper()
+		require.Equal(t, "AlertStatus", update.Type)
+		require.Equal(t, msg.Summary, update.Summary)
+		require.Contains(t, update.LogEntry, event)
+	}
 	a.Ack()
-
-	updated := msg.ExpectUpdate()
-	updated.AssertText("Ack", "testing")
-	updated.AssertNotText("details")
-	updated.AssertColor("#867321")
-	updated.AssertActions()
-
+	checkUpdate(takeWebhookChannelMessage(t, messages["/test"]), "Acknowledged")
 	a.Escalate()
-
-	updated = msg.ExpectUpdate()
-	updated.AssertText("Escalated", "testing")
-	updated.AssertNotText("details")
-	updated.AssertColor("#862421")
-	updated.AssertActions()
-	msg.ExpectBroadcastReply("testing")
-
+	first := takeWebhookChannelMessage(t, messages["/test"])
+	second := takeWebhookChannelMessage(t, messages["/test"])
+	if first.Type == "Alert" {
+		first, second = second, first
+	}
+	checkUpdate(first, "Escalated")
+	require.Equal(t, "Alert", second.Type)
+	require.Equal(t, msg.Summary, second.Summary)
 	a.Close()
-
-	updated = msg.ExpectUpdate()
-	updated.AssertText("Closed", "testing")
-	updated.AssertNotText("details")
-	updated.AssertColor("#218626")
-
-	updated.AssertActions() // no actions
+	checkUpdate(takeWebhookChannelMessage(t, messages["/test"]), "Closed")
 }

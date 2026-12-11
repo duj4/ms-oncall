@@ -17,7 +17,6 @@
 
 import 'cypress-real-events'
 
-import './slack'
 import './admin'
 import './alert'
 import './calendar-subscription'

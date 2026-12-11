@@ -80,15 +80,6 @@ func (a *UpdateEscalationPolicyStepInput) Targets(ctx context.Context, input *gr
 	return nil
 }
 
-func contains(ids []string, id string) bool {
-	for _, x := range ids {
-		if x == id {
-			return true
-		}
-	}
-	return false
-}
-
 // validateEscalationPolicyActionTargetTx checks only the current action after
 // source authorization. Call it in request order to preserve earlier errors.
 func (m *Mutation) validateEscalationPolicyActionTargetTx(ctx context.Context, tx *sql.Tx, action gadb.DestV1, organizationID *uuid.UUID) error {
