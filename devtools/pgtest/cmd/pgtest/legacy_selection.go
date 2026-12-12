@@ -19,7 +19,14 @@ func discoveredSuite(target string) suiteSpec {
 			known[name] = children
 		}
 	}
-	return suiteSpec{target: target, tests: known, variableSubtests: true, listTests: true}
+	spec := suiteSpec{target: target, tests: known, variableSubtests: true, listTests: true, parents: make(map[string]string)}
+	switch target {
+	case "./test/smoke":
+		spec.requireSmokeCases()
+	case "./migrate":
+		spec.requireMigrationCases()
+	}
+	return spec
 }
 
 // These suites bind the full top-level tests. Some of their cases derive

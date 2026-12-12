@@ -42,11 +42,11 @@ VALUES ({{uuid "generic-a"}}, {{uuid "service-a"}}, 'Generic A', 'generic'),
        ({{uuid "extra-b"}}, {{uuid "service-b"}}, 'Extra B', 'grafana');
 `
 
-func integrationKeyOrganizationHarness(t *testing.T) *harness.Harness {
+func integrationKeyOrganizationHarness(t *testing.T, before ...beforeEnginePause) *harness.Harness {
 	t.Helper()
 	h := harness.NewHarness(t, integrationKeyOrganizationSQL, "")
 	t.Cleanup(h.Close)
-	pauseStepOrganizationEngine(t, h)
+	pauseStepOrganizationEngine(t, h, before...)
 	return h
 }
 

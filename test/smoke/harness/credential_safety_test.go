@@ -291,7 +291,7 @@ func TestHarnessCredentialOutput(t *testing.T) {
 		{"watch-structured", "SQLSTATE 28P01", true},
 		{"watch-unknown-fields", "Backend: ERROR: PostgreSQL error (SQLSTATE 28P01)", true},
 		{"watch-invalid-code", "SQLSTATE unavailable", true},
-		{"watch-invalid-entry", "failed to parse log entry", false},
+		{"watch-invalid-entry", "failed to parse log entry", true},
 		{"watch-invalid-json", "failed to read JSON logs", true},
 		{"watch-unmatched", "expected backend error was not observed", true},
 	}
@@ -339,6 +339,11 @@ func TestHarnessCredentialOutput(t *testing.T) {
 }
 
 func TestBackendLogDrainAfterMalformedInput(t *testing.T) {
+	const marker = "HARNESS_MALFORMED_CHILD"
+	if os.Getenv(marker) != "drain" {
+		runSafeChild(t, marker, "drain", "^TestBackendLogDrainAfterMalformedInput$", 1, []string{"r02_drain_synthetic_secret"}, []string{"failed to read JSON logs", "drained malformed input"})
+		return
+	}
 	h := &Harness{t: t, closing: true, logsDone: make(chan struct{})}
 	r, w := io.Pipe()
 	t.Cleanup(func() { r.Close(); w.Close() })
@@ -362,4 +367,5 @@ func TestBackendLogDrainAfterMalformedInput(t *testing.T) {
 	case <-time.After(3 * time.Second):
 		t.Fatal("watcher did not signal completion")
 	}
+	t.Log("drained malformed input")
 }

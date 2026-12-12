@@ -66,7 +66,7 @@ func (p processReceipt) succeeded() bool {
 	return p.Started && p.OutputComplete && p.ExitCode != nil && *p.ExitCode == 0
 }
 
-func (r *receipt) completeSelection() bool {
+func (r *receipt) validExecution() bool {
 	system, err := strconv.ParseUint(r.SystemID, 10, 64)
 	if err != nil || system == 0 || !markerPattern.MatchString(r.ClusterMarker) ||
 		r.PostgreSQLVersion != postgresVersion || r.MailpitVersion == "" {
@@ -76,15 +76,27 @@ func (r *receipt) completeSelection() bool {
 	if err != nil || len(expected) == 0 || !slices.Equal(expected, r.ExpectedTests) ||
 		!slices.Equal(r.TestCommand, testCommand(target, pattern, r.Timeout, r.Race)) ||
 		!r.IdentityMatched || !r.SocketOnly || !r.Processes["postgres"].Started ||
-		r.TestExitCode == nil || *r.TestExitCode != 0 || r.PackageResult != "PASS" ||
-		len(r.ResultProblems) != 0 || len(r.UnexpectedTests) != 0 || len(r.UnexpectedResults) != 0 {
+		r.TestExitCode == nil || !r.TestsStarted || len(r.UnexpectedTests) != 0 || len(r.UnexpectedResults) != 0 {
 		return false
 	}
 	for _, tool := range requiredTools {
-		if !r.Processes[tool].succeeded() {
+		p := r.Processes[tool]
+		if tool == "go_test" {
+			if !p.Started || !p.OutputComplete || p.ExitCode == nil || *p.ExitCode != *r.TestExitCode {
+				return false
+			}
+		} else if !p.succeeded() {
 			return false
 		}
 	}
+	return true
+}
+
+func (r *receipt) completeSelection() bool {
+	if !r.validExecution() || *r.TestExitCode != 0 || r.PackageResult != "PASS" || r.invalidStream || len(r.ResultProblems) != 0 {
+		return false
+	}
+	expected := r.ExpectedTests
 	for _, name := range expected {
 		if r.TestEvents[name] != "PASS" {
 			return false

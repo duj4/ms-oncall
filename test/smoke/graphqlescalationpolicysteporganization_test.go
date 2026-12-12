@@ -67,14 +67,42 @@ type stepOrganizationResponse struct {
 	}
 }
 
-func pauseStepOrganizationEngine(t *testing.T, h *harness.Harness) {
+type beforeEnginePause func(*testing.T, *harness.Harness)
+
+// Waiting for Engine startup alone doesn't join River's asynchronous
+// RunOnStart transaction. Only the key fixtures that depend on this
+// boundary opt in, before their first pause and before seeding key data.
+func waitForInitialScan(t *testing.T, h *harness.Harness) {
 	t.Helper()
+	h.CheckThroughRiverUIRefresh()
+	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	defer cancel()
+	require.Eventually(t, func() bool {
+		var count int
+		return h.App().DB().QueryRowContext(ctx, "SELECT count(*) FROM river_job WHERE kind='personal_key_expiry_scan' AND state='completed'").Scan(&count) == nil && count == 1
+	}, 15*time.Second, 30*time.Millisecond)
+	t.Log("initial River scan completed")
+}
+
+func pauseStepOrganizationEngine(t *testing.T, h *harness.Harness, before ...beforeEnginePause) {
+	t.Helper()
+	for _, check := range before {
+		check(t, h)
+	}
 	// These tests isolate repository mutations and durable rows from Engine
 	// processing. The existing API-key create/update path can deadlock with an
 	// Engine cycle on the implementation base as well as on the candidate.
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	require.NoError(t, h.App().Engine.Pause(ctx))
+	if len(before) > 0 {
+		select {
+		case <-h.App().River.Stopped():
+			t.Log("initial River generation stopped")
+		default:
+			t.Fatal("first Pause returned with live River workers")
+		}
+	}
 }
 
 // Keep all error extensions so comparisons cover field names, codes and paths.

@@ -45,9 +45,16 @@ the complete top-level listing to the manifest even for a single selection.
 Other suites compare the selected top-level names. Discovery uses the same
 race setting as execution and runs without PostgreSQL settings. The exact
 subtests of fixed suites are checked during execution, including when the
-same test is selected through package discovery. For dynamic tests
-the Runner can verify only observed descendants. An unentered branch has
-no result unless its name is explicitly required by the manifest.
+same test is selected through package discovery. The finite matrices in
+`scenarios.go` cover signed authority, organization and contact ownership,
+key and session lifecycles, deletion and transaction outcomes, notification
+response, and concurrency. Each dimension describes a real subtest level.
+A literal slash in a label introduces no implicit parent. Extend the manifest
+alongside changes to these test tables. Keep required assertions inside
+the named cases. A terminal event alone cannot prove the internal contents
+of an assertion. For conditional or runtime-generated descendants outside
+the manifests the Runner checks observed names and lifecycles. The full
+comparison additionally requires the branches observed by ordinary Go.
 
 Use `legacy-migration` for older tests in `./migrate` and `legacy-smoke` for
 additional tests in `./test/smoke`. Both require exact top-level names or an
@@ -82,30 +89,77 @@ fixture cleanup failures are Go test failures even when the Runner successfully
 removes the private cluster. Require a zero Runner exit **and** a new receipt
 with `status: PASS`. Keep failed attempts separate from reruns.
 
-Ordinary Go can pass a parent while every database subtest skips. Compare a
-single ordinary run with the corresponding private receipts using jq 1.6 or
-later. For example, after saving the session suite receipt:
+### Full package comparison
+
+Ordinary Go can pass a parent while every database subtest skips. The
+comparison covers the complete `legacy-smoke` and `legacy-migration`
+inventories together. Smaller runs still use the individual receipt gate.
+Build one Runner with the command above. Use a new private directory outside
+the checkout. Keep the checkout, embeds, Go toolchain and executable frozen
+through comparison. Run this from the Core root.
 
 ```sh
-go test -json -count=1 ./test/usersessioncompat > "$task_root/ordinary.jsonl"
-jq -nr --slurpfile ordinary "$task_root/ordinary.jsonl" \
-  -f devtools/pgtest/coverage.jq "$task_root/sessions.json"
+runner="$task_root/pgtest"
+dir="$task_root/comparison"
+mkdir -m 700 "$dir"
+capture_run() {
+  name=$1
+  shift
+  code=0
+  "$@" >"$dir/$name.log" 2>"$task_root/$name.stderr" || code=$?
+  printf '%s\n' "$code" >"$dir/$name.exit"
+  return "$code"
+}
+capture_run ordinary "$runner" -ordinary -timeout 20m -coverage "$dir"
 ```
 
-The TSV reports one row per supplied private top-level selection. Supply
-non-overlapping receipts from the same source revision. Compare those names
-with the planned inventory separately. `PASS_WITH_SKIPS` flags an ordinary
-pass with skipped descendants. No ordinary result proves database coverage.
-The report reads both successful and failed runs and its exit code describes
-report generation only. Keep the original receipts, test exit codes and
-logs. Use private storage and sanitized output for retained evidence.
+The ordinary command discovers both packages and runs
+`go test -json -count=1 ./...` without private database settings.
+Require success and preserve the new `plan.json` and its digest. Partition
+each sorted list in `.Tests` into disjoint batches. Use a unique simple
+filename stem per batch. For example, for one such batch:
 
-On backend errors the Harness records a local event number, the lifecycle
-phase at emission, the compiled logging site and an allowlisted error class.
-Match the number within the same Harness instance. A callback or background
-job can overlap a test action or shutdown. The phase alone does not identify
-the cause. Projected errors can have class `unknown`. The watcher retains
-its original failure and expectation checks.
+```sh
+capture_run "$batch" "$runner" -coverage "$dir" -suite "$suite" \
+  -run "$selection" -timeout 20m -receipt "$dir/$batch.json" \
+  -pg-bin "$pg_bin" -mailpit "$mailpit"
+```
+
+Preserve failures and continue the other planned batches. Keep retries
+separate. Store only the plan, paired logs and exit files, and the private
+receipts in this directory. Protect the original process evidence. Use
+approved output redaction when capturing logs. Preserve every event and
+its Time, Package, Test and Action exactly. The comparison ignores Output
+payloads and elapsed durations. Never merge stderr into these JSON streams.
+
+```sh
+"$runner" -compare -coverage "$dir" >"$task_root/comparison.json" &&
+  jq -sr -f devtools/pgtest/coverage.jq "$task_root/comparison.json"
+```
+
+The Go command verifies the plan binding, current tracked and non-ignored
+files and web assets, run identity, versions, expected commands, exit
+codes, full selection, event digests, lifecycle replay, receipt consistency
+and cleanup. It rejects duplicate, extra or missing batches. The trust
+boundary is a locally controlled run and unmodified evidence. Digests
+detect mismatches and do not authenticate an author. Verify the reviewed
+patch and built Runner separately. A successful comparison may include
+failed or skipped tests. Inspect every result column and the original
+receipts. Only the Go verifier produces a checked comparison. The jq
+formatter displays one such document and has no execution authority.
+`PASS_WITH_SKIPS` counts all ordinary skipped descendants once.
+
+The Harness captures an event number, lifecycle phase, compiled call site,
+context status and bounded error category at emission. It projects the
+original slog source before conversion. A text-only upstream error cannot
+establish typed cancellation. The existing pipe consumer writes diagnostics.
+A malformed stream or undelivered error at drain fails validation. The two
+key fixtures explicitly keep notification checks active through a successful
+RiverUI job count refresh after the normal quiet period. This signal depends
+on the pinned RiverUI debug event. A missing event times out the check.
+Both fixtures wait for the first startup scan before pausing. The expiry
+test checks each resumed generation and reconciles every delivery job,
+including the two reminders removed by deletion and retention. No additional cancellation messages are suppressed.
 
 ## Connection and cleanup
 

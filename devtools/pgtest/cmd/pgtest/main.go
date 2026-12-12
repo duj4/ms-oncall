@@ -35,12 +35,14 @@ const (
 )
 
 type options struct {
-	pgBin, mailpit, selection, suite, receipt string
-	race, extra                               bool
-	timeout                                   time.Duration
+	pgBin, mailpit, selection, suite, receipt, coverage string
+	race, extra                                         bool
+	timeout                                             time.Duration
 }
 
 type receipt struct {
+	Plan              string                    `json:"plan,omitempty"`
+	EventsDigest      string                    `json:"events_digest,omitempty"`
 	Selection         string                    "json:\"selection\""
 	Suite             string                    "json:\"suite\""
 	Race              bool                      "json:\"race\""
@@ -78,6 +80,7 @@ type receipt struct {
 	Status            string                    "json:\"status\""
 	Failure           string                    "json:\"failure,omitempty\""
 
+	invalidStream          bool
 	testOutput, testStderr []byte
 }
 
@@ -90,11 +93,26 @@ func main() {
 	flag.StringVar(&opts.receipt, "receipt", "", "required absolute path to a new JSON receipt")
 	flag.BoolVar(&opts.race, "race", false, "run the Go race detector")
 	flag.DurationVar(&opts.timeout, "timeout", 10*time.Minute, "test timeout, including compilation")
+	flag.StringVar(&opts.coverage, "coverage", "", "absolute directory for the full Smoke and Migration comparison")
+	ordinary := flag.Bool("ordinary", false, "discover coverage plan and run ordinary Go")
+	compare := flag.Bool("compare", false, "verify saved events and receipts against the coverage plan")
 	flag.Parse()
 	opts.extra = flag.NArg() != 0
 
 	report := receipt{Selection: opts.selection, Suite: opts.suite, Race: opts.race, Timeout: opts.timeout.String(), Status: "FAIL", PackageResult: "NOT RUN", Processes: make(map[string]processReceipt)}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	if *ordinary || *compare {
+		defer stop()
+		if *ordinary == *compare || opts.extra || opts.receipt != "" || opts.race || opts.selection != "" || !filepath.IsAbs(opts.coverage) {
+			fmt.Fprintln(os.Stderr, "provide -coverage and exactly one comparison mode")
+			os.Exit(1)
+		}
+		if err := coverageCommand(ctx, opts, *ordinary); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
+	}
 	err := run(ctx, opts, &report)
 	err = errors.Join(err, ctx.Err())
 	stop()
@@ -129,7 +147,7 @@ func finalizeReceipt(report *receipt, runErr error, deliver func(*receipt) error
 
 // Link publishes the receipt exclusively, after writing, syncing and closing
 // have succeeded. A failed write or close never exposes PASS at the target.
-func writeReceipt(path string, report *receipt) error {
+func writeReceipt(path string, report any) error {
 	if !filepath.IsAbs(path) {
 		return errors.New("provide an absolute receipt path")
 	}
@@ -149,6 +167,19 @@ func run(ctx context.Context, opts options, report *receipt) (runErr error) {
 	target, pattern, expected, err := resolveSelection(opts.suite, opts.selection)
 	if err != nil {
 		return err
+	}
+	if opts.coverage != "" {
+		plan, digest, err := loadPlan(opts.coverage)
+		if err != nil || opts.race || len(plan.Tests[opts.suite]) == 0 || filepath.Dir(opts.receipt) != opts.coverage {
+			return errors.New("invalid coverage plan, target or receipt location")
+		}
+		report.Plan = digest
+		defer func() {
+			_, after, checkErr := loadPlan(opts.coverage)
+			if checkErr != nil || after != digest {
+				runErr = errors.Join(runErr, errors.New("coverage inputs changed during execution"))
+			}
+		}()
 	}
 	report.ExpectedTests = expected
 	report.TestEvents = make(map[string]string, len(expected))
@@ -545,6 +576,9 @@ func runTests(ctx context.Context, opts options, target, pattern string, env []s
 	report.TestExitCode = status.ExitCode
 	report.testOutput = process.stdout()
 	report.testStderr = process.output[1].buffer.Bytes()
+	if opts.coverage != "" {
+		report.EventsDigest, _ = eventDigest(report.testOutput)
+	}
 	parseErr := parseTestResults(report.testOutput, "github.com/target/goalert/"+strings.TrimPrefix(target, "./"), report)
 	return errors.Join(grantErr, runErr, parseErr)
 }

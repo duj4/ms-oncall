@@ -18,6 +18,7 @@ import (
 
 type suiteSpec struct {
 	target           string
+	parents          map[string]string
 	tests            map[string][]string
 	variableSubtests bool
 	listTests        bool
@@ -35,14 +36,14 @@ var suites = map[string]suiteSpec{
 	"personal-key-expiry": {target: "./test/smoke", tests: map[string][]string{
 		"TestPersonalKeyExpiryMigration":        nil,
 		"TestPersonalKeyExpiryDelivery":         nil,
-		"TestPersonalKeyExpiryAdmissionChanges": nil,
+		"TestPersonalKeyExpiryAdmissionChanges": {"delivery_ledger"},
 		"TestPersonalKeyExpiryRetries":          nil,
 	}},
 	"personal-graphql-api-key": {target: "./test/smoke", tests: map[string][]string{
 		"TestPersonalGraphQLKeyMigration":   nil,
-		"TestPersonalGraphQLKeyLifecycle":   nil,
-		"TestPersonalGraphQLKeyAuthority":   nil,
-		"TestPersonalGraphQLKeyCompetition": nil,
+		"TestPersonalGraphQLKeyLifecycle":   {"credential_boundary"},
+		"TestPersonalGraphQLKeyAuthority":   {"revoke_audit"},
+		"TestPersonalGraphQLKeyCompetition": {"concurrent_revoke"},
 	}},
 	"smoke": {target: "./test/smoke", tests: map[string][]string{
 		"TestAlertMetadata":                          nil,
@@ -134,7 +135,7 @@ var suites = map[string]suiteSpec{
 	}},
 	"service-integration-key-lifecycle": {target: "./test/smoke", tests: map[string][]string{
 		"TestServiceIntegrationKeyMigration":                   nil,
-		"TestServiceIntegrationKeyLifecycleHTTP":               nil,
+		"TestServiceIntegrationKeyLifecycleHTTP":               {"audit_after_denial"},
 		"TestServiceIntegrationKeyLifecycleSMTP":               nil,
 		"TestIntegrationKeyDeleteAuditHTTPIdentity":            {"org_admin", "platform_admin", "multiple_orgs", "default_pa"},
 		"TestUniversalIntegrationKeyRetired":                   nil,
@@ -146,7 +147,7 @@ var suites = map[string]suiteSpec{
 		"TestServiceIntegrationKeyExpiryMigration":  nil,
 		"TestServiceIntegrationKeyExpiryDelivery":   nil,
 		"TestSMTPLifecycleOrdinaryACK":              nil,
-		"TestServiceIntegrationKeyLifecycleHTTP":    nil,
+		"TestServiceIntegrationKeyLifecycleHTTP":    {"audit_after_denial"},
 		"TestIntegrationKeyDeleteAuditHTTPIdentity": {"org_admin", "platform_admin", "multiple_orgs", "default_pa"},
 	}},
 	"usersessioncompat": {target: "./test/usersessioncompat", wholePackage: true, tests: map[string][]string{
@@ -167,6 +168,7 @@ var suites = map[string]suiteSpec{
 	}},
 	"harness": {target: "./test/smoke/harness", wholePackage: true, tests: map[string][]string{
 		"TestBackendLogDrainAfterMalformedInput": nil,
+		"TestBackendObserver":                    {"producer", "slog", "concurrent"},
 		"TestDBCredentialDiagnostics": {
 			"PostgreSQL_SQLSTATE",
 			"URL_without_credentials",
@@ -379,6 +381,7 @@ func resolveSelection(suite, selection string) (target, pattern string, expected
 }
 
 type testEvent struct {
+	Time    string
 	Action  string
 	Package string
 	Test    string
@@ -394,7 +397,7 @@ func decodeTestEvent(raw []byte) (testEvent, bool) {
 		return testEvent{}, false
 	}
 
-	var action, pkg, test *string
+	var action, pkg, test, timestamp *string
 	for decoder.More() {
 		token, err := decoder.Token()
 		key, ok := token.(string)
@@ -406,6 +409,8 @@ func decodeTestEvent(raw []byte) (testEvent, bool) {
 		// including Unicode characters that fold to ASCII.
 		var field **string
 		switch {
+		case strings.EqualFold(key, "Time"):
+			field = &timestamp
 		case strings.EqualFold(key, "Action"):
 			field = &action
 		case strings.EqualFold(key, "Package"):
@@ -434,6 +439,9 @@ func decodeTestEvent(raw []byte) (testEvent, bool) {
 		return testEvent{}, false
 	}
 	event := testEvent{Action: *action, Package: *pkg}
+	if timestamp != nil {
+		event.Time = *timestamp
+	}
 	if test != nil {
 		event.Test = *test
 	}
@@ -450,7 +458,25 @@ const (
 	testCompleted
 )
 
+func (s suiteSpec) parent(name string) string {
+	if parent := s.parents[name]; parent != "" {
+		return parent
+	}
+	top, _, child := strings.Cut(name, "/")
+	if child {
+		return top
+	}
+	return ""
+}
+
 func parseTestResults(raw []byte, packageName string, report *receipt) error {
+	return parsePackage(raw, packageName, report, false)
+}
+
+// Ordinary Go has no database grant. It may skip whole subtrees. Share
+// the event state machine but never claim private coverage from that run.
+func parsePackage(raw []byte, packageName string, report *receipt, ordinary bool) error {
+	spec := suites[report.Suite]
 	states := make(map[string]testState, len(report.ExpectedTests))
 	extra := make(map[string]bool)
 	started := false
@@ -472,6 +498,9 @@ func parseTestResults(raw []byte, packageName string, report *receipt) error {
 			add(fmt.Sprintf("event after package result at line %d", line))
 			continue
 		}
+		if !started && event.Action != "start" {
+			add(fmt.Sprintf("event before package start at line %d", line))
+		}
 		if event.Test == "" {
 			switch event.Action {
 			case "start":
@@ -487,14 +516,12 @@ func parseTestResults(raw []byte, packageName string, report *receipt) error {
 			}
 			continue
 		}
-		if !started {
-			add(fmt.Sprintf("test event before package start at line %d", line))
-		}
+
 		_, expected := report.TestEvents[event.Test]
 		if !expected && event.Action == "run" {
 			top, _, descendant := strings.Cut(event.Test, "/")
 			_, selected := report.TestEvents[top]
-			if descendant && selected && suites[report.Suite].allowsDynamicChildren(top) &&
+			if ordinary || descendant && selected && spec.allowsDynamicChildren(top) &&
 				(states[top] == testRunning || states[top] == testResumed) {
 				report.TestEvents[event.Test] = "NOT RUN"
 				expected = true
@@ -524,7 +551,8 @@ func parseTestResults(raw []byte, packageName string, report *receipt) error {
 				continue
 			}
 			if top, child, nested := strings.Cut(event.Test, "/"); nested {
-				if child == "" || (states[top] != testRunning && states[top] != testResumed) {
+				parent := spec.parent(event.Test)
+				if top == "" || child == "" || (states[parent] != testRunning && states[parent] != testResumed) {
 					add(fmt.Sprintf("subtest outside active selection at line %d", line))
 				}
 			}
@@ -548,7 +576,7 @@ func parseTestResults(raw []byte, packageName string, report *receipt) error {
 				add(fmt.Sprintf("unexpected test completion at line %d", line))
 				continue
 			}
-			if top, _, nested := strings.Cut(event.Test, "/"); nested && states[top] != testRunning && states[top] != testResumed {
+			if parent := spec.parent(event.Test); parent != "" && states[parent] != testRunning && states[parent] != testResumed {
 				add(fmt.Sprintf("subtest completed outside active selection at line %d", line))
 			}
 			states[event.Test] = testCompleted
@@ -561,6 +589,31 @@ func parseTestResults(raw []byte, packageName string, report *receipt) error {
 	}
 	if scanner.Err() != nil || len(raw) == 0 || raw[len(raw)-1] != '\n' {
 		add("incomplete test output")
+	}
+	if !started || report.PackageResult == "NOT RUN" {
+		add("missing package boundary")
+	}
+	for name, result := range report.TestEvents {
+		parent := spec.parent(name)
+		if result == "INCOMPLETE" || (result == "NOT RUN" && (parent == "" || report.TestEvents[parent] == "PASS")) ||
+			(result == "FAIL" && (report.PackageResult != "FAIL" || parent != "" && report.TestEvents[parent] != "FAIL")) {
+			report.invalidStream = true
+		}
+	}
+	report.invalidStream = report.invalidStream || len(failures) != 0
+	if ordinary {
+		for top, children := range spec.tests {
+			for _, child := range children {
+				name := top + "/" + child
+				if report.TestEvents[spec.parent(name)] == "PASS" && report.TestEvents[name] == "" {
+					return errors.New("ordinary test omitted a required branch")
+				}
+			}
+		}
+		if report.invalidStream || report.PackageResult == "FAIL" || report.PackageResult == "SKIP" && len(report.TestEvents) > 0 {
+			return errors.New("invalid or failed ordinary package")
+		}
+		return nil
 	}
 	if !started || report.PackageResult != "PASS" {
 		add("package did not report PASS")

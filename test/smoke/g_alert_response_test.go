@@ -88,14 +88,17 @@ func TestGAlertConcurrentNotificationResponse(t *testing.T) {
 	}
 	close(start)
 	wg.Wait()
-	for i, response := range responses {
-		require.NoError(t, errs[i])
-		require.Equal(t, notification.ResponseOutcome{Applied: 1, Total: 1}, response)
-	}
-	multiAckStatus(t, h, 198, "active")
-	var count int
-	require.NoError(t, h.App().DB().QueryRow(`SELECT count(*) FROM alert_logs WHERE alert_id=198 AND event='acknowledged'`).Scan(&count))
-	require.Equal(t, 1, count)
+	t.Run("four_responses_one_ack", func(t *testing.T) {
+		require.Len(t, responses, 4)
+		for i, response := range responses {
+			require.NoError(t, errs[i])
+			require.Equal(t, notification.ResponseOutcome{Applied: 1, Total: 1}, response)
+		}
+		multiAckStatus(t, h, 198, "active")
+		var count int
+		require.NoError(t, h.App().DB().QueryRow(`SELECT count(*) FROM alert_logs WHERE alert_id=198 AND event='acknowledged'`).Scan(&count))
+		require.Equal(t, 1, count)
+	})
 }
 
 func TestGAlertScheduleHandoffRetainsResponse(t *testing.T) {

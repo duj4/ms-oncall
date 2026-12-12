@@ -3,11 +3,12 @@ package harness
 import (
 	"context"
 	"database/sql"
-	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net"
 	"path/filepath"
+	"reflect"
 	"runtime"
 	"strings"
 	"sync/atomic"
@@ -28,6 +29,64 @@ const (
 	releasing
 )
 
+type backendEvent struct {
+	phase, site, class string
+	done               bool
+}
+
+type eventKey struct{}
+
+// Observe the original slog source before conversion to Logrus fields.
+// Neither the record nor its context is retained by the pipe reader.
+type backendHandler struct {
+	slog.Handler
+	cacheTick chan struct{}
+}
+
+func (h *backendHandler) WithAttrs(attrs []slog.Attr) slog.Handler {
+	return &backendHandler{Handler: h.Handler.WithAttrs(attrs), cacheTick: h.cacheTick}
+}
+
+func (h *backendHandler) WithGroup(group string) slog.Handler {
+	return &backendHandler{Handler: h.Handler.WithGroup(group), cacheTick: h.cacheTick}
+}
+
+func (h *backendHandler) Handle(ctx context.Context, rec slog.Record) error {
+	if rec.Level == slog.LevelDebug && strings.HasSuffix(rec.Message, ": Ran query and cached result") {
+		// RiverUI v0.16 emits this only after the job count transaction
+		// returns successfully. An unbuffered signal excludes stale ticks.
+		frame, _ := runtime.CallersFrames([]uintptr{rec.PC}).Next()
+		if strings.HasPrefix(frame.Function, "riverqueue.com/riverui/internal/querycacher.") {
+			select {
+			case h.cacheTick <- struct{}{}:
+			default:
+			}
+		}
+	}
+	if rec.Level >= slog.LevelError {
+		frame, _ := runtime.CallersFrames([]uintptr{rec.PC}).Next()
+		ev := backendEvent{class: "unknown", done: ctx.Err() != nil}
+		for _, prefix := range []string{"github.com/riverqueue/river/", "riverqueue.com/riverui/", "github.com/target/goalert/"} {
+			if strings.HasPrefix(frame.Function, prefix) {
+				ev.site = fmt.Sprintf("%s:%d", filepath.Base(frame.File), frame.Line)
+				break
+			}
+		}
+		rec.Attrs(func(a slog.Attr) bool {
+			if a.Key == "err" || a.Key == "error" {
+				if err, ok := a.Value.Any().(error); ok {
+					ev.class = backendClass(err)
+				} else if a.Value.Kind() == slog.KindString {
+					ev.class = "text-only"
+				}
+			}
+			return true
+		})
+		ctx = context.WithValue(ctx, eventKey{}, ev)
+	}
+	return h.Handler.Handle(ctx, rec)
+}
+
 type backendObserver struct {
 	h        *Harness
 	sequence atomic.Uint64
@@ -41,8 +100,21 @@ func (o *backendObserver) Fire(entry *logrus.Entry) error {
 	phase := [...]string{"startup", "business", "notification-check", "shutdown", "release"}[o.h.phase.Load()]
 	id := o.sequence.Add(1)
 	entry.Data["HarnessEvent"] = id
-	err, _ := entry.Data[logrus.ErrorKey].(error)
-	o.h.backendDiagnostic(false, "Backend event=%d phase=%s site=%s class=%s", id, phase, backendSite(), backendClass(err))
+	var ev backendEvent
+	if entry.Context != nil {
+		ev, _ = entry.Context.Value(eventKey{}).(backendEvent)
+	}
+	if ev.site == "" {
+		ev.site = backendSite()
+	}
+	if ev.class == "" || ev.class == "unknown" {
+		err, _ := entry.Data[logrus.ErrorKey].(error)
+		ev.class = backendClass(err)
+	}
+	ev.phase = phase
+	// Never call the diagnostic sink, testing.T or a second logger from
+	// Fire. Only publish safe metadata for the existing pipe consumer.
+	o.h.backendEvents.Store(id, ev)
 	return nil
 }
 
@@ -65,33 +137,50 @@ func backendSite() string {
 	}
 }
 
+// Keep the synchronous hook bounded. Don't run arbitrary Error, Is, As or
+// Unwrap methods. Follow only the standard and pgx single-cause wrappers.
 func backendClass(err error) string {
-	var db *pgconn.PgError
-	var deletion *deletionsafety.DeletionSafetyError
-	var network net.Error
-	switch {
-	case errors.As(err, &db):
-		return safeDBError(db)
-	case errors.As(err, &deletion):
-		return "deletion-safety"
-	case errors.Is(err, sql.ErrNoRows):
-		return "no-rows"
-	case errors.Is(err, sql.ErrTxDone), errors.Is(err, pgx.ErrTxClosed):
-		return "transaction-closed"
-	case errors.Is(err, pgx.ErrTxCommitRollback):
-		return "commit-rollback"
-	case errors.Is(err, context.Canceled):
-		return "canceled"
-	case errors.Is(err, context.DeadlineExceeded):
-		return "deadline"
-	case errors.Is(err, io.ErrUnexpectedEOF):
-		return "truncated"
-	case errors.Is(err, io.EOF):
-		return "eof"
-	case errors.Is(err, net.ErrClosed):
-		return "connection-closed"
-	case errors.As(err, &network):
-		return "network"
+	for depth := 0; err != nil && depth < 12; depth++ {
+		switch err {
+		case sql.ErrNoRows:
+			return "no-rows"
+		case sql.ErrTxDone, pgx.ErrTxClosed:
+			return "transaction-closed"
+		case pgx.ErrTxCommitRollback:
+			return "commit-rollback"
+		case context.Canceled:
+			return "canceled"
+		case context.DeadlineExceeded:
+			return "deadline"
+		case io.ErrUnexpectedEOF:
+			return "truncated"
+		case io.EOF:
+			return "eof"
+		case net.ErrClosed:
+			return "connection-closed"
+		}
+		switch v := err.(type) {
+		case *pgconn.PgError:
+			if v != nil {
+				return safeDBError(v)
+			}
+		case *deletionsafety.DeletionSafetyError:
+			return "deletion-safety"
+		}
+		typ := reflect.TypeOf(err)
+		if typ.Kind() == reflect.Pointer && !reflect.ValueOf(err).IsNil() {
+			switch typ.Elem().PkgPath() {
+			case "fmt", "github.com/jackc/pgx/v5/pgconn":
+				if wrapper, ok := err.(interface{ Unwrap() error }); ok {
+					err = wrapper.Unwrap()
+					continue
+				}
+			}
+		}
+		if _, ok := err.(net.Error); ok {
+			return "network"
+		}
+		break
 	}
 	return "unknown"
 }

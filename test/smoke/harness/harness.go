@@ -163,6 +163,9 @@ type Harness struct {
 	t                       *testing.T
 	closing                 bool
 	phase                   atomic.Uint32
+	backendEvents           sync.Map // emission ID to backendEvent, consumed by watchBackendLogs
+	cacheTick               chan struct{}
+	checkThroughRefresh     bool
 
 	appPool *pgxpool.Pool
 
@@ -426,9 +429,10 @@ func (h *Harness) StartWithAppCfgHook(fn func(*app.Config)) {
 	appCfg.ForceRiverDBTime = true
 	appCfg.ExpFlags = h.expFlags
 	appCfg.LegacyLogger = log.NewLogger()
-	appCfg.Logger = slog.New(sloglogrus.Option{
+	h.cacheTick = make(chan struct{})
+	appCfg.Logger = slog.New(&backendHandler{cacheTick: h.cacheTick, Handler: sloglogrus.Option{
 		Logger: appCfg.LegacyLogger.Logrus(),
-	}.NewLogrusHandler())
+	}.NewLogrusHandler()})
 	appCfg.ListenAddr = "localhost:0"
 	appCfg.Verbose = true
 	appCfg.JSON = true
@@ -798,6 +802,11 @@ func (h *Harness) isClosing() bool {
 	return h.closing
 }
 
+// CheckThroughRiverUIRefresh keeps SMS, voice and email checks active
+// through a completed background refresh after the normal quiet window.
+// Use only when the fixture runs RiverUI. Earlier errors still fail the test.
+func (h *Harness) CheckThroughRiverUIRefresh() { h.checkThroughRefresh = true }
+
 // Close checks for unexpected notifications and releases the Harness resources.
 // Use defer h.Close() to release them during test failure or panic as well.
 func (h *Harness) Close() {
@@ -808,7 +817,14 @@ func (h *Harness) Close() {
 	}
 	defer h.closeResources()
 
-	if primaryPanic == nil && h.started && !h.t.Failed() {
+	if primaryPanic == nil && h.started && h.checkThroughRefresh {
+		h.phase.Store(checking)
+		defer func() {
+			h.email.WaitAndAssert()
+			h.t.Log("final email check executed")
+		}()
+		h.tw.waitAndAssert(h.t, h.cacheTick)
+	} else if primaryPanic == nil && h.started && !h.t.Failed() {
 		h.phase.Store(checking)
 		h.tw.WaitAndAssert(h.t)
 		h.email.WaitAndAssert()

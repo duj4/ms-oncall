@@ -112,7 +112,7 @@ func (h *Harness) watchBackendLogs(r io.Reader) {
 			// Decoder is unrecoverable; must keep draining the pipe so backend
 			// writers don't block forever. Without this, a parse failure here
 			// can deadlock app startup/shutdown.
-			if !h.isClosing() {
+			if err != io.EOF || !h.isClosing() {
 				h.backendDiagnostic(true, "failed to read JSON logs (details withheld)")
 			}
 			_, _ = io.Copy(io.Discard, r)
@@ -133,10 +133,17 @@ func (h *Harness) watchBackendLogs(r io.Reader) {
 		}
 		if err := json.Unmarshal(raw, &entry); err != nil {
 			writeEvidence("UNKNOWN", "invalid log entry")
-			h.backendDiagnostic(false, "Backend: failed to parse log entry (details withheld)")
+			h.backendDiagnostic(true, "Backend: failed to parse log entry (details withheld)")
 			continue
 		}
 
+		var id uint64
+		if json.Unmarshal(entry.HarnessEvent, &id) == nil && id != 0 {
+			if stored, ok := h.backendEvents.LoadAndDelete(id); ok {
+				event := stored.(backendEvent)
+				h.backendDiagnostic(false, "Backend event=%d phase=%s site=%s class=%s ctx_done=%t", id, event.phase, event.site, event.class, event.done)
+			}
+		}
 		errorMessage := string(entry.Error)
 		var stringError string
 		if json.Unmarshal(entry.Error, &stringError) == nil {
@@ -147,13 +154,11 @@ func (h *Harness) watchBackendLogs(r io.Reader) {
 		}
 		level, classification := safeBackendLevel(entry.Level), safeBackendError(entry.Error)
 		writeEvidence(level, classification)
-		if entry.Level == "error" || entry.Level == "fatal" {
+		if entry.Level == "error" || entry.Level == "fatal" || entry.Level == "panic" {
 			if entry.SQL != "" {
 				// ignore printed SQL errors
 				continue
 			}
-			var id uint64
-			_ = json.Unmarshal(entry.HarnessEvent, &id)
 			h.backendDiagnostic(true, "Backend: %s: %s (event=%d)", level, classification, id)
 			continue
 		} else {

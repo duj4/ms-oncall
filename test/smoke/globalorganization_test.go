@@ -102,9 +102,9 @@ func globalOrganizationFixture(t *testing.T) *s2Fixture {
 	return globalOrganizationFixtureWithFlags(t, nil)
 }
 
-func globalOrganizationFixtureWithFlags(t *testing.T, flags expflag.FlagSet) *s2Fixture {
+func globalOrganizationFixtureWithFlags(t *testing.T, flags expflag.FlagSet, before ...beforeEnginePause) *s2Fixture {
 	t.Helper()
-	f := s2NewWithFlags(t, flags)
+	f := s2NewWithFlags(t, flags, before...)
 	for _, actor := range []string{"pd0", "pdm", "od"} {
 		role, outcome, count := "admin", "ZERO", 0
 		if actor == "pdm" {

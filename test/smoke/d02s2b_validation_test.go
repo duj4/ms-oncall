@@ -85,7 +85,7 @@ func s2New(t *testing.T) *s2Fixture {
 	return s2NewWithFlags(t, nil)
 }
 
-func s2NewWithFlags(t *testing.T, flags expflag.FlagSet) *s2Fixture {
+func s2NewWithFlags(t *testing.T, flags expflag.FlagSet, before ...beforeEnginePause) *s2Fixture {
 	t.Helper()
 	var endpoint string
 	t.Cleanup(func() {
@@ -108,7 +108,7 @@ func s2NewWithFlags(t *testing.T, flags expflag.FlagSet) *s2Fixture {
 	h.StartWithAppCfgHook(func(c *app.Config) { c.EncryptionKeys = keyring.Keys{testKey, nil} })
 	endpoint = h.URL()
 	t.Cleanup(h.Close)
-	pauseStepOrganizationEngine(t, h)
+	pauseStepOrganizationEngine(t, h, before...)
 	h.IgnoreErrorsWith("sql: no rows in result set")
 	f := &s2Fixture{h: h, tokens: map[string]string{}, sessions: map[string]string{}}
 	for _, org := range []string{"a", "b"} {

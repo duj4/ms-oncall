@@ -230,6 +230,15 @@ func (h *Harness) stopBackend(budget time.Duration) bool {
 	}
 	h.t.Log("wait for backend to exit: ATTEMPTED")
 	if err, returned := awaitCleanup(ctx, h.backendDone); returned {
+		if h.checkThroughRefresh && stopped && err == nil {
+			select {
+			case <-h.backend.River.Stopped():
+				h.t.Log("final River generation stopped")
+			case <-ctx.Done():
+				h.t.Error("River workers still running after backend exit")
+				stopped = false
+			}
+		}
 		return h.reportCleanup("wait for backend to exit", err) && stopped
 	}
 	h.cleanupTimedOut("wait for backend to exit", h.backendDone)
@@ -277,6 +286,10 @@ func (h *Harness) closeBackendLogs(budget time.Duration) {
 	select {
 	case <-h.logsDone:
 		h.t.Log("drain backend logs: COMPLETED")
+		h.backendEvents.Range(func(_, _ any) bool {
+			h.t.Error("undelivered backend error at log drain")
+			return false
+		})
 	case <-ctx.Done():
 		if h.backendLogReader != nil {
 			_ = h.backendLogReader.Close()
