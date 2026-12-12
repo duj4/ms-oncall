@@ -158,6 +158,7 @@ type ComplexityRoot struct {
 		Members             func(childComplexity int) int
 		OriginalMemberCount func(childComplexity int) int
 		Responses           func(childComplexity int) int
+		StatusHistory       func(childComplexity int) int
 	}
 
 	AlertNotificationMember struct {
@@ -171,6 +172,11 @@ type ComplexityRoot struct {
 		DeliveryAttemptID func(childComplexity int) int
 		Outcome           func(childComplexity int) int
 		RecordedAt        func(childComplexity int) int
+	}
+
+	AlertNotificationStatusEvent struct {
+		Status    func(childComplexity int) int
+		Timestamp func(childComplexity int) int
 	}
 
 	AlertPendingNotification struct {
@@ -1718,6 +1724,12 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 		}
 
 		return e.ComplexityRoot.AlertNotificationEvidence.Responses(childComplexity), true
+	case "AlertNotificationEvidence.statusHistory":
+		if e.ComplexityRoot.AlertNotificationEvidence.StatusHistory == nil {
+			break
+		}
+
+		return e.ComplexityRoot.AlertNotificationEvidence.StatusHistory(childComplexity), true
 
 	case "AlertNotificationMember.alertID":
 		if e.ComplexityRoot.AlertNotificationMember.AlertID == nil {
@@ -1762,6 +1774,19 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 		}
 
 		return e.ComplexityRoot.AlertNotificationResponse.RecordedAt(childComplexity), true
+
+	case "AlertNotificationStatusEvent.status":
+		if e.ComplexityRoot.AlertNotificationStatusEvent.Status == nil {
+			break
+		}
+
+		return e.ComplexityRoot.AlertNotificationStatusEvent.Status(childComplexity), true
+	case "AlertNotificationStatusEvent.timestamp":
+		if e.ComplexityRoot.AlertNotificationStatusEvent.Timestamp == nil {
+			break
+		}
+
+		return e.ComplexityRoot.AlertNotificationStatusEvent.Timestamp(childComplexity), true
 
 	case "AlertPendingNotification.destination":
 		if e.ComplexityRoot.AlertPendingNotification.Destination == nil {
@@ -6529,6 +6554,8 @@ func (ec *executionContext) childFields_AlertNotificationEvidence(ctx context.Co
 		return ec.fieldContext_AlertNotificationEvidence_deliveryAttempts(ctx, field)
 	case "responses":
 		return ec.fieldContext_AlertNotificationEvidence_responses(ctx, field)
+	case "statusHistory":
+		return ec.fieldContext_AlertNotificationEvidence_statusHistory(ctx, field)
 	}
 	return nil, fmt.Errorf("no field named %q was found under type AlertNotificationEvidence", field.Name)
 }
@@ -6557,6 +6584,16 @@ func (ec *executionContext) childFields_AlertNotificationResponse(ctx context.Co
 		return ec.fieldContext_AlertNotificationResponse_recordedAt(ctx, field)
 	}
 	return nil, fmt.Errorf("no field named %q was found under type AlertNotificationResponse", field.Name)
+}
+
+func (ec *executionContext) childFields_AlertNotificationStatusEvent(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+	switch field.Name {
+	case "status":
+		return ec.fieldContext_AlertNotificationStatusEvent_status(ctx, field)
+	case "timestamp":
+		return ec.fieldContext_AlertNotificationStatusEvent_timestamp(ctx, field)
+	}
+	return nil, fmt.Errorf("no field named %q was found under type AlertNotificationStatusEvent", field.Name)
 }
 
 func (ec *executionContext) childFields_AlertPendingNotification(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
@@ -11335,6 +11372,38 @@ func (ec *executionContext) fieldContext_AlertNotificationEvidence_responses(_ c
 	return fc, nil
 }
 
+func (ec *executionContext) _AlertNotificationEvidence_statusHistory(ctx context.Context, field graphql.CollectedField, obj *AlertNotificationEvidence) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_AlertNotificationEvidence_statusHistory(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.StatusHistory, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v []AlertNotificationStatusEvent) graphql.Marshaler {
+			return ec.marshalNAlertNotificationStatusEvent2ᚕgithubᚗcomᚋtargetᚋgoalertᚋgraphql2ᚐAlertNotificationStatusEventᚄ(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_AlertNotificationEvidence_statusHistory(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "AlertNotificationEvidence",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.childFields_AlertNotificationStatusEvent(ctx, field)
+		},
+	}
+	return fc, nil
+}
+
 func (ec *executionContext) _AlertNotificationMember_alertID(ctx context.Context, field graphql.CollectedField, obj *AlertNotificationMember) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
@@ -11494,6 +11563,52 @@ func (ec *executionContext) _AlertNotificationResponse_recordedAt(ctx context.Co
 }
 func (ec *executionContext) fieldContext_AlertNotificationResponse_recordedAt(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
 	return graphql.NewScalarFieldContext("AlertNotificationResponse", field, false, false, errors.New("field of type ISOTimestamp does not have child fields"))
+}
+
+func (ec *executionContext) _AlertNotificationStatusEvent_status(ctx context.Context, field graphql.CollectedField, obj *AlertNotificationStatusEvent) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_AlertNotificationStatusEvent_status(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.Status, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v string) graphql.Marshaler {
+			return ec.marshalNString2string(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_AlertNotificationStatusEvent_status(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("AlertNotificationStatusEvent", field, false, false, errors.New("field of type String does not have child fields"))
+}
+
+func (ec *executionContext) _AlertNotificationStatusEvent_timestamp(ctx context.Context, field graphql.CollectedField, obj *AlertNotificationStatusEvent) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_AlertNotificationStatusEvent_timestamp(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.Timestamp, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v time.Time) graphql.Marshaler {
+			return ec.marshalNISOTimestamp2timeᚐTime(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_AlertNotificationStatusEvent_timestamp(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("AlertNotificationStatusEvent", field, false, false, errors.New("field of type ISOTimestamp does not have child fields"))
 }
 
 func (ec *executionContext) _AlertPendingNotification_destination(ctx context.Context, field graphql.CollectedField, obj *AlertPendingNotification) (ret graphql.Marshaler) {
@@ -36128,6 +36243,11 @@ func (ec *executionContext) _AlertNotificationEvidence(ctx context.Context, sel 
 			if out.Values[i] == graphql.Null {
 				out.Invalids++
 			}
+		case "statusHistory":
+			out.Values[i] = ec._AlertNotificationEvidence_statusHistory(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
 		default:
 			panic("unknown field " + strconv.Quote(field.Name))
 		}
@@ -36228,6 +36348,50 @@ func (ec *executionContext) _AlertNotificationResponse(ctx context.Context, sel 
 			}
 		case "recordedAt":
 			out.Values[i] = ec._AlertNotificationResponse_recordedAt(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		default:
+			panic("unknown field " + strconv.Quote(field.Name))
+		}
+	}
+	out.Dispatch(ctx)
+	if out.Invalids > 0 {
+		return graphql.Null
+	}
+
+	atomic.AddInt32(&ec.Deferred, int32(min(len(deferred), math.MaxInt32)))
+
+	for label, dfs := range deferred {
+		ec.ProcessDeferredGroup(graphql.DeferredGroup{
+			Label:    label,
+			Path:     graphql.GetPath(ctx),
+			FieldSet: dfs,
+			Context:  ctx,
+		})
+	}
+
+	return out
+}
+
+var alertNotificationStatusEventImplementors = []string{"AlertNotificationStatusEvent"}
+
+func (ec *executionContext) _AlertNotificationStatusEvent(ctx context.Context, sel ast.SelectionSet, obj *AlertNotificationStatusEvent) graphql.Marshaler {
+	fields := graphql.CollectFields(ec.OperationContext, sel, alertNotificationStatusEventImplementors)
+
+	out := graphql.NewFieldSet(fields)
+	deferred := make(map[string]*graphql.FieldSet)
+	for i, field := range fields {
+		switch field.Name {
+		case "__typename":
+			out.Values[i] = graphql.MarshalString("AlertNotificationStatusEvent")
+		case "status":
+			out.Values[i] = ec._AlertNotificationStatusEvent_status(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "timestamp":
+			out.Values[i] = ec._AlertNotificationStatusEvent_timestamp(ctx, field, obj)
 			if out.Values[i] == graphql.Null {
 				out.Invalids++
 			}
@@ -47363,6 +47527,26 @@ func (ec *executionContext) marshalNAlertNotificationResponse2ᚕgithubᚗcomᚋ
 		fc := graphql.GetFieldContext(ctx)
 		fc.Result = &v[i]
 		return ec.marshalNAlertNotificationResponse2githubᚗcomᚋtargetᚋgoalertᚋgraphql2ᚐAlertNotificationResponse(ctx, sel, v[i])
+	})
+
+	for _, e := range ret {
+		if e == graphql.Null {
+			return graphql.Null
+		}
+	}
+
+	return ret
+}
+
+func (ec *executionContext) marshalNAlertNotificationStatusEvent2githubᚗcomᚋtargetᚋgoalertᚋgraphql2ᚐAlertNotificationStatusEvent(ctx context.Context, sel ast.SelectionSet, v AlertNotificationStatusEvent) graphql.Marshaler {
+	return ec._AlertNotificationStatusEvent(ctx, sel, &v)
+}
+
+func (ec *executionContext) marshalNAlertNotificationStatusEvent2ᚕgithubᚗcomᚋtargetᚋgoalertᚋgraphql2ᚐAlertNotificationStatusEventᚄ(ctx context.Context, sel ast.SelectionSet, v []AlertNotificationStatusEvent) graphql.Marshaler {
+	ret := graphql.MarshalSliceConcurrently(ctx, len(v), 0, false, func(ctx context.Context, i int) graphql.Marshaler {
+		fc := graphql.GetFieldContext(ctx)
+		fc.Result = &v[i]
+		return ec.marshalNAlertNotificationStatusEvent2githubᚗcomᚋtargetᚋgoalertᚋgraphql2ᚐAlertNotificationStatusEvent(ctx, sel, v[i])
 	})
 
 	for _, e := range ret {

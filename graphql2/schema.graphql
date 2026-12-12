@@ -108,6 +108,12 @@ type AlertNotificationEvidence {
   members: [AlertNotificationMember!]!
   deliveryAttempts: [AlertNotificationDeliveryAttempt!]!
   responses: [AlertNotificationResponse!]!
+  statusHistory: [AlertNotificationStatusEvent!]!
+}
+
+type AlertNotificationStatusEvent {
+  status: String!
+  timestamp: ISOTimestamp!
 }
 
 type AlertNotificationMember {

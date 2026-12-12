@@ -41,6 +41,10 @@ const notificationEvidenceQuery = gql`
         outcome
         recordedAt
       }
+      statusHistory {
+        status
+        timestamp
+      }
     }
   }
 `
@@ -60,20 +64,26 @@ const useStyles = makeStyles((theme: Theme) => ({
   },
 }))
 
+const queryContext = { suspense: false }
+
 export default function AdminMessageLogDrawer(props: Props): React.JSX.Element {
   const { onClose, log } = props
   const classes = useStyles()
   const isDefaultHome =
     useOrganizationManagement()?.identity.homeClassification === 'DEFAULT'
-  const [{ data, fetching, error }] = useQuery<{
-    alertNotificationEvidence: AlertNotificationEvidence | null
-  }>({
+  const [{ data, fetching, error, operation }] = useQuery<
+    { alertNotificationEvidence: AlertNotificationEvidence | null },
+    { messageID: string }
+  >({
     query: notificationEvidenceQuery,
-    variables: { messageID: log?.id },
+    variables: { messageID: log?.id ?? '' },
     pause: !log?.hasAlertNotificationEvidence,
-    context: { suspense: false },
+    requestPolicy: 'network-only',
+    context: queryContext,
   })
-  const evidence = data?.alertNotificationEvidence
+  const hasCurrentResult = operation?.variables.messageID === log?.id
+  const evidenceLoading = fetching || !hasCurrentResult
+  const evidence = evidenceLoading ? null : data?.alertNotificationEvidence
 
   const isOpen = Boolean(log)
 
@@ -85,14 +95,14 @@ export default function AdminMessageLogDrawer(props: Props): React.JSX.Element {
 
   return (
     <ClickAwayListener onClickAway={onClose} mouseEvent='onMouseUp'>
-      <Drawer
-        anchor='right'
-        open={isOpen}
-        variant='persistent'
-        data-cy='debug-message-details'
-      >
+      <Drawer anchor='right' open={isOpen} variant='persistent'>
         <Toolbar />
-        <Grid sx={{ width: { xs: '85vw', md: '32vw' } }}>
+        <Grid
+          data-cy='debug-message-details'
+          role='region'
+          aria-label='Message log details'
+          sx={{ width: { xs: '85vw', md: '32vw' } }}
+        >
           <Typography variant='h6' style={{ margin: '16px' }}>
             Log Details
           </Typography>
@@ -230,13 +240,14 @@ export default function AdminMessageLogDrawer(props: Props): React.JSX.Element {
                 />
               </ListItem>
             )}
-            {log?.hasAlertNotificationEvidence && fetching && (
+            {log?.hasAlertNotificationEvidence && evidenceLoading && (
               <ListItem>
                 <ListItemText primary='Loading notification evidence…' />
               </ListItem>
             )}
             {log?.hasAlertNotificationEvidence &&
-              (error || (!fetching && !evidence)) && (
+              !evidenceLoading &&
+              (error || !evidence) && (
                 <ListItem>
                   <ListItemText primary='Notification evidence is unavailable' />
                 </ListItem>
@@ -284,6 +295,26 @@ export default function AdminMessageLogDrawer(props: Props): React.JSX.Element {
                     <ListItemText
                       primary={`Alert #${response.alertID} · ${response.action} · ${response.outcome}`}
                       secondary={`${DateTime.fromISO(response.recordedAt).toFormat('fff')} · ${response.deliveryAttemptID}`}
+                    />
+                  </ListItem>
+                ))}
+                <ListItem divider>
+                  <ListItemText
+                    primary='Status History'
+                    secondary={
+                      evidence.statusHistory.length === 0
+                        ? 'No history found'
+                        : undefined
+                    }
+                  />
+                </ListItem>
+                {evidence.statusHistory.map((event, index) => (
+                  <ListItem key={index}>
+                    <ListItemText
+                      primary={event.status}
+                      secondary={DateTime.fromISO(event.timestamp).toFormat(
+                        'fff',
+                      )}
                     />
                   </ListItem>
                 ))}

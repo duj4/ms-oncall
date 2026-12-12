@@ -279,7 +279,7 @@ func TestSendMessageDestinationErrorsRedactWebhookURL(t *testing.T) {
 	var logOutput bytes.Buffer
 	logger := log.NewLogger()
 	logger.SetOutput(&logOutput)
-	log.Log(logger.BackgroundContext(), trackStatusUpdateError(msg, errors.New("synthetic tracking failure")))
+	log.Log(logger.BackgroundContext(), trackStatusUpdateError(msg, msg.AlertID, errors.New("synthetic tracking failure")))
 
 	combined := err.Error() + logOutput.String()
 	for _, secret := range []string{webURL, "gateway.invalid", "opaque-secret-token", "secret-query"} {

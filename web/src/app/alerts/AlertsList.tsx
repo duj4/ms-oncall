@@ -412,13 +412,13 @@ export default function AlertsList(props: AlertsListProps): React.JSX.Element {
           />
         </Grid>
       </Grid>
-      <AlertFeedbackDialog
-        open={showFeedbackDialog.length > 0}
-        onClose={() => {
-          setShowFeedbackDialog([])
-        }}
-        alertIDs={showFeedbackDialog}
-      />
+      {showFeedbackDialog.length > 0 && (
+        <AlertFeedbackDialog
+          open
+          onClose={() => setShowFeedbackDialog([])}
+          alertIDs={showFeedbackDialog}
+        />
+      )}
     </React.Fragment>
   )
 }

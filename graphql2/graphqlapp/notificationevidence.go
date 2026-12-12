@@ -77,15 +77,37 @@ func (q *Query) AlertNotificationEvidence(ctx context.Context, messageID string)
 	if err != nil {
 		return nil, err
 	}
-	defer responseRows.Close()
 	for responseRows.Next() {
 		var result graphql2.AlertNotificationResponse
 		if err := responseRows.Scan(&result.AlertID, &result.DeliveryAttemptID, &result.Action, &result.Outcome, &result.RecordedAt); err != nil {
+			_ = responseRows.Close()
 			return nil, err
 		}
 		evidence.Responses = append(evidence.Responses, result)
 	}
-	if err := responseRows.Err(); err != nil {
+	err = responseRows.Err()
+	_ = responseRows.Close()
+	if err != nil {
+		return nil, err
+	}
+
+	// Only project the state and event time of the verified logical
+	// notification. Free-form status details can contain Provider data.
+	historyRows, err := tx.QueryContext(ctx, `
+		SELECT status, timestamp FROM message_status_history
+		WHERE message_id = $1 ORDER BY timestamp DESC, id DESC`, id)
+	if err != nil {
+		return nil, err
+	}
+	defer historyRows.Close()
+	for historyRows.Next() {
+		var event graphql2.AlertNotificationStatusEvent
+		if err := historyRows.Scan(&event.Status, &event.Timestamp); err != nil {
+			return nil, err
+		}
+		evidence.StatusHistory = append(evidence.StatusHistory, event)
+	}
+	if err := historyRows.Err(); err != nil {
 		return nil, err
 	}
 	return evidence, tx.Commit()

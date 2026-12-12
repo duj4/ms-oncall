@@ -76,6 +76,7 @@ export interface AlertNotificationEvidence {
   members: AlertNotificationMember[]
   originalMemberCount: number
   responses: AlertNotificationResponse[]
+  statusHistory: AlertNotificationStatusEvent[]
 }
 
 export interface AlertNotificationMember {
@@ -89,6 +90,11 @@ export interface AlertNotificationResponse {
   deliveryAttemptID: string
   outcome: string
   recordedAt: ISOTimestamp
+}
+
+export interface AlertNotificationStatusEvent {
+  status: string
+  timestamp: ISOTimestamp
 }
 
 export interface AlertPendingNotification {

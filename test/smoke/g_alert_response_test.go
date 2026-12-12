@@ -20,6 +20,7 @@ import (
 	"github.com/target/goalert/notification/twilio"
 	"github.com/target/goalert/productaudit"
 	"github.com/target/goalert/test/smoke/harness"
+	"github.com/target/goalert/util/timeutil"
 )
 
 func TestGAlertStageAndContactResponseVersions(t *testing.T) {
@@ -95,6 +96,92 @@ func TestGAlertConcurrentNotificationResponse(t *testing.T) {
 	var count int
 	require.NoError(t, h.App().DB().QueryRow(`SELECT count(*) FROM alert_logs WHERE alert_id=198 AND event='acknowledged'`).Scan(&count))
 	require.Equal(t, 1, count)
+}
+
+func TestGAlertScheduleHandoffRetainsResponse(t *testing.T) {
+	fixture := multiAckSQL + `
+		DELETE FROM alerts WHERE id = 198;
+		DELETE FROM user_notification_rules WHERE delay_minutes <> 0;
+		DELETE FROM escalation_policy_actions;
+		UPDATE escalation_policy_steps SET delay = 180, multi_ack = false;
+		INSERT INTO schedules(id, name, time_zone, organization_id)
+		VALUES ({{uuid "schedule"}}, 'Shift handoff', 'Etc/UTC', {{smokeOrganizationID}});
+		INSERT INTO schedule_rules(schedule_id, tgt_user_id, start_time, end_time)
+		VALUES ({{uuid "schedule"}}, {{uuid "u1"}}, '00:00:00', '12:00:00'),
+		       ({{uuid "schedule"}}, {{uuid "u2"}}, '12:00:00', '00:00:00');
+		INSERT INTO escalation_policy_actions(escalation_policy_step_id, schedule_id)
+		VALUES ({{uuid "esid"}}, {{uuid "schedule"}});
+	`
+	h := harness.NewHarness(t, fixture, "")
+	defer h.Close()
+	h.FastForwardToTime(timeutil.NewClock(11, 0), "Etc/UTC")
+	h.Trigger()
+	onCall := func(user string) {
+		t.Helper()
+		users, err := h.App().OnCallStore.OnCallUsersBySchedule(staffingContext(t), h.UUID("schedule"))
+		require.NoError(t, err)
+		require.Len(t, users, 1)
+		require.Equal(t, h.UUID(user), users[0].ID)
+	}
+	onCall("u1")
+	a := h.CreateAlert(h.UUID("sid"), "handoff")
+	first := h.Twilio(t).Device(h.Phone("1")).ExpectSMS("handoff", "to ack")
+	var original, current uuid.UUID
+	db := h.App().DB()
+	require.NoError(t, db.QueryRow(`SELECT stage_entry_id FROM escalation_policy_state WHERE alert_id=$1`, a.ID()).Scan(&original))
+	h.FastForward(65 * time.Minute)
+	h.Trigger()
+	onCall("u2")
+	require.NoError(t, db.QueryRow(`SELECT stage_entry_id FROM escalation_policy_state WHERE alert_id=$1`, a.ID()).Scan(&current))
+	require.Equal(t, original, current)
+	first.ThenReply(notificationReply(t, first, 1)).ThenExpect("Response applied to 1 of 1 notified alerts")
+	multiAckStatus(t, h, a.ID(), "active")
+}
+
+func TestGAlertDeliveryReceiptOrder(t *testing.T) {
+	fixture := multiAckSQL + `
+		DELETE FROM user_notification_rules WHERE user_id={{uuid "u2"}} OR delay_minutes <> 0;
+	`
+	h := harness.NewHarness(t, fixture, "")
+	defer h.Close()
+	sms := h.Twilio(t).Device(h.Phone("1")).ExpectSMS("testing")
+	var notificationID, attemptID uuid.UUID
+	var acceptedAt time.Time
+	db := h.App().DB()
+	require.Eventually(t, func() bool {
+		err := db.QueryRow(`
+			SELECT n.id, d.id, n.first_accepted_at FROM logical_alert_notifications n
+			JOIN alert_notification_delivery_attempts d ON d.notification_id = n.id
+			WHERE d.status = 'accepted' AND n.first_accepted_at IS NOT NULL`).Scan(&notificationID, &attemptID, &acceptedAt)
+		return err == nil
+	}, 5*time.Second, 25*time.Millisecond)
+
+	ctx := h.Config().Context(t.Context())
+	reordered := notification.DeliveryReceipt{
+		Provider: twilio.DestTypeTwilioSMS, Account: h.Config().Twilio.AccountSID,
+		Recipient: h.Phone("1"), Route: sms.From(), AttemptID: attemptID,
+		ExternalID: sms.(interface{ ID() string }).ID(), Accepted: false,
+	}
+	// Replay an earlier failed delivery result after the real simulated
+	// provider acceptance. Neither it nor duplicate acceptance may create
+	// another delivery event or invalidate response authority.
+	require.NoError(t, h.App().Engine.ConfirmDelivery(ctx, reordered))
+	reordered.Accepted = true
+	require.NoError(t, h.App().Engine.ConfirmDelivery(ctx, reordered))
+	require.NoError(t, h.App().Engine.ConfirmDelivery(ctx, reordered))
+	var state string
+	var after time.Time
+	var events int
+	require.NoError(t, db.QueryRow(`
+		SELECT d.status, n.first_accepted_at,
+		(SELECT count(*) FROM alert_logs WHERE alert_id=198 AND event='notification_sent')
+		FROM logical_alert_notifications n JOIN alert_notification_delivery_attempts d ON d.notification_id=n.id
+		WHERE n.id=$1 AND d.id=$2`, notificationID, attemptID).Scan(&state, &after, &events))
+	require.Equal(t, acceptedAt, after)
+	require.Equal(t, "accepted", state)
+	require.Equal(t, 1, events)
+	sms.ThenReply(notificationReply(t, sms, 1)).ThenExpect("Response applied to 1 of 1 notified alerts")
+	multiAckStatus(t, h, 198, "active")
 }
 
 func TestGAlertNotificationResponseCommitUnknown(t *testing.T) {

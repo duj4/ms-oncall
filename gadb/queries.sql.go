@@ -4147,20 +4147,28 @@ func (q *Queries) NfyManyMessageStatus(ctx context.Context, dollar_1 []uuid.UUID
 }
 
 const nfyOriginalMessageStatus = `-- name: NfyOriginalMessageStatus :one
+WITH matching_messages AS (
+    SELECT msg.id FROM outgoing_messages msg
+    WHERE msg.message_type = 'alert_notification' AND msg.alert_id = $1
+    UNION
+    SELECT n.id
+    FROM logical_alert_notification_members member
+    JOIN logical_alert_notifications n ON n.id = member.notification_id
+    WHERE member.alert_id = $1 AND NOT n.is_bundle AND n.contact_method_id = $2
+)
 SELECT
     om.alert_id, om.alert_log_id, om.channel_id, om.contact_method_id, om.contact_response_version, om.created_at, om.cycle_id, om.escalation_policy_id, om.fired_at, om.id, om.last_status, om.last_status_at, om.membership_response_version, om.message_type, om.next_retry_at, om.notification_stage_path_id, om.provider_msg_id, om.provider_seq, om.response_bundle_organization_id, om.retry_count, om.schedule_id, om.sending_deadline, om.sent_at, om.service_id, om.src_value, om.stage_entry_id, om.status_alert_ids, om.status_details, om.user_id, om.user_verification_code_id,
     cm.dest AS cm_dest,
     ch.dest AS ch_dest
 FROM
     outgoing_messages om
+    JOIN matching_messages matching ON matching.id = om.id
     LEFT JOIN notification_channels ch ON om.channel_id = ch.id
     LEFT JOIN user_contact_methods cm ON om.contact_method_id = cm.id
 WHERE
-    message_type = 'alert_notification'
-    AND alert_id = $1
-    AND sent_at IS NOT NULL
-    AND (contact_method_id = $2
-        OR (channel_id = $3 AND EXISTS (
+    om.sent_at IS NOT NULL
+    AND (om.contact_method_id = $2
+        OR (om.channel_id = $3 AND EXISTS (
             SELECT 1
             FROM alerts a
             JOIN services svc ON svc.id = a.service_id AND svc.id = om.service_id
@@ -4168,7 +4176,7 @@ WHERE
             WHERE a.id = om.alert_id
         )))
 ORDER BY
-    sent_at
+    om.sent_at
 LIMIT 1
 `
 

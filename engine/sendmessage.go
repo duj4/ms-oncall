@@ -41,11 +41,9 @@ func (p *Engine) sendMessage(ctx context.Context, msg *message.Message) (*notifi
 	}
 
 	var notifMsg notification.Message
-	var isFirstAlertMessage bool
 	switch msg.Type {
 	case notification.MessageTypeAlertBundle:
 		if responsive {
-			notifMsg = notification.AlertBundle{Base: msg.Base()}
 			break
 		}
 		name, count, err := p.a.ServiceInfo(ctx, msg.ServiceID)
@@ -69,38 +67,11 @@ func (p *Engine) sendMessage(ctx context.Context, msg *message.Message) (*notifi
 			Count:       count,
 		}
 	case notification.MessageTypeAlert:
-		name, _, err := p.a.ServiceInfo(ctx, msg.ServiceID)
+		alert, err := p.alertNotification(ctx, msg, msg.AlertID, msg.ServiceID)
 		if err != nil {
-			return nil, errors.Wrap(err, "lookup service info")
+			return nil, err
 		}
-		a, err := p.a.FindOne(ctx, msg.AlertID)
-		if err != nil {
-			return nil, errors.Wrap(err, "lookup alert")
-		}
-		stat, err := p.cfg.NotificationStore.OriginalMessageStatus(ctx, msg.AlertID, msg.DestID)
-		if err != nil {
-			return nil, fmt.Errorf("lookup original message: %w", err)
-		}
-		if stat != nil && stat.ID == msg.ID {
-			// set to nil if it's the current message
-			stat = nil
-		}
-		meta, err := p.a.Metadata(ctx, p.b.db, msg.AlertID)
-		if err != nil {
-			return nil, errors.Wrap(err, "lookup alert metadata")
-		}
-		notifMsg = notification.Alert{
-			Base:        msg.Base(),
-			AlertID:     msg.AlertID,
-			Summary:     a.Summary,
-			Details:     a.Details,
-			ServiceID:   a.ServiceID,
-			ServiceName: name,
-			Meta:        meta,
-
-			OriginalStatus: stat,
-		}
-		isFirstAlertMessage = stat == nil
+		notifMsg = alert
 	case notification.MessageTypeAlertStatus:
 		e, err := p.cfg.AlertLogStore.FindOne(ctx, msg.AlertLogID)
 		if err != nil {
@@ -217,9 +188,16 @@ func (p *Engine) sendMessage(ctx context.Context, msg *message.Message) (*notifi
 		} else if err != nil {
 			return nil, recipientAuthorityError{cause: err}
 		}
-		if bundle, ok := notifMsg.(notification.AlertBundle); ok {
-			bundle.Count = delivery.count
-			notifMsg = bundle
+		if msg.Type == notification.MessageTypeAlertBundle {
+			if delivery.isBundle {
+				notifMsg = notification.AlertBundle{Base: msg.Base(), Count: delivery.count}
+			} else {
+				alert, err := p.alertNotification(ctx, msg, int(delivery.single.alertID), delivery.single.service.String())
+				if err != nil {
+					return nil, err
+				}
+				notifMsg = alert
+			}
 		}
 		ctx = notification.AlertDeliveryContext(ctx, delivery.AlertDelivery)
 	}
@@ -259,15 +237,47 @@ func (p *Engine) sendMessage(ctx context.Context, msg *message.Message) (*notifi
 		}
 	}
 
-	if isFirstAlertMessage && res.State.IsOK() {
-		_, err = p.b.trackStatus.ExecContext(ctx, msg.DestID.NCID, msg.DestID.CMID, msg.AlertID)
+	if alert, ok := notifMsg.(notification.Alert); ok && alert.OriginalStatus == nil && res.State.IsOK() {
+		_, err = p.b.trackStatus.ExecContext(ctx, msg.DestID.NCID, msg.DestID.CMID, alert.AlertID)
 		if err != nil {
 			// non-fatal, but log because it means status updates will not work for that alert/dest.
-			log.Log(ctx, trackStatusUpdateError(msg, err))
+			log.Log(ctx, trackStatusUpdateError(msg, alert.AlertID, err))
 		}
 	}
 
 	return res, nil
+}
+
+func (p *Engine) alertNotification(ctx context.Context, msg *message.Message, alertID int, serviceID string) (notification.Alert, error) {
+	name, _, err := p.a.ServiceInfo(ctx, serviceID)
+	if err != nil {
+		return notification.Alert{}, errors.Wrap(err, "lookup service info")
+	}
+	a, err := p.a.FindOne(ctx, alertID)
+	if err != nil {
+		return notification.Alert{}, errors.Wrap(err, "lookup alert")
+	}
+	stat, err := p.cfg.NotificationStore.OriginalMessageStatus(ctx, alertID, msg.DestID)
+	if err != nil {
+		return notification.Alert{}, fmt.Errorf("lookup original message: %w", err)
+	}
+	if stat != nil && stat.ID == msg.ID {
+		stat = nil
+	}
+	meta, err := p.a.Metadata(ctx, p.b.db, alertID)
+	if err != nil {
+		return notification.Alert{}, errors.Wrap(err, "lookup alert metadata")
+	}
+	return notification.Alert{
+		Base:           msg.Base(),
+		AlertID:        alertID,
+		Summary:        a.Summary,
+		Details:        a.Details,
+		ServiceID:      a.ServiceID,
+		ServiceName:    name,
+		Meta:           meta,
+		OriginalStatus: stat,
+	}, nil
 }
 
 func safeDestinationReference(msg *message.Message) string {
@@ -281,6 +291,6 @@ func missingOriginalNotificationError(msg *message.Message) error {
 	return fmt.Errorf("could not find original notification for alert %d to %s", msg.AlertID, safeDestinationReference(msg))
 }
 
-func trackStatusUpdateError(msg *message.Message, err error) error {
-	return fmt.Errorf("track status updates for alert #%d for %s: %w", msg.AlertID, safeDestinationReference(msg), err)
+func trackStatusUpdateError(msg *message.Message, alertID int, err error) error {
+	return fmt.Errorf("track status updates for alert #%d for %s: %w", alertID, safeDestinationReference(msg), err)
 }

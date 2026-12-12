@@ -73,6 +73,7 @@ type AlertNotificationEvidence struct {
 	Members             []AlertNotificationMember          `json:"members"`
 	DeliveryAttempts    []AlertNotificationDeliveryAttempt `json:"deliveryAttempts"`
 	Responses           []AlertNotificationResponse        `json:"responses"`
+	StatusHistory       []AlertNotificationStatusEvent     `json:"statusHistory"`
 }
 
 type AlertNotificationMember struct {
@@ -86,6 +87,11 @@ type AlertNotificationResponse struct {
 	Action            string    `json:"action"`
 	Outcome           string    `json:"outcome"`
 	RecordedAt        time.Time `json:"recordedAt"`
+}
+
+type AlertNotificationStatusEvent struct {
+	Status    string    `json:"status"`
+	Timestamp time.Time `json:"timestamp"`
 }
 
 type AlertPendingNotification struct {

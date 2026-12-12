@@ -31,7 +31,9 @@ type notificationMember struct {
 
 type alertDelivery struct {
 	nfymsg.AlertDelivery
-	count int
+	count    int
+	isBundle bool
+	single   notificationMember
 }
 
 func responsiveAlert(msg *message.Message) bool {
@@ -113,9 +115,9 @@ func (p *Engine) prepareAlertDelivery(ctx context.Context, msg *message.Message)
 		return delivery, err
 	}
 
-	isBundle := msg.Type == notification.MessageTypeAlertBundle
+	queuedBundle := msg.Type == notification.MessageTypeAlertBundle
 	var unbundled int64
-	if isBundle {
+	if queuedBundle {
 		result, err := tx.ExecContext(ctx, relatedAlertMessages+`
 			UPDATE outgoing_messages m
 			SET last_status = 'pending', status_details = '', next_retry_at = NULL
@@ -159,7 +161,7 @@ func (p *Engine) prepareAlertDelivery(ctx context.Context, msg *message.Message)
 		  AND public.notification_stage_path_is_current(m.notification_stage_path_id)
 		  AND e.stage_entry_id = m.stage_entry_id AND e.escalation_policy_step_id IS NOT NULL
 		ORDER BY a.id`
-	members, err := queryNotificationMembers(ctx, tx, eligible, id, org, userID, cmID, membership, cmVersion, isBundle)
+	members, err := queryNotificationMembers(ctx, tx, eligible, id, org, userID, cmID, membership, cmVersion, queuedBundle)
 	if err != nil {
 		return delivery, err
 	}
@@ -168,10 +170,10 @@ func (p *Engine) prepareAlertDelivery(ctx context.Context, msg *message.Message)
 	var nonce string
 	var originalCount int
 	err = tx.QueryRowContext(ctx, `
-		SELECT reply_number, reply_nonce, original_member_count FROM logical_alert_notifications
+		SELECT reply_number, reply_nonce, original_member_count, is_bundle FROM logical_alert_notifications
 		WHERE id = $1 AND organization_id = $2 AND user_id = $3 AND contact_method_id = $4
 		   AND membership_response_version = $5 AND contact_response_version = $6 AND provider = $7
-		FOR UPDATE`, id, org, userID, cmID, membership, cmVersion, msg.Dest.Type).Scan(&number, &nonce, &originalCount)
+		FOR UPDATE`, id, org, userID, cmID, membership, cmVersion, msg.Dest.Type).Scan(&number, &nonce, &originalCount, &delivery.isBundle)
 	switch {
 	case err == nil:
 		frozen, err := queryNotificationMembers(ctx, tx, selectNotificationMembers, id)
@@ -204,6 +206,9 @@ func (p *Engine) prepareAlertDelivery(ctx context.Context, msg *message.Message)
 			return delivery, err
 		}
 		nonce = fmt.Sprintf("%010d", value.Int64())
+		// The queue type describes the delivery intents. Only the first seal
+		// decides the response contract from the distinct, eligible Alerts.
+		delivery.isBundle = len(members) > 1
 		err = tx.QueryRowContext(ctx, `
 			INSERT INTO logical_alert_notifications
 				(id, organization_id, user_id, contact_method_id, membership_response_version,
@@ -211,7 +216,7 @@ func (p *Engine) prepareAlertDelivery(ctx context.Context, msg *message.Message)
 			VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)
 			ON CONFLICT (id) DO NOTHING RETURNING reply_number`,
 			id, org, userID, cmID, membership, cmVersion, msg.Dest.Type, nonce, len(members),
-			msg.Type == notification.MessageTypeAlertBundle).Scan(&number)
+			delivery.isBundle).Scan(&number)
 		if errors.Is(err, sql.ErrNoRows) {
 			return delivery, notification.ErrResponseUnavailable
 		}
@@ -233,6 +238,9 @@ func (p *Engine) prepareAlertDelivery(ctx context.Context, msg *message.Message)
 	delivery.AttemptID = uuid.New()
 	delivery.Reference = strconv.FormatInt(number, 10) + nonce
 	delivery.count = len(members)
+	if !delivery.isBundle {
+		delivery.single = members[0]
+	}
 	_, err = tx.ExecContext(ctx, `
 		INSERT INTO alert_notification_delivery_attempts (id, notification_id, provider_account_digest, recipient_digest)
 		VALUES ($1,$2,$3,$4)`, delivery.AttemptID, id, responseDigest(msg.Dest.Type, account),

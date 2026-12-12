@@ -12,6 +12,8 @@ import toTitleCase from '../../util/toTitleCase'
 import { useMessageLogsParams } from './util'
 import ListPageControls from '../../lists/ListPageControls'
 import FlatList, { FlatListListItem } from '../../lists/FlatList'
+import { useOrganizationManagement } from '../../main/OrganizationManagement'
+import { GenericError } from '../../error-pages'
 
 const query = gql`
   query messageLogsQuery($input: MessageLogSearchOptions) {
@@ -59,7 +61,7 @@ const useStyles = makeStyles((theme: Theme) => ({
 
 const context = { suspense: false }
 
-export default function AdminMessageLogsLayout(): React.JSX.Element {
+function AdminMessageLogs(): React.JSX.Element {
   const classes = useStyles()
   const [selectedLog, setSelectedLog] = useState<DebugMessage | null>(null)
 
@@ -171,4 +173,14 @@ export default function AdminMessageLogsLayout(): React.JSX.Element {
       </Grid>
     </React.Fragment>
   )
+}
+
+export default function AdminMessageLogsLayout(): React.JSX.Element {
+  const scope = useOrganizationManagement()
+  if (!scope?.identity.isPlatformAdmin) {
+    return (
+      <GenericError error='PlatformAdmin authority is required for message diagnostics.' />
+    )
+  }
+  return <AdminMessageLogs />
 }

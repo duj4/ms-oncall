@@ -50,15 +50,17 @@ func TestTwilioSMSReplyLimit(t *testing.T) {
 
 	// only expect 5 replies before we hit the limit
 	for i := 0; i < 5; i++ {
-		d1.ExpectSMS("sorry")
+		d1.ExpectSMS("reference from the notification")
 	}
 
-	h.CreateAlert(h.UUID("sid"), "test1")
-	sms := d1.ExpectSMS("test1", "1c", "1a")
+	a := h.CreateAlert(h.UUID("sid"), "test1")
+	sms := d1.ExpectSMS("test1", "to ack", "to close", "to escalate")
 	sms.ThenReply(notificationReply(t, sms, 1)).
-		ThenExpect("Acknowledged", "#1")
+		ThenExpect("Response applied to 1 of 1 notified alerts.")
+	multiAckStatus(t, h, a.ID(), "active")
 
-		// should reset after ack
-	d1.SendSMS("nonsense")
-	d1.ExpectSMS("sorry")
+	// A different passive reply proves the successful action reset the limiter.
+	d1.SendSMS("1 00000000000")
+	d1.ExpectSMS("Response unavailable")
+	multiAckStatus(t, h, a.ID(), "active")
 }

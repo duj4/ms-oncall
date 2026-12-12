@@ -1,12 +1,16 @@
 package smoke
 
 import (
+	"context"
 	"fmt"
 	"regexp"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/target/goalert/notification"
+	"github.com/target/goalert/notification/twilio"
 	"github.com/target/goalert/test/smoke/harness"
 )
 
@@ -78,6 +82,13 @@ func TestMessageBundle_SMS(t *testing.T) {
 	require.NoError(t, h.App().DB().QueryRowContext(t.Context(), `
 		SELECT count(*) FROM alert_notification_response_results WHERE action='close' AND outcome='ineligible'`).Scan(&count))
 	require.Equal(t, 1, count)
+	// Even with no remaining actionable members, this previously sent bundle
+	// retains its original action contract.
+	bundle.ThenReply(notificationReply(t, bundle, 3)).ThenExpect("Response unavailable.")
+	var bundleContract bool
+	require.NoError(t, h.App().DB().QueryRow(`
+		SELECT is_bundle FROM logical_alert_notifications WHERE original_member_count=4`).Scan(&bundleContract))
+	require.True(t, bundleContract)
 	var logicalID string
 	require.NoError(t, h.App().DB().QueryRow(`
 		SELECT id FROM logical_alert_notifications WHERE original_member_count=4`).Scan(&logicalID))
@@ -94,6 +105,55 @@ func TestMessageBundle_SMS(t *testing.T) {
 	require.NotEmpty(t, member.Errors)
 	multiAckStatus(t, h, late.ID(), "triggered")
 	d1.ExpectSMS("later alert")
+
+	// Hold a legal member deletion open while a response replay reaches its
+	// Alert/Service locks. The replay must re-read the surviving membership.
+	db := h.App().DB()
+	ctx, cancel := context.WithTimeout(h.Config().Context(t.Context()), 5*time.Second)
+	defer cancel()
+	tx, err := db.BeginTx(ctx, nil)
+	require.NoError(t, err)
+	defer func() { _ = tx.Rollback() }()
+	var backendPID int
+	require.NoError(t, tx.QueryRowContext(ctx, `SELECT pg_backend_pid()`).Scan(&backendPID))
+	deleted, err := tx.ExecContext(ctx, `DELETE FROM alerts WHERE id = 1 AND status = 'closed'`)
+	require.NoError(t, err)
+	n, err := deleted.RowsAffected()
+	require.NoError(t, err)
+	require.EqualValues(t, 1, n)
+
+	reference := notificationReference.FindStringSubmatch(bundle.Body())
+	require.Len(t, reference, 2)
+	type replayResult struct {
+		outcome notification.ResponseOutcome
+		err     error
+	}
+	done := make(chan replayResult, 1)
+	go func() {
+		outcome, err := h.App().Engine.Receive(ctx, notification.Response{
+			Provider: twilio.DestTypeTwilioSMS, Account: h.Config().Twilio.AccountSID,
+			Recipient: h.Phone("1"), Route: bundle.From(), Reference: reference[1],
+			Action: notification.ResultAcknowledge,
+		})
+		done <- replayResult{outcome: outcome, err: err}
+	}()
+	require.Eventually(t, func() bool {
+		var waiting bool
+		err := db.QueryRowContext(ctx, `SELECT EXISTS (
+			SELECT FROM pg_stat_activity WHERE datname = current_database()
+			AND query LIKE '%Alert_LockManyAlertServices%' AND $1 = ANY(pg_blocking_pids(pid))
+		)`, backendPID).Scan(&waiting)
+		return err == nil && waiting
+	}, 4*time.Second, 20*time.Millisecond)
+	require.NoError(t, tx.Commit())
+	result := <-done
+	require.NoError(t, result.err)
+	require.Equal(t, notification.ResponseOutcome{Applied: 3, Total: 4}, result.outcome)
+	afterDeletion := h.GraphQLQuery2(evidenceQuery)
+	require.Empty(t, afterDeletion.Errors)
+	require.Contains(t, string(afterDeletion.Data), `"originalMemberCount":4`)
+	require.NotContains(t, string(afterDeletion.Data), `"alertID":1,`)
+	multiAckStatus(t, h, late.ID(), "triggered")
 }
 
 var notificationReference = regexp.MustCompile(`Reply '1 ([0-9]{11,29})'`)

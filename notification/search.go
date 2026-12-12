@@ -98,7 +98,17 @@ var searchTemplate = template.Must(template.New("search").Funcs(search.Helpers()
 		count(*)
 	{{else}}
 	SELECT
-		om.id, om.created_at, om.last_status_at, om.message_type, om.last_status, om.status_details,
+		om.id, om.created_at, om.last_status_at,
+		{{if .IncludeAlertEvidence}}
+			CASE
+				WHEN n.is_bundle THEN 'alert_notification_bundle'
+				WHEN n.id IS NOT NULL THEN 'alert_notification'
+				ELSE om.message_type
+			END,
+		{{else}}
+			om.message_type,
+		{{end}}
+		om.last_status, om.status_details,
 		{{if .IncludeAlertEvidence}}
 			CASE WHEN om.response_bundle_organization_id IS NULL AND n.id IS NULL THEN om.src_value END,
 			om.alert_id,
