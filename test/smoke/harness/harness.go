@@ -15,6 +15,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"text/template"
 	"time"
@@ -161,6 +162,7 @@ type Harness struct {
 	phoneCCG, uuidG, emailG *DataGen
 	t                       *testing.T
 	closing                 bool
+	phase                   atomic.Uint32
 
 	appPool *pgxpool.Pool
 
@@ -442,6 +444,7 @@ func (h *Harness) StartWithAppCfgHook(fn func(*app.Config)) {
 	h.logsDone = make(chan struct{})
 
 	appCfg.LegacyLogger.EnableJSON()
+	appCfg.LegacyLogger.Logrus().AddHook(&backendObserver{h: h})
 	appCfg.LegacyLogger.SetOutput(w)
 
 	go h.watchBackendLogs(r)
@@ -468,6 +471,7 @@ func (h *Harness) startBackend(ctx context.Context, cfg app.Config, pool *pgxpoo
 	if privateDB != nil && (cfg.DBURL != h.dbURL || cfg.DBURLNext != "") {
 		requireDBNoError(h.t, pgtest.ErrTarget, "admit application database")
 	}
+	h.phase.Store(starting)
 	backend, err := app.NewApp(ctx, cfg, pool)
 	requireDBNoError(h.t, err, "construct backend")
 	h.backend = backend
@@ -488,6 +492,7 @@ func (h *Harness) startBackend(ctx context.Context, cfg app.Config, pool *pgxpoo
 	if addr := backend.SMTPAddr(); addr != "" {
 		h.t.Logf("harness loopback application SMTP %s", addr)
 	}
+	h.phase.Store(running)
 	h.started = true
 }
 
@@ -804,6 +809,7 @@ func (h *Harness) Close() {
 	defer h.closeResources()
 
 	if primaryPanic == nil && h.started && !h.t.Failed() {
+		h.phase.Store(checking)
 		h.tw.WaitAndAssert(h.t)
 		h.email.WaitAndAssert()
 	}

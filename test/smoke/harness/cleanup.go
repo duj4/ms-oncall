@@ -177,6 +177,7 @@ func (h *Harness) closeResources() {
 		defer h.cleanupPhase(budget.drop, cleanupStep{"drop database", drop})
 
 		h.stopBackend(budget.application)
+		h.phase.Store(releasing)
 		if h.cancelWork != nil {
 			h.cancelWork()
 		}
@@ -196,6 +197,7 @@ func (h *Harness) closeResources() {
 }
 
 func (h *Harness) stopBackend(budget time.Duration) bool {
+	h.phase.Store(stopping)
 	h.t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), budget)
 	defer cancel()

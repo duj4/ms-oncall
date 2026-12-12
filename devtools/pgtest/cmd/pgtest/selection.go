@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"regexp"
 	"slices"
 	"strings"
@@ -20,6 +21,12 @@ type suiteSpec struct {
 	tests            map[string][]string
 	variableSubtests bool
 	listTests        bool
+	wholePackage     bool
+}
+
+func (s suiteSpec) allowsDynamicChildren(top string) bool {
+	_, fixed := s.tests[top]
+	return s.variableSubtests && (!s.listTests || !fixed)
 }
 
 // Each entry specifies a reviewed top-level test and its exact subtests.
@@ -142,7 +149,23 @@ var suites = map[string]suiteSpec{
 		"TestServiceIntegrationKeyLifecycleHTTP":    nil,
 		"TestIntegrationKeyDeleteAuditHTTPIdentity": {"org_admin", "platform_admin", "multiple_orgs", "default_pa"},
 	}},
-	"harness": {target: "./test/smoke/harness", tests: map[string][]string{
+	"usersessioncompat": {target: "./test/usersessioncompat", wholePackage: true, tests: map[string][]string{
+		"TestUserSessionCompatAuditFailureAtomicity": {"header", "detail", "commit", "end_other"},
+		"TestUserSessionCompatAuthorityFailClosed":   nil,
+		"TestUserSessionCompatMixedAndMalformed": {
+			"user", "service", "escalationPolicy", "schedule", "rotation", "contactMethod",
+			"notificationRule", "integrationKey", "userOverride", "calendarSubscription", "heartbeatMonitor",
+			"malformed-id", "empty-id", "null-id", "missing-variable", "null-selector", "missing-type",
+			"unsupported", "unknown-mixed",
+		},
+		"TestUserSessionCompatNonCredentialIdentityAndDiagnostics": nil,
+		"TestUserSessionCompatSignedAuthorityMatrix": {
+			"om_om", "oa_oa", "pam_b", "paa_om", "pd0_b", "pd0_pd0", "om_b", "oa_b", "ba_om", "od_b",
+			"om_batch_duplicates_missing", "pam_batch_duplicates_missing",
+		},
+		"TestUserSessionCompatUIContract": nil,
+	}},
+	"harness": {target: "./test/smoke/harness", wholePackage: true, tests: map[string][]string{
 		"TestBackendLogDrainAfterMalformedInput": nil,
 		"TestDBCredentialDiagnostics": {
 			"PostgreSQL_SQLSTATE",
@@ -207,6 +230,7 @@ var suites = map[string]suiteSpec{
 			"watch-invalid-code",
 			"watch-invalid-entry",
 			"watch-invalid-json",
+			"watch-observer",
 			"watch-sql",
 			"watch-structured",
 			"watch-unknown",
@@ -259,6 +283,7 @@ var suites = map[string]suiteSpec{
 			"graphql-transport",
 			"mailpit-no-headers",
 			"mailpit-stalled-body",
+			"sink-evidence",
 			"smtp-error",
 			"twilio-sms",
 			"twilio-sms-error",
@@ -293,6 +318,21 @@ var suites = map[string]suiteSpec{
 }
 
 var exactTestName = regexp.MustCompile("^Test[A-Za-z0-9_]+$")
+
+// A suite owning a package must also detect new, unregistered top-level
+// tests. Other manifests intentionally select only a subset of a package.
+func (spec suiteSpec) listing(pattern string, expected []string) (string, []string) {
+	if spec.wholePackage {
+		return "^Test", slices.Sorted(maps.Keys(spec.tests))
+	}
+	var names []string
+	for _, name := range expected {
+		if !strings.Contains(name, "/") {
+			names = append(names, name)
+		}
+	}
+	return pattern, names
+}
 
 func resolveSelection(suite, selection string) (target, pattern string, expected []string, err error) {
 	spec, ok := suites[suite]
@@ -451,10 +491,11 @@ func parseTestResults(raw []byte, packageName string, report *receipt) error {
 			add(fmt.Sprintf("test event before package start at line %d", line))
 		}
 		_, expected := report.TestEvents[event.Test]
-		if !expected && suites[report.Suite].variableSubtests && event.Action == "run" {
+		if !expected && event.Action == "run" {
 			top, _, descendant := strings.Cut(event.Test, "/")
 			_, selected := report.TestEvents[top]
-			if descendant && selected && (states[top] == testRunning || states[top] == testResumed) {
+			if descendant && selected && suites[report.Suite].allowsDynamicChildren(top) &&
+				(states[top] == testRunning || states[top] == testResumed) {
 				report.TestEvents[event.Test] = "NOT RUN"
 				expected = true
 			}
@@ -482,7 +523,13 @@ func parseTestResults(raw []byte, packageName string, report *receipt) error {
 				add(fmt.Sprintf("duplicate test start at line %d", line))
 				continue
 			}
+			if top, child, nested := strings.Cut(event.Test, "/"); nested {
+				if child == "" || (states[top] != testRunning && states[top] != testResumed) {
+					add(fmt.Sprintf("subtest outside active selection at line %d", line))
+				}
+			}
 			states[event.Test] = testRunning
+			report.TestEvents[event.Test] = "INCOMPLETE"
 		case "pause":
 			if state != testRunning {
 				add(fmt.Sprintf("unexpected test pause at line %d", line))
@@ -500,6 +547,9 @@ func parseTestResults(raw []byte, packageName string, report *receipt) error {
 			if state != testRunning && state != testResumed {
 				add(fmt.Sprintf("unexpected test completion at line %d", line))
 				continue
+			}
+			if top, _, nested := strings.Cut(event.Test, "/"); nested && states[top] != testRunning && states[top] != testResumed {
+				add(fmt.Sprintf("subtest completed outside active selection at line %d", line))
 			}
 			states[event.Test] = testCompleted
 			report.TestEvents[event.Test] = strings.ToUpper(event.Action)

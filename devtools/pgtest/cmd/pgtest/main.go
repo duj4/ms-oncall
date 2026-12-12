@@ -58,6 +58,10 @@ type receipt struct {
 	TestProcessesGone bool                      "json:\"test_process_group_gone\""
 	TestExitCode      *int                      "json:\"test_exit_code\""
 	TestEvents        map[string]string         "json:\"test_events\""
+	TopLevel          map[string]int            "json:\"top_level\""
+	Subtests          map[string]int            "json:\"subtests\""
+	Execution         string                    "json:\"execution\""
+	Cleanup           string                    "json:\"cleanup\""
 	PackageResult     string                    "json:\"package_result\""
 	UnexpectedTests   []string                  "json:\"unexpected_tests,omitempty\""
 	UnexpectedResults map[string]string         "json:\"unexpected_results,omitempty\""
@@ -108,6 +112,7 @@ func main() {
 }
 
 func finalizeReceipt(report *receipt, runErr error, deliver func(*receipt) error) error {
+	runErr = errors.Join(runErr, report.reconcile())
 	if runErr == nil {
 		report.Status = "PASS"
 	} else {
@@ -213,23 +218,8 @@ func run(ctx context.Context, opts options, report *receipt) (runErr error) {
 	// the directory whose process and cleanup state the Runner controls.
 	env = append(env, "TMPDIR="+toolTmp)
 
-	if suites[opts.suite].listTests {
-		listCtx, cancelList := context.WithTimeout(ctx, opts.timeout)
-		listed, err := runTool(listCtx, env, report, "list_tests", "go", "test", "-buildvcs=false", "-list", pattern, target)
-		cancelList()
-		if err != nil {
-			return errors.New("could not list Go tests before private cluster startup")
-		}
-		var names []string
-		for line := range strings.SplitSeq(string(listed), "\n") {
-			if exactTestName.MatchString(line) {
-				names = append(names, line)
-			}
-		}
-		slices.Sort(names)
-		if !slices.Equal(expected, names) {
-			return errors.New("requested Go tests do not match the package listing")
-		}
+	if err := verifyListing(ctx, opts, env, report, target, pattern); err != nil {
+		return err
 	}
 
 	setup, cancel := context.WithTimeout(ctx, 45*time.Second)
@@ -293,12 +283,35 @@ func run(ctx context.Context, opts options, report *receipt) (runErr error) {
 	return testErr
 }
 
-func cleanupWork(work string, report *receipt) error {
-	for _, process := range report.Processes {
-		if process.Started && (!process.GroupGone || !process.OutputComplete || process.ExitCode == nil) {
-			report.RetainedWork = work
-			return errors.New("task process exit or output closure could not be verified")
+func verifyListing(ctx context.Context, opts options, env []string, report *receipt, target, pattern string) error {
+	filter, want := suites[opts.suite].listing(pattern, report.ExpectedTests)
+	listCtx, cancelList := context.WithTimeout(ctx, opts.timeout)
+	args := []string{"test", "-buildvcs=false", "-list", filter}
+	if opts.race {
+		args = append(args, "-race")
+	}
+	listed, err := runTool(listCtx, env, report, "list_tests", "go", append(args, target)...)
+	cancelList()
+	if err != nil {
+		return errors.New("could not list Go tests before private cluster startup")
+	}
+	var names []string
+	for line := range strings.SplitSeq(string(listed), "\n") {
+		if strings.HasPrefix(line, "Test") {
+			names = append(names, line)
 		}
+	}
+	slices.Sort(names)
+	if !slices.Equal(want, names) {
+		return errors.New("requested Go tests do not match the package listing")
+	}
+	return nil
+}
+
+func cleanupWork(work string, report *receipt) error {
+	if !report.processesReaped() {
+		report.RetainedWork = work
+		return errors.New("task process exit or output closure could not be verified")
 	}
 	if report.RetainedWork != "" {
 		return nil
@@ -491,13 +504,16 @@ func databases(ctx context.Context, admission *pgtest.Admission, raw string) (na
 	return pgx.CollectRows(rows, pgx.RowTo[string])
 }
 
-func runTests(ctx context.Context, opts options, target, pattern string, env []string, admission *pgtest.Admission, report *receipt) error {
-	args := []string{"test", "-json", "-buildvcs=false", "-count=1", "-timeout", opts.timeout.String(), "-run", pattern}
-	if opts.race {
+func testCommand(target, pattern, timeout string, race bool) []string {
+	args := []string{"go", "test", "-json", "-buildvcs=false", "-count=1", "-timeout", timeout, "-run", pattern}
+	if race {
 		args = append(args, "-race")
 	}
-	args = append(args, target)
-	report.TestCommand = append([]string{"go"}, args...)
+	return append(args, target)
+}
+
+func runTests(ctx context.Context, opts options, target, pattern string, env []string, admission *pgtest.Admission, report *receipt) error {
+	report.TestCommand = testCommand(target, pattern, opts.timeout.String(), opts.race)
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -509,7 +525,7 @@ func runTests(ctx context.Context, opts options, target, pattern string, env []s
 	if err != nil {
 		return err
 	}
-	process, err := startProcess(env, "go", args...)
+	process, err := startProcess(env, report.TestCommand[0], report.TestCommand[1:]...)
 	if err != nil {
 		return err
 	}

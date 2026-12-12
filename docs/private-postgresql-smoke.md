@@ -38,6 +38,17 @@ business cases. The additional suites `legacy-app`, `executioncontext`,
 `schedule-target-native` name the admitted historical fixture tests. Their
 variable-name subtests must report a successful terminal result.
 
+Use `-suite usersessioncompat -run all` for the signed session compatibility
+package, or select a single case such as `-run TestUserSessionCompatUIContract`.
+Both this suite and `harness` own their entire package. The Runner compares
+the complete top-level listing to the manifest even for a single selection.
+Other suites compare the selected top-level names. Discovery uses the same
+race setting as execution and runs without PostgreSQL settings. The exact
+subtests of fixed suites are checked during execution, including when the
+same test is selected through package discovery. For dynamic tests
+the Runner can verify only observed descendants. An unentered branch has
+no result unless its name is explicitly required by the manifest.
+
 Use `legacy-migration` for older tests in `./migrate` and `legacy-smoke` for
 additional tests in `./test/smoke`. Both require exact top-level names or an
 anchored list of literal top-level names. The Runner verifies these names
@@ -54,6 +65,47 @@ output, process or cleanup error, or receipt delivery failure makes the
 command fail. Go JSON events and diagnostics are forwarded to standard output
 and error respectively after the command is reaped, with a bounded
 forwarding window.
+
+### Interpreting results
+
+`test_events` records selected cases and admitted descendants. A case with no
+start event is `NOT RUN`, including a required child blocked by parent setup.
+A started case without a terminal event is `INCOMPLETE`. The Go `skip` event
+alone produces `SKIP`. All three fail the private run. `top_level` and
+`subtests` count these results separately. Unexpected names are reported
+separately and fail the run. Check the original events to distinguish a
+failed assertion from a parent propagating a child failure.
+
+`execution` covers the selection, process result and Go events. `cleanup`
+covers Runner resources, including the database inventory. Application and
+fixture cleanup failures are Go test failures even when the Runner successfully
+removes the private cluster. Require a zero Runner exit **and** a new receipt
+with `status: PASS`. Keep failed attempts separate from reruns.
+
+Ordinary Go can pass a parent while every database subtest skips. Compare a
+single ordinary run with the corresponding private receipts using jq 1.6 or
+later. For example, after saving the session suite receipt:
+
+```sh
+go test -json -count=1 ./test/usersessioncompat > "$task_root/ordinary.jsonl"
+jq -nr --slurpfile ordinary "$task_root/ordinary.jsonl" \
+  -f devtools/pgtest/coverage.jq "$task_root/sessions.json"
+```
+
+The TSV reports one row per supplied private top-level selection. Supply
+non-overlapping receipts from the same source revision. Compare those names
+with the planned inventory separately. `PASS_WITH_SKIPS` flags an ordinary
+pass with skipped descendants. No ordinary result proves database coverage.
+The report reads both successful and failed runs and its exit code describes
+report generation only. Keep the original receipts, test exit codes and
+logs. Use private storage and sanitized output for retained evidence.
+
+On backend errors the Harness records a local event number, the lifecycle
+phase at emission, the compiled logging site and an allowlisted error class.
+Match the number within the same Harness instance. A callback or background
+job can overlap a test action or shutdown. The phase alone does not identify
+the cause. Projected errors can have class `unknown`. The watcher retains
+its original failure and expectation checks.
 
 ## Connection and cleanup
 
