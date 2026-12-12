@@ -13,6 +13,7 @@ import { useAlerts } from './useAlerts'
 import { useQuery } from 'urql'
 import Spinner from '../../loading/components/Spinner'
 import { AlertSearchOptions } from '../../../schema'
+import { useTargetOrganizationID } from '../../main/OrganizationManagement'
 
 export type AlertMetricsProps = {
   serviceID: string
@@ -27,6 +28,7 @@ const units: Record<string, DateTimeUnit> = {
 export default function AlertMetrics({
   serviceID,
 }: AlertMetricsProps): JSX.Element {
+  const targetOrganizationID = useTargetOrganizationID()
   const now = useMemo(() => DateTime.now(), [])
 
   const [svc] = useQuery({
@@ -43,11 +45,12 @@ export default function AlertMetrics({
 
   const alertOptions: AlertSearchOptions = {
     filterByServiceID: [serviceID],
+    targetOrganizationID,
     filterByStatus: ['StatusClosed'],
     notClosedBefore: since.toISO(),
     closedBefore: until.toISO(),
   }
-  const depKey = `${serviceID}-${since}-${until}`
+  const depKey = `${targetOrganizationID}-${serviceID}-${since}-${until}`
 
   const alertsData = useAlerts(alertOptions, depKey)
   const graphInterval = Interval.fromDateTimes(since, until).toISO()

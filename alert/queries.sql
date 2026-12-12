@@ -18,21 +18,11 @@ SET
     force_escalation = TRUE
 WHERE
     alert_id = $1
+    AND NOT force_escalation
     AND (last_escalation <= $2::timestamptz
         OR last_escalation IS NULL)
 RETURNING
     TRUE;
-
--- name: Alert_AlertHasEPState :one
--- Returns true if the alert has an escalation policy state.
-SELECT
-    EXISTS (
-        SELECT
-            1
-        FROM
-            escalation_policy_state
-        WHERE
-            alert_id = $1) AS has_ep_state;
 
 -- name: Alert_GetAlertFeedback :many
 -- Returns the noise reason for the alert.
@@ -43,28 +33,6 @@ FROM
     alert_feedback
 WHERE
     alert_id = ANY ($1::int[]);
-
--- name: Alert_SetAlertFeedback :exec
--- Sets the noise reason for the alert.
-INSERT INTO alert_feedback(alert_id, noise_reason)
-    VALUES ($1, $2)
-ON CONFLICT (alert_id)
-    DO UPDATE SET
-        noise_reason = $2
-    WHERE
-        alert_feedback.alert_id = $1;
-
--- name: Alert_SetManyAlertFeedback :many
--- Sets the noise reason for many alerts.
-INSERT INTO alert_feedback(alert_id, noise_reason)
-    VALUES (unnest(@alert_ids::bigint[]), @noise_reason)
-ON CONFLICT (alert_id)
-    DO UPDATE SET
-        noise_reason = excluded.noise_reason
-    WHERE
-        alert_feedback.alert_id = excluded.alert_id
-    RETURNING
-        alert_id;
 
 -- name: Alert_GetAlertMetadata :one
 -- Returns the metadata for the alert.
@@ -135,6 +103,7 @@ FROM
     JOIN services s ON a.service_id = s.id
 WHERE
     a.id = ANY (@alert_ids::bigint[])
+ORDER BY s.id, a.id
 FOR UPDATE;
 
 -- name: Alert_GetStatusAndLockService :one
@@ -169,13 +138,6 @@ WHERE a.id = @id::bigint AND s.organization_id = @organization_id::uuid;
 SELECT id
 FROM services
 WHERE id = @id::uuid AND organization_id = @organization_id::uuid;
-
--- name: Alert_OrganizationIDs :many
-SELECT a.id
-FROM alerts a
-JOIN services s ON s.id = a.service_id
-WHERE a.id = ANY (@ids::bigint[]) AND s.organization_id = @organization_id::uuid;
-
 
 -- name: Alert_AlertMultiAck :one
 -- Returns true if the alert's current escalation policy step has multi-ack enabled.

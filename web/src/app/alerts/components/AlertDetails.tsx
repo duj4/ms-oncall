@@ -31,9 +31,7 @@ import CardActions from '../../details/CardActions'
 import { Alert, EscalationPolicyStep, AlertStatus } from '../../../schema'
 import ServiceNotices from '../../services/ServiceNotices'
 import { Time } from '../../util/Time'
-import AlertFeedback, {
-  mutation as undoFeedbackMutation,
-} from './AlertFeedback'
+import AlertFeedback, { useSaveAlertFeedback } from './AlertFeedback'
 import LoadingButton from '../../loading/components/LoadingButton'
 import { Notice } from '../../details/Notices'
 import { useIsWidthDown } from '../../util/useWidth'
@@ -87,14 +85,7 @@ export default function AlertDetails(
     mutation()
   }
 
-  const [undoFeedback, undoFeedbackStatus] = useMutation(undoFeedbackMutation, {
-    variables: {
-      input: {
-        alertID: props.data.id,
-        noiseReason: '',
-      },
-    },
-  })
+  const clearFeedback = useSaveAlertFeedback()
 
   const [ack] = useMutation(updateStatusMutation, {
     variables: {
@@ -135,6 +126,7 @@ export default function AlertDetails(
   }
 
   const [fullDescription, setFullDescription] = useState(false)
+  const [editingFeedback, setEditingFeedback] = useState(false)
   const [showExactTimes, setShowExactTimes] = useState(_showExactTimes)
 
   /*
@@ -346,13 +338,22 @@ export default function AlertDetails(
         message: 'This alert has been marked as noise',
         details: `Reason${nrArr.length > 1 ? 's' : ''}: ${reasons}`,
         action: (
-          <LoadingButton
-            buttonText='Undo'
-            aria-label='Reset noise reasons'
-            variant='text'
-            loading={undoFeedbackStatus.called && undoFeedbackStatus.loading}
-            onClick={() => undoFeedback()}
-          />
+          <React.Fragment>
+            <Button
+              onClick={() => setEditingFeedback(true)}
+              disabled={editingFeedback || clearFeedback.fetching}
+            >
+              Edit feedback
+            </Button>
+            <LoadingButton
+              buttonText='Undo'
+              aria-label='Reset noise reasons'
+              variant='text'
+              loading={clearFeedback.fetching}
+              disabled={editingFeedback}
+              onClick={() => clearFeedback.save([alert.alertID], '')}
+            />
+          </React.Fragment>
         ),
       },
     ]
@@ -364,6 +365,13 @@ export default function AlertDetails(
         serviceID={alert?.service?.id ?? ''}
         extraNotices={extraNotices as Notice[]}
       />
+      {clearFeedback.error && (
+        <Grid item xs={12}>
+          <Typography role='alert' color='error'>
+            {clearFeedback.error}
+          </Typography>
+        </Grid>
+      )}
 
       {/* Main Alert Info */}
       <Grid
@@ -404,9 +412,17 @@ export default function AlertDetails(
           <CardActions primaryActions={getMenuOptions()} />
         </Card>
       </Grid>
-      {!noiseReason && (
+      {(!noiseReason || editingFeedback) && (
         <Grid item xs={12} lg={isMobile ? 12 : 4}>
-          <AlertFeedback alertID={alert.alertID} />
+          <AlertFeedback
+            key={alert.alertID}
+            alertID={alert.alertID}
+            noiseReason={noiseReason}
+            onSaved={() => setEditingFeedback(false)}
+            onCancel={
+              editingFeedback ? () => setEditingFeedback(false) : undefined
+            }
+          />
         </Grid>
       )}
       {renderAlertDetails()}

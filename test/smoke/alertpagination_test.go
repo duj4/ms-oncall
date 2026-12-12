@@ -188,12 +188,13 @@ func (f *alertPaginationFixture) checkAlertPaginationScope(t *testing.T, sort st
 		first := map[string]any{"sort": sort, "first": 1}
 		_, aCursor := f.page(t, "A PA source cursor", "pa-a", "a", first, a[:1], true)
 		_, bCursor := f.page(t, "B admin source cursor", "admin-b", "b", first, b[:1], true)
-		wantA, wantB := a[:2], b[1:3]
-		if sort == "dateIDReverse" {
-			wantA, wantB = a[2:4], b[:2]
+		for _, request := range []struct{ actor, cursor string }{{"pa-a", bCursor}, {"member-b", aCursor}} {
+			input := map[string]any{"first": 2, "after": request.cursor}
+			response := f.request(t, "cross-home cursor rejected", request.actor, alertPaginationQuery, map[string]any{"opts": input})
+			require.Len(t, response.Errors, 1)
+			require.Equal(t, "Alert search scope changed", response.Errors[0].Message)
+			require.Empty(t, response.Data)
 		}
-		f.page(t, "A PA uses B cursor", "pa-a", "a", map[string]any{"first": 2, "after": bCursor}, wantA, true)
-		f.page(t, "B member uses A cursor", "member-b", "b", map[string]any{"first": 2, "after": aCursor}, wantB, true)
 	})
 }
 

@@ -176,7 +176,9 @@ go test ./path/to/package -v
 
 #### UI Unit Tests
 
-UI unit tests are located alongside the components they test, with the same filename appended with `.test.js`.
+UI unit tests are located alongside the components they test. Install the locked
+dependencies with Bun and use Node.js 24 to run the pinned Jest version with the
+configuration in `package.json`.
 
 To run all UI unit tests independently of the Go unit tests, use:
 

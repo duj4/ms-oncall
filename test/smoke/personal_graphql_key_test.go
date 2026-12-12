@@ -232,8 +232,6 @@ func personalAlert(t *testing.T, f personalFixture, member personalReceipt) {
 		VALUES($1,'Personal Key alert B','user:1:personal-b') RETURNING id`, f.h.UUID("svc-b")).Scan(&foreign))
 	for _, op := range []string{
 		fmt.Sprintf(`mutation{updateAlertsByService(input:{serviceID:%q,newStatus:StatusAcknowledged})}`, f.h.UUID("svc-a")),
-		fmt.Sprintf(`mutation{closeMatchingAlert(input:{serviceID:%q,dedup:"personal-a"})}`, f.h.UUID("svc-a")),
-		fmt.Sprintf(`mutation{updateAlerts(input:{alertIDs:[%d],noiseReason:"synthetic"}){id}}`, home),
 	} {
 		f.gql(t, member.Token, op).requireDenied(t)
 	}
@@ -521,4 +519,79 @@ func TestPersonalGraphQLKeyCompetition(t *testing.T) {
 	require.Equal(t, "1", s2Scalar(t, f.s2Fixture, `SELECT count(*)::text FROM product_audit_events
 		WHERE operation='personal_key.revoke' AND target_id=$1 AND outcome='committed'`, after.Key.ID))
 	personalUserDeletion(t, f)
+}
+
+func TestGAlertGlobalAuthorityAndFeedback(t *testing.T) {
+	f := newPersonalFixture(t)
+	member := f.issue(t, "om", nil)
+	defaultPA := f.issue(t, "pd0", nil)
+	const statusQuery = "SELECT status::text FROM alerts WHERE id=$1"
+	create := func(token, service, summary string) int {
+		t.Helper()
+		res := f.gql(t, token, fmt.Sprintf(`mutation{createAlert(input:{serviceID:%q,summary:%q}){alertID}}`, service, summary))
+		res.requireOK(t, "createAlert")
+		var row struct{ AlertID int }
+		require.NoError(t, json.Unmarshal(res.data["createAlert"], &row))
+		return row.AlertID
+	}
+	a := create(member.Token, f.h.UUID("svc-a"), "Home alert")
+	b := create(defaultPA.Token, f.h.UUID("svc-b"), "Foreign alert")
+	f.gql(t, member.Token, fmt.Sprintf(`mutation{createAlert(input:{serviceID:%q,summary:"Foreign denied"}){id}}`, f.h.UUID("svc-b"))).requireDenied(t)
+	f.gql(t, member.Token, `{alerts(input:{allNormalOrganizations:true}){nodes{alertID}}}`).requireDenied(t)
+	for _, actor := range []string{"paa", "pd0"} {
+		result := f.human(t, actor, `{alerts(input:{allNormalOrganizations:true}){nodes{alertID}}}`)
+		result.requireOK(t, "alerts")
+		require.Contains(t, string(result.data["alerts"]), fmt.Sprintf(`"alertID":%d`, a))
+		require.Contains(t, string(result.data["alerts"]), fmt.Sprintf(`"alertID":%d`, b))
+	}
+	f.gql(t, defaultPA.Token, fmt.Sprintf(`{alert(id:%d){alertID service{id}}}`, b)).requireOK(t, "alert")
+
+	f.gql(t, member.Token, fmt.Sprintf(`mutation{updateAlerts(input:{alertIDs:[%d],noiseReason:"synthetic"}){noiseReason}}`, a)).requireOK(t, "updateAlerts")
+	require.Equal(t, "synthetic", s2Scalar(t, f.s2Fixture, "SELECT noise_reason FROM alert_feedback WHERE alert_id=$1", a))
+	f.gql(t, member.Token, fmt.Sprintf(`mutation{updateAlerts(input:{alertIDs:[%d],noiseReason:"",newStatus:StatusClosed}){alertID}}`, a)).requireDenied(t)
+	f.gql(t, member.Token, fmt.Sprintf(`mutation{updateAlerts(input:{alertIDs:[%d]}){alertID}}`, a)).requireDenied(t)
+	require.Equal(t, "triggered", s2Scalar(t, f.s2Fixture, statusQuery, a))
+	require.Equal(t, "synthetic", s2Scalar(t, f.s2Fixture, "SELECT noise_reason FROM alert_feedback WHERE alert_id=$1", a))
+
+	s2Exec(t, f.s2Fixture, `CREATE FUNCTION fail_feedback_audit() RETURNS trigger LANGUAGE plpgsql AS $$
+	BEGIN IF NEW.operation='alert.feedback_update' AND NEW.outcome='committed' THEN
+	    RAISE EXCEPTION 'synthetic feedback rollback'; END IF; RETURN NEW; END; $$;
+	CREATE TRIGGER fail_feedback_audit BEFORE INSERT ON product_audit_events
+	FOR EACH ROW EXECUTE FUNCTION fail_feedback_audit()`)
+	done := f.h.ExpectBackendError("product audit persistence unavailable")
+	f.gql(t, member.Token, fmt.Sprintf(`mutation{updateAlerts(input:{alertIDs:[%d],noiseReason:""}){alertID}}`, a)).requireDenied(t)
+	done()
+	require.Equal(t, "synthetic", s2Scalar(t, f.s2Fixture, "SELECT noise_reason FROM alert_feedback WHERE alert_id=$1", a))
+	s2Exec(t, f.s2Fixture, `DROP TRIGGER fail_feedback_audit ON product_audit_events`)
+	f.gql(t, member.Token, fmt.Sprintf(`mutation{updateAlerts(input:{alertIDs:[%d],noiseReason:""}){noiseReason}}`, a)).requireOK(t, "updateAlerts")
+	require.Equal(t, "0", s2Scalar(t, f.s2Fixture, "SELECT count(*)::text FROM alert_feedback WHERE alert_id=$1", a))
+	require.Equal(t, "triggered", s2Scalar(t, f.s2Fixture, statusQuery, a))
+	require.Equal(t, "2", s2Scalar(t, f.s2Fixture, `SELECT count(*)::text FROM product_audit_events
+	WHERE operation='alert.feedback_update' AND outcome='committed' AND target_sequence_id=$1
+	  AND actor_kind='machine' AND actor_id=$2 AND represented_human_id=$3 AND parent_id=$4`,
+		a, member.Key.ID, f.h.UUID("om"), f.h.UUID("svc-a")))
+
+	serviceAck := fmt.Sprintf(`mutation{updateAlertsByService(input:{serviceID:%q,newStatus:StatusAcknowledged})}`, f.h.UUID("svc-a"))
+	f.gql(t, member.Token, serviceAck).requireDenied(t)
+	f.human(t, "oa", serviceAck).requireOK(t, "updateAlertsByService")
+	require.Equal(t, "active", s2Scalar(t, f.s2Fixture, statusQuery, a))
+	batch := fmt.Sprintf(`mutation{updateAlerts(input:{alertIDs:[%d,%d],newStatus:StatusClosed}){status}}`, a, b)
+	f.gql(t, defaultPA.Token, batch).requireOK(t, "updateAlerts")
+	require.Equal(t, "closed", s2Scalar(t, f.s2Fixture, statusQuery, a))
+	require.Equal(t, "closed", s2Scalar(t, f.s2Fixture, statusQuery, b))
+	exact := f.human(t, "pd0", `mutation{setConfig(input:[{id:"Maintenance.AlertCleanupDays",value:"9007199254740993"}])}`)
+	exact.requireOK(t, "setConfig")
+	f.human(t, "paa", `mutation{setConfig(input:[{id:"General.ApplicationName",value:"Synthetic Alert Fixture"}])}`).requireOK(t, "setConfig")
+	precise := f.human(t, "pd0", `{config(all:true){id value}}`)
+	precise.requireOK(t, "config")
+	require.JSONEq(t, `[{"id":"Maintenance.AlertCleanupDays","value":"9007199254740993"}]`, string(precise.data["config"]))
+	retention := f.human(t, "pd0", `mutation{setConfig(input:[{id:"Maintenance.AlertCleanupDays",value:"9223372036854775807"}])}`)
+	retention.requireOK(t, "setConfig")
+	values := f.human(t, "pd0", `{config(all:true){id value}}`)
+	values.requireOK(t, "config")
+	require.JSONEq(t, `[{"id":"Maintenance.AlertCleanupDays","value":"9223372036854775807"}]`, string(values.data["config"]))
+	f.human(t, "pd0", `mutation{setConfig(input:[{id:"Maintenance.AlertCleanupDays",value:"9223372036854775808"}])}`).requireDenied(t)
+	f.human(t, "oa", `mutation{setConfig(input:[{id:"Maintenance.AlertCleanupDays",value:"1"}])}`).requireDenied(t)
+
+	f.gql(t, defaultPA.Token, `query{alertNotificationEvidence(messageID:"00000000-0000-0000-0000-000000000002"){originalMemberCount}}`).requireDenied(t)
 }

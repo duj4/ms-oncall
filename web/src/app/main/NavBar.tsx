@@ -88,7 +88,7 @@ export default function NavBar(): React.JSX.Element {
       <Divider />
       <nav>
         <List role='navigation' className={classes.list} data-cy='nav-list'>
-          {!defaultHome && (
+          {(!defaultHome || identity?.isPlatformAdmin) && (
             <NavBarLink to='/alerts' title='Alerts' icon={<Notifications />} />
           )}
           <NavBarLink

@@ -36,7 +36,7 @@ func TestMapGSM(t *testing.T) {
 func TestSMS_RenderAlert(t *testing.T) {
 	check := func(name string, a notification.Alert, link string, code int, exp string) {
 		t.Run(name, func(t *testing.T) {
-			res, err := renderAlertMessage("TestApp", a, link, code)
+			res, err := renderAlertMessage("TestApp", a, link, testReplyCode(code))
 			resultCheck(t, exp, res, err)
 		})
 	}
@@ -52,7 +52,7 @@ func TestSMS_RenderAlert(t *testing.T) {
 
 https://example.com/alerts/123
 
-Reply '1a' to ack, '1e' to escalate, '1c' to close.`,
+Reply '1 1' to ack, '2 1' to close, '3 1' to escalate.`,
 	)
 
 	check("no-reply-code",
@@ -76,7 +76,7 @@ https://example.com/alerts/123`,
 		1,
 		`TestApp: Alert #123: Testing
 
-Reply '1a' to ack, '1e' to escalate, '1c' to close.`,
+Reply '1 1' to ack, '2 1' to close, '3 1' to escalate.`,
 	)
 
 	check("no-link-or-reply-code",
@@ -96,11 +96,11 @@ Reply '1a' to ack, '1e' to escalate, '1c' to close.`,
 		},
 		"https://example.com/alerts/123",
 		1,
-		`TestApp: Alert #123: Testing with a really really obnoxiously long message
+		`TestApp: Alert #123: Testing with a really really obnoxiously long messa
 
 https://example.com/alerts/123
 
-Reply '1a' to ack, '1e' to escalate, '1c' to close.`,
+Reply '1 1' to ack, '2 1' to close, '3 1' to escalate.`,
 	)
 
 	check("truncate-long-id",
@@ -110,11 +110,11 @@ Reply '1a' to ack, '1e' to escalate, '1c' to close.`,
 		},
 		"https://example.com/alerts/123",
 		1,
-		`TestApp: Alert #123456789: Testing with a really really obnoxiously long me
+		`TestApp: Alert #123456789: Testing with a really really obnoxiously long
 
 https://example.com/alerts/123
 
-Reply '1a' to ack, '1e' to escalate, '1c' to close.`,
+Reply '1 1' to ack, '2 1' to close, '3 1' to escalate.`,
 	)
 
 	check("message-too-long",
@@ -129,14 +129,14 @@ Reply '1a' to ack, '1e' to escalate, '1c' to close.`,
 
 https://example.com/alerts/123ff/123ff/123ff/123ff/123ff/123ff/123ff/123ff/123ff/123ff/123ff
 
-Reply '123456789a' to ack, '123456789e' to escalate, '123456789c' to close.`,
+Reply '1 123456789' to ack, '2 123456789' to close, '3 123456789' to escalate.`,
 	)
 }
 
 func TestSMS_RenderAlertBundle(t *testing.T) {
 	check := func(name string, a notification.AlertBundle, link string, code int, exp string) {
 		t.Run(name, func(t *testing.T) {
-			res, err := renderAlertBundleMessage("TestApp", a, link, code)
+			res, err := renderAlertBundleMessage("TestApp", a, link, testReplyCode(code))
 			resultCheck(t, exp, res, err)
 		})
 	}
@@ -152,7 +152,7 @@ func TestSMS_RenderAlertBundle(t *testing.T) {
 
 	https://example.com/services/321-654/alerts
 
-	Reply '100aa' to ack all, '100cc' to close all.`,
+	Reply '1 100' to ack or '2 100' to close these alerts.`,
 	)
 
 	check("alert-bundle",
@@ -166,7 +166,7 @@ func TestSMS_RenderAlertBundle(t *testing.T) {
 
 	https://example.com/services/321-654/alerts
 
-	Reply '100aa' to ack all, '100cc' to close all.`,
+	Reply '1 100' to ack or '2 100' to close these alerts.`,
 	)
 }
 
@@ -188,4 +188,11 @@ func TestSMS_RenderAlertStatus(t *testing.T) {
 
 	Some log entry`,
 	)
+}
+
+func testReplyCode(code int) string {
+	if code == 0 {
+		return ""
+	}
+	return strconv.Itoa(code)
 }

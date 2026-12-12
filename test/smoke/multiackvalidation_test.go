@@ -115,8 +115,8 @@ func TestMultiAckValidationRuntimeMatrix(t *testing.T) {
 			defer h.Close()
 			tw := h.Twilio(t)
 			d1, d2 := tw.Device(h.Phone("1")), tw.Device(h.Phone("2"))
-			d1.ExpectSMS("testing")
-			d2.ExpectSMS("testing")
+			first1 := d1.ExpectSMS("testing")
+			first2 := d2.ExpectSMS("testing")
 			before := multiAckCycles(t, h, 198)
 			require.Len(t, before, 2)
 			for _, c := range before {
@@ -129,8 +129,7 @@ func TestMultiAckValidationRuntimeMatrix(t *testing.T) {
 				require.Equal(t, before, multiAckCycles(t, h, 198), "editing a Step must not rewrite any existing cycle")
 			}
 			h.FastForward(time.Minute) // ACK is strictly newer than cycle creation.
-			d1.SendSMS("ack198")
-			d1.ExpectSMS("acknowledged")
+			first1.ThenReply(notificationReply(t, first1, 1)).ThenExpect("Response applied to 1 of 1 notified alerts")
 			multiAckStatus(t, h, 198, "active") // first ACK immediately acknowledges.
 			multiAckLogUsers(t, h, 198, h.UUID("u1"))
 			h.FastForward(31 * time.Minute)
@@ -144,17 +143,16 @@ func TestMultiAckValidationRuntimeMatrix(t *testing.T) {
 				require.Empty(t, multiAckCycles(t, h, 198))
 			}
 			tw.WaitAndAssert() // zero acker/stale-cycle delayed notifications.
-			d2.SendSMS("ack198")
+			first2.ThenReply(notificationReply(t, first2, 1))
 			if current {
-				d2.ExpectSMS("acknowledged")
+				d2.ExpectSMS("Response applied to 1 of 1 notified alerts")
 				multiAckLogUsers(t, h, 198, h.UUID("u1"), h.UUID("u2"))
 			} else {
-				d2.ExpectSMS("already acknowledged")
+				d2.ExpectSMS("No alerts changed")
 				multiAckLogUsers(t, h, 198, h.UUID("u1"))
 			}
 			multiAckStatus(t, h, 198, "active")
-			d1.SendSMS("close198")
-			d1.ExpectSMS("closed")
+			first1.ThenReply(notificationReply(t, first1, 2)).ThenExpect("Response applied to 1 of 1 notified alerts")
 			h.FastForward(31 * time.Minute)
 			h.Trigger()
 			multiAckStatus(t, h, 198, "closed")
@@ -163,7 +161,7 @@ func TestMultiAckValidationRuntimeMatrix(t *testing.T) {
 
 			if tc.edit {
 				fresh := h.CreateAlert(h.UUID("sid"), "new cycle after edit")
-				d1.ExpectSMS("new cycle after edit")
+				received := d1.ExpectSMS("new cycle after edit")
 				d2.ExpectSMS("new cycle after edit")
 				cycles := multiAckCycles(t, h, fresh.ID())
 				require.Len(t, cycles, 2)
@@ -171,8 +169,7 @@ func TestMultiAckValidationRuntimeMatrix(t *testing.T) {
 					require.Equal(t, current, c.MultiAck)
 				}
 				h.FastForward(time.Minute)
-				d1.SendSMS(fmt.Sprintf("ack%d", fresh.ID()))
-				d1.ExpectSMS("acknowledged")
+				received.ThenReply(notificationReply(t, received, 1)).ThenExpect("Response applied to 1 of 1 notified alerts")
 				h.FastForward(31 * time.Minute)
 				h.Trigger()
 				if current {
@@ -201,13 +198,11 @@ func TestMultiAckValidationCloseCancelsDelayedRules(t *testing.T) {
 			defer h.Close()
 			tw := h.Twilio(t)
 			d1, d2 := tw.Device(h.Phone("1")), tw.Device(h.Phone("2"))
-			d1.ExpectSMS("testing")
+			first := d1.ExpectSMS("testing")
 			d2.ExpectSMS("testing")
 			h.FastForward(time.Minute)
-			d1.SendSMS("ack198")
-			d1.ExpectSMS("acknowledged")
-			d1.SendSMS("close198")
-			d1.ExpectSMS("closed")
+			first.ThenReply(notificationReply(t, first, 1)).ThenExpect("Response applied to 1 of 1 notified alerts")
+			first.ThenReply(notificationReply(t, first, 2)).ThenExpect("Response applied to 1 of 1 notified alerts")
 			h.FastForward(31 * time.Minute)
 			h.Trigger()
 			multiAckStatus(t, h, 198, "closed")
@@ -276,10 +271,10 @@ func TestMultiAckValidationSharedPolicyAndBoundedRepeat(t *testing.T) {
 	defer h.Close()
 	tw := h.Twilio(t)
 	d1, d2 := tw.Device(h.Phone("1")), tw.Device(h.Phone("2"))
-	for _, d := range []harness.PhoneDevice{d1, d2} {
-		d.ExpectSMS("testing")
-		d.ExpectSMS("shared policy alert")
-	}
+	first := d1.ExpectSMS("/alerts/198")
+	other := d1.ExpectSMS("/alerts/199")
+	d2.ExpectSMS("/alerts/198")
+	d2.ExpectSMS("/alerts/199")
 	for _, id := range []int{198, 199} {
 		require.Len(t, multiAckCycles(t, h, id), 2)
 		for _, c := range multiAckCycles(t, h, id) {
@@ -287,10 +282,8 @@ func TestMultiAckValidationSharedPolicyAndBoundedRepeat(t *testing.T) {
 		}
 	}
 	h.FastForward(time.Minute)
-	d1.SendSMS("ack198")
-	d1.ExpectSMS("acknowledged")
-	d1.SendSMS("close199")
-	d1.ExpectSMS("closed")
+	first.ThenReply(notificationReply(t, first, 1)).ThenExpect("Response applied to 1 of 1 notified alerts")
+	other.ThenReply(notificationReply(t, other, 2)).ThenExpect("Response applied to 1 of 1 notified alerts")
 	h.FastForward(31 * time.Minute)
 	h.Trigger()
 	d2.ExpectSMS("testing")
@@ -307,7 +300,7 @@ func TestMultiAckValidationSharedPolicyAndBoundedRepeat(t *testing.T) {
 	// Explicit escalation starts fresh cycles; repeating once increments the
 	// existing counter and does not revive the other Service's closed alert.
 	h.Escalate(198, 0)
-	d1.ExpectSMS("testing")
+	reentered := d1.ExpectSMS("testing")
 	d2.ExpectSMS("testing")
 	require.NoError(t, h.App().DB().QueryRow(`SELECT loop_count FROM escalation_policy_state WHERE alert_id = 198`).Scan(&loops))
 	require.Equal(t, 1, loops)
@@ -325,8 +318,7 @@ func TestMultiAckValidationSharedPolicyAndBoundedRepeat(t *testing.T) {
 	require.Equal(t, 1, loops, "bounded repeat stops at its configured count")
 	require.NoError(t, h.App().DB().QueryRow(`SELECT count(*) FROM notification_policy_cycles WHERE alert_id = 198`).Scan(&cycleCount))
 	require.Equal(t, 3, cycleCount, "ticks cannot multiply cycles after the configured repeat limit")
-	d1.SendSMS("close198")
-	d1.ExpectSMS("closed")
+	reentered.ThenReply(notificationReply(t, reentered, 2)).ThenExpect("Response applied to 1 of 1 notified alerts")
 	h.FastForward(2 * time.Hour)
 	h.Trigger()
 	require.Empty(t, multiAckCycles(t, h, 198))

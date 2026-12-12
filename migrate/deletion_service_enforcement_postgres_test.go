@@ -19,6 +19,7 @@ import (
 	"github.com/target/goalert/assignment"
 	ds "github.com/target/goalert/deletionsafety"
 	collector "github.com/target/goalert/deletionsafety/postgres"
+	"github.com/target/goalert/devtools/pgmocktime"
 	"github.com/target/goalert/gadb"
 	"github.com/target/goalert/graphql2"
 	guard "github.com/target/goalert/internal/deletionguard"
@@ -346,7 +347,16 @@ func TestPostgresDeletionEnforcementServiceAlertCreate(t *testing.T) {
 }
 
 func TestPostgresDeletionEnforcementServiceAlertStatusCleanup(t *testing.T) {
-	ctx, _, db := boundedAuditDB(t, len(Names()))
+	ctx, database, db := boundedAuditDB(t, len(Names()))
+	cfg, err := database.PoolConfig()
+	require.NoError(t, err)
+	clock, err := pgmocktime.NewWithConfig(ctx, cfg)
+	require.NoError(t, err)
+	defer clock.Close()
+	require.NoError(t, clock.Inject(ctx))
+	// Discard the connections which predate the private mock clock's
+	// database-local search path. The cleanup statement uses the mock.
+	db.SetMaxIdleConns(0)
 	ctx = permission.SystemContext(ctx, "ServiceProfileTest")
 	store := serviceProfileAlertStore(t, ctx, db)
 	app := enforcementApp(t, ctx, db)
@@ -382,10 +392,13 @@ func TestPostgresDeletionEnforcementServiceAlertStatusCleanup(t *testing.T) {
 		}
 		require.NoError(t, err)
 		require.Equal(t, 1, enforcementCount(t, ctx, db, `SELECT count(*) FROM alerts WHERE id=$1 AND status='closed'`, id))
+		// Remove this fixture before advancing the shared private clock so
+		// the cleanup race below measures only its intended Service.
+		enforcementExec(t, ctx, db, `DELETE FROM alerts WHERE id=$1`, id)
 	}
-	// Cleanup uses its original SKIP LOCKED query: Delete-first is nonblocking
-	// with zero rows; Writer-first is refused and a new attempt re-collects.
-	enforcementExec(t, ctx, db, `UPDATE alerts SET created_at=now()-'100 days'::interval WHERE id=$1`, aid)
+	// Advance the private clock beyond the recorded close time. Delete-first
+	// stays nonblocking; writer-first is refused and a new attempt re-collects.
+	require.NoError(t, clock.AdvanceTime(ctx, 100*24*time.Hour))
 	version = serviceProfileVersion(t, ctx, db, f.service)
 	tx = nrBegin(t, ctx, db)
 	bound := serviceProfileEnforce(t, ctx, tx, f.service, version)
@@ -402,7 +415,7 @@ func TestPostgresDeletionEnforcementServiceAlertStatusCleanup(t *testing.T) {
 	require.NoError(t, tx.Commit())
 	g := newServiceProfileFixture(t, ctx, db)
 	id := serviceProfileAlert(t, ctx, db, g.service, "closed")
-	enforcementExec(t, ctx, db, `UPDATE alerts SET created_at=now()-'100 days'::interval WHERE id=$1`, id)
+	require.Equal(t, 1, enforcementCount(t, ctx, db, `SELECT count(*) FROM alerts WHERE id=$1 AND closed_at IS NOT NULL`, id))
 	version = serviceProfileVersion(t, ctx, db, g.service)
 	cleanup, err = db.BeginTx(ctx, nil)
 	require.NoError(t, err)

@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 	"github.com/target/goalert/test/smoke/harness"
 )
 
@@ -68,11 +69,11 @@ func TestAlertLog(t *testing.T) {
 	}
 
 	const alertLogSQLTmpl = `
-		insert into users (id, name, email) 
-		values ({{uuid "user"}}, 'bob', 'joe');
+		insert into users (id, name, email, role)
+		values ({{uuid "user"}}, 'bob', 'joe', 'user');
 
-		insert into user_contact_methods (id, user_id, name, type, value, disabled) 
-		values ({{uuid "cm1"}}, {{uuid "user"}}, 'personal', '{{.CMType}}', {{phone "1"}}, {{.CMDisabled}});
+		insert into user_contact_methods (id, user_id, name, type, value, disabled, pending)
+		values ({{uuid "cm1"}}, {{uuid "user"}}, 'personal', '{{.CMType}}', {{phone "1"}}, {{.CMDisabled}}, false);
 
 		{{- if .NR}}
 		insert into user_notification_rules (user_id, contact_method_id, delay_minutes) 
@@ -140,10 +141,11 @@ func TestAlertLog(t *testing.T) {
 		NR:         true,
 		EPStep:     true,
 		EPStepUser: true,
-	}, nil, func(t *testing.T, h *harness.Harness, l alertLogs) {
+	}, func(t *testing.T, h *harness.Harness) {
+		h.Twilio(t).Device(h.Phone("1")).ExpectSMS("Alert #1: foo")
+	}, func(t *testing.T, _ *harness.Harness, l alertLogs) {
 		msg := l.Alert.RecentEvents.Nodes[0].Message
 		assert.Contains(t, msg, "Notification sent")
-		h.Twilio(t).Device(h.Phone("1")).ExpectSMS("Alert #1: foo")
 	})
 
 	// test disabled contact method
@@ -154,8 +156,13 @@ func TestAlertLog(t *testing.T) {
 		EPStep:     true,
 		EPStepUser: true,
 	}, nil, func(t *testing.T, h *harness.Harness, l alertLogs) {
-		details := l.Alert.RecentEvents.Nodes[0].State.Details
-		assert.Contains(t, details, "contact method disabled")
+		require.NotEmpty(t, l.Alert.RecentEvents.Nodes)
+		require.Contains(t, l.Alert.RecentEvents.Nodes[0].Message, "No notification sent")
+		var outgoing int
+		require.NoError(t, h.App().DB().QueryRow(`SELECT count(*) FROM outgoing_messages
+			WHERE contact_method_id=$1`, h.UUID("cm1")).Scan(&outgoing))
+		require.Zero(t, outgoing)
+		h.Twilio(t).WaitAndAssert()
 	})
 
 	// test SMS failure

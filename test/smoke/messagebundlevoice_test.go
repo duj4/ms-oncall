@@ -6,7 +6,7 @@ import (
 	"github.com/target/goalert/test/smoke/harness"
 )
 
-// TestMessageBundle_Voice checks that SMS status updates and alert notifications are bundled when General.MessageBundles is enabled.
+// TestMessageBundle_Voice checks that one call applies a response to its frozen Alert members.
 func TestMessageBundle_Voice(t *testing.T) {
 	t.Parallel()
 
@@ -14,9 +14,9 @@ func TestMessageBundle_Voice(t *testing.T) {
 		insert into users (id, role, name, email) 
 		values 
 			({{uuid "user"}}, 'user', 'bob', 'joe');
-		insert into user_contact_methods (id, user_id, name, type, value) 
+		insert into user_contact_methods (id, user_id, name, type, value, pending)
 		values
-			({{uuid "cm1"}}, {{uuid "user"}}, 'personal', 'VOICE', {{phone "1"}});
+			({{uuid "cm1"}}, {{uuid "user"}}, 'personal', 'VOICE', {{phone "1"}}, false);
 		insert into user_notification_rules (user_id, contact_method_id, delay_minutes) 
 		values
 			({{uuid "user"}}, {{uuid "cm1"}}, 0);
@@ -50,9 +50,12 @@ func TestMessageBundle_Voice(t *testing.T) {
 	tw := h.Twilio(t)
 	d1 := tw.Device(h.Phone("1"))
 
-	d1.ExpectVoice("My Service", "4 unacknowledged").
+	d1.ExpectVoice("4 unacknowledged").
 		ThenPress("4").
-		ThenExpect("Acknowledged all")
+		ThenExpect("Response applied to 4 of 4 notified alerts")
+	for _, id := range []int{1, 2, 3, 4} {
+		multiAckStatus(t, h, id, "active")
+	}
 
 	h.GraphQLQuery2(`mutation{ updateAlerts(input: {alertIDs: [1,2,3,4], newStatus: StatusClosed}){id} }`)
 }

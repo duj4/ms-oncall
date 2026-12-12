@@ -20,7 +20,6 @@ const (
 	ProductEscalate           ProductOperation = "alert.escalate"
 	ProductAcknowledgeService ProductOperation = "alert.acknowledge_service"
 	ProductCloseService       ProductOperation = "alert.close_service"
-	ProductCloseMatching      ProductOperation = "alert.close_matching"
 	ProductIntegrationIngress ProductOperation = "alert.integration_ingress"
 )
 

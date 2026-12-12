@@ -3,6 +3,7 @@ package message
 import (
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/target/goalert/gadb"
 	"github.com/target/goalert/notification"
 	"github.com/target/goalert/notification/nfymsg"
@@ -25,6 +26,12 @@ type Message struct {
 	SentAt     time.Time
 
 	StatusAlertIDs []int64
+
+	StageEntry         uuid.NullUUID
+	DedupStagePath     uuid.NullUUID
+	BundleOrganization uuid.NullUUID
+	ResponseFrozen     bool
+	KeepSingle         bool
 }
 
 func (m Message) Base() nfymsg.Base {

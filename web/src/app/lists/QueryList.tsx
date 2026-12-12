@@ -31,14 +31,15 @@ const buildFetchMore = (
   fetchMore: QueryResult['fetchMore'],
   after: string,
   stopPolling: QueryResult['stopPolling'],
-  itemsPerPage: number,
+  input: OperationVariables,
 ): ((numberToLoad?: number) => void) | undefined => {
   return once((newLimit?: number) => {
     stopPolling()
     return fetchMore({
       variables: {
         input: {
-          first: newLimit || itemsPerPage,
+          ...input,
+          first: newLimit || input.first,
           after,
         },
       },
@@ -139,9 +140,10 @@ export default function QueryList(props: QueryListProps): React.JSX.Element {
     queryVariables.input.search = searchParam
   }
 
+  const requestVariables = mapVariables(queryVariables)
   const { data, loading, fetchMore, stopPolling } = useQuery(aliasedQuery, {
     client: GraphQLClientWithErrors,
-    variables: mapVariables(queryVariables),
+    variables: requestVariables,
     fetchPolicy: 'network-only',
     pollInterval: POLL_INTERVAL,
     skip: !!props.pause,
@@ -174,7 +176,7 @@ export default function QueryList(props: QueryListProps): React.JSX.Element {
       fetchMore,
       data.data.pageInfo.endCursor,
       stopPolling,
-      queryVariables.input.first,
+      requestVariables.input,
     )
   }
 

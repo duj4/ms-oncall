@@ -32,6 +32,7 @@ import { CREATE_ALERT_LIMIT, DEBOUNCE_DELAY } from '../../../config'
 
 import { allErrors } from '../../../util/errutil'
 import { Service } from '../../../../schema'
+import { useOrganizationManagement } from '../../../main/OrganizationManagement'
 
 const query = gql`
   query ($input: ServiceSearchOptions) {
@@ -84,6 +85,8 @@ export function CreateAlertServiceSelect(
   props: CreateAlertServiceSelectProps,
 ): React.JSX.Element {
   const { value, onChange } = props
+  const scope = useOrganizationManagement()
+  const targetOrganizationID = scope?.target.id
 
   const [searchQueryInput, setSearchQueryInput] = useState('')
   const [searchUserInput, setSearchUserInput] = useState('')
@@ -96,6 +99,7 @@ export function CreateAlertServiceSelect(
     variables: {
       input: {
         search: searchQueryInput,
+        targetOrganizationID,
         favoritesFirst: true,
         omit: value,
         first: 15,

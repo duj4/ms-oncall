@@ -934,6 +934,7 @@ func (ns NullRiverJobState) Value() (driver.Value, error) {
 }
 
 type Alert struct {
+	ClosedAt        sql.NullTime
 	CreatedAt       time.Time
 	DedupKey        sql.NullString
 	Details         string
@@ -985,6 +986,34 @@ type AlertMetric struct {
 	ServiceID   uuid.UUID
 	TimeToAck   sql.NullInt64
 	TimeToClose sql.NullInt64
+}
+
+type AlertNotificationDeliveryAttempt struct {
+	ConfirmedAt           sql.NullTime
+	ID                    uuid.UUID
+	NotificationID        uuid.UUID
+	ProviderAccountDigest []byte
+	ProviderMessageDigest []byte
+	RecipientDigest       []byte
+	RouteDigest           []byte
+	StartedAt             time.Time
+	Status                string
+}
+
+type AlertNotificationDeliveryStatusEvent struct {
+	AttemptID  uuid.UUID
+	ObservedAt time.Time
+	Status     EnumOutgoingMessagesStatus
+}
+
+type AlertNotificationResponseResult struct {
+	Action         string
+	AlertID        int64
+	AppliedAt      time.Time
+	AttemptID      uuid.UUID
+	ID             uuid.UUID
+	NotificationID uuid.UUID
+	Outcome        string
 }
 
 type AlertStatusSubscription struct {
@@ -1167,7 +1196,9 @@ type EscalationPolicyState struct {
 	LastEscalation             sql.NullTime
 	LoopCount                  int32
 	NextEscalation             sql.NullTime
+	ResponseRecheckAt          sql.NullTime
 	ServiceID                  uuid.UUID
+	StageEntryID               uuid.NullUUID
 }
 
 type EscalationPolicyStep struct {
@@ -1315,6 +1346,30 @@ type Label struct {
 	Value         string
 }
 
+type LogicalAlertNotification struct {
+	ContactMethodID           uuid.UUID
+	ContactResponseVersion    uuid.UUID
+	CreatedAt                 time.Time
+	FirstAcceptedAt           sql.NullTime
+	ID                        uuid.UUID
+	IsBundle                  bool
+	MembershipResponseVersion uuid.UUID
+	OrganizationID            uuid.UUID
+	OriginalMemberCount       int32
+	Provider                  string
+	ReplyNonce                string
+	ReplyNumber               int64
+	UserID                    uuid.UUID
+}
+
+type LogicalAlertNotificationMember struct {
+	AlertID        int64
+	ID             uuid.UUID
+	NotificationID uuid.UUID
+	ServiceID      uuid.UUID
+	StageEntryID   uuid.UUID
+}
+
 type MessageStatusHistory struct {
 	ID            int64
 	MessageID     uuid.UUID
@@ -1365,14 +1420,40 @@ type NotificationChannelDuplicate struct {
 }
 
 type NotificationPolicyCycle struct {
-	AlertID     int32
-	Checked     bool
-	ID          uuid.UUID
-	LastTick    sql.NullTime
-	MultiAck    bool
-	RepeatCount int32
-	StartedAt   time.Time
-	UserID      uuid.UUID
+	AlertID                   int32
+	Checked                   bool
+	ID                        uuid.UUID
+	LastTick                  sql.NullTime
+	MembershipResponseVersion uuid.NullUUID
+	MultiAck                  bool
+	RepeatCount               int32
+	StageEntryID              uuid.NullUUID
+	StartedAt                 time.Time
+	UserID                    uuid.UUID
+}
+
+type NotificationStagePath struct {
+	AlertID                   int64
+	ContactMethodID           uuid.UUID
+	ContactResponseVersion    uuid.UUID
+	CycleID                   uuid.UUID
+	DelayMinutes              int32
+	DueAt                     time.Time
+	ID                        uuid.UUID
+	MembershipResponseVersion uuid.UUID
+	QueuedAt                  sql.NullTime
+	RuleID                    uuid.UUID
+	StageEntryID              uuid.UUID
+	UserID                    uuid.UUID
+}
+
+type NotificationStageRecipient struct {
+	AlertID                   int64
+	ID                        uuid.UUID
+	Initial                   bool
+	MembershipResponseVersion uuid.UUID
+	StageEntryID              uuid.UUID
+	UserID                    uuid.UUID
 }
 
 type OnCallDirectoryOrganization struct {
@@ -1410,31 +1491,36 @@ type OrganizationExpiryRecipient struct {
 }
 
 type OutgoingMessage struct {
-	AlertID                sql.NullInt64
-	AlertLogID             sql.NullInt64
-	ChannelID              uuid.NullUUID
-	ContactMethodID        uuid.NullUUID
-	CreatedAt              time.Time
-	CycleID                uuid.NullUUID
-	EscalationPolicyID     uuid.NullUUID
-	FiredAt                sql.NullTime
-	ID                     uuid.UUID
-	LastStatus             EnumOutgoingMessagesStatus
-	LastStatusAt           sql.NullTime
-	MessageType            EnumOutgoingMessagesType
-	NextRetryAt            sql.NullTime
-	ProviderMsgID          ProviderMessageID
-	ProviderSeq            int32
-	RetryCount             int32
-	ScheduleID             uuid.NullUUID
-	SendingDeadline        sql.NullTime
-	SentAt                 sql.NullTime
-	ServiceID              uuid.NullUUID
-	SrcValue               sql.NullString
-	StatusAlertIds         []int64
-	StatusDetails          string
-	UserID                 uuid.NullUUID
-	UserVerificationCodeID uuid.NullUUID
+	AlertID                      sql.NullInt64
+	AlertLogID                   sql.NullInt64
+	ChannelID                    uuid.NullUUID
+	ContactMethodID              uuid.NullUUID
+	ContactResponseVersion       uuid.NullUUID
+	CreatedAt                    time.Time
+	CycleID                      uuid.NullUUID
+	EscalationPolicyID           uuid.NullUUID
+	FiredAt                      sql.NullTime
+	ID                           uuid.UUID
+	LastStatus                   EnumOutgoingMessagesStatus
+	LastStatusAt                 sql.NullTime
+	MembershipResponseVersion    uuid.NullUUID
+	MessageType                  EnumOutgoingMessagesType
+	NextRetryAt                  sql.NullTime
+	NotificationStagePathID      uuid.NullUUID
+	ProviderMsgID                ProviderMessageID
+	ProviderSeq                  int32
+	ResponseBundleOrganizationID uuid.NullUUID
+	RetryCount                   int32
+	ScheduleID                   uuid.NullUUID
+	SendingDeadline              sql.NullTime
+	SentAt                       sql.NullTime
+	ServiceID                    uuid.NullUUID
+	SrcValue                     sql.NullString
+	StageEntryID                 uuid.NullUUID
+	StatusAlertIds               []int64
+	StatusDetails                string
+	UserID                       uuid.NullUUID
+	UserVerificationCodeID       uuid.NullUUID
 }
 
 type PersonalGraphqlApiKey struct {
@@ -1872,6 +1958,7 @@ type User struct {
 	Bio                           string
 	Email                         string
 	ID                            uuid.UUID
+	MembershipResponseVersion     uuid.UUID
 	Name                          string
 	PersonalKeyAuthorityVersion   int64
 	Role                          EnumUserRole
@@ -1925,6 +2012,7 @@ type UserCmnrDeleteAuditEvent struct {
 }
 
 type UserContactMethod struct {
+	ContactResponseVersion    uuid.UUID
 	Dest                      NullDestV1
 	DirectoryAuthorityVersion sql.NullInt64
 	DirectoryGrantHome        uuid.NullUUID

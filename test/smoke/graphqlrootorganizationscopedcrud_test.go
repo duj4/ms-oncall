@@ -595,7 +595,7 @@ func requireScopedSmokeMessageLogIDs(t *testing.T, nodes []scopedSmokeMessageLog
 	require.Equal(t, want, got)
 }
 
-func requireScopedSmokeMessageLogNodes(t *testing.T, nodes []scopedSmokeMessageLogNode, h *harness.Harness, crossServiceVisible bool) {
+func requirePlatformSmokeMessageLogNodes(t *testing.T, nodes []scopedSmokeMessageLogNode, h *harness.Harness) {
 	t.Helper()
 
 	byID := make(map[string]scopedSmokeMessageLogNode, len(nodes))
@@ -611,15 +611,10 @@ func requireScopedSmokeMessageLogNodes(t *testing.T, nodes []scopedSmokeMessageL
 	require.Equal(t, "Human Scoped Service 01", *own.ServiceName)
 
 	cross := byID[h.UUID("message-log-cross")]
-	if crossServiceVisible {
-		require.NotNil(t, cross.ServiceID)
-		require.Equal(t, h.UUID("service-b1"), *cross.ServiceID)
-		require.NotNil(t, cross.ServiceName)
-		require.Equal(t, "Human Scoped Service 02", *cross.ServiceName)
-	} else {
-		require.Nil(t, cross.ServiceID)
-		require.Nil(t, cross.ServiceName)
-	}
+	require.NotNil(t, cross.ServiceID)
+	require.Equal(t, h.UUID("service-b1"), *cross.ServiceID)
+	require.NotNil(t, cross.ServiceName)
+	require.Equal(t, "Human Scoped Service 02", *cross.ServiceName)
 
 	withoutService := byID[h.UUID("message-log-without-service")]
 	require.Nil(t, withoutService.ServiceID)
@@ -680,28 +675,36 @@ func TestGraphQLMessageLogsOrganizationScoped(t *testing.T) {
 				nodes { id serviceID serviceName }
 				pageInfo { hasNextPage }
 			}
-			noServiceSearch: messageLogs(input: {first: 10, search: "no-service-message-log@example.invalid"}) {
+			rawDestinationSearch: messageLogs(input: {first: 10, search: "no-service-message-log@example.invalid"}) {
+				nodes { id }
+				pageInfo { hasNextPage }
+			}
+			noServiceSearch: messageLogs(input: {first: 10, search: "EMAIL", omit: [%q, %q]}) {
 				nodes { id serviceID serviceName }
 				pageInfo { hasNextPage }
 			}
 			debugMessages(input: {first: 10}) { id serviceID serviceName }
 		}
-	`, h.UUID("service-a1"), h.UUID("service-b1")))
+	`, h.UUID("service-a1"), h.UUID("service-b1"), h.UUID("message-log-own"), h.UUID("message-log-cross")))
 	require.Empty(t, humanResponse.Errors)
 	var humanResult struct {
-		OwnService         *struct{ ID, Name string }      `json:"ownService"`
-		CrossService       *struct{ ID, Name string }      `json:"crossService"`
-		MessageLogs        scopedSmokeMessageLogConnection `json:"messageLogs"`
-		CrossServiceSearch scopedSmokeMessageLogConnection `json:"crossServiceSearch"`
-		SameServiceSearch  scopedSmokeMessageLogConnection `json:"sameServiceSearch"`
-		NoServiceSearch    scopedSmokeMessageLogConnection `json:"noServiceSearch"`
-		DebugMessages      []scopedSmokeMessageLogNode     `json:"debugMessages"`
+		OwnService           *struct{ ID, Name string }      `json:"ownService"`
+		CrossService         *struct{ ID, Name string }      `json:"crossService"`
+		MessageLogs          scopedSmokeMessageLogConnection `json:"messageLogs"`
+		CrossServiceSearch   scopedSmokeMessageLogConnection `json:"crossServiceSearch"`
+		SameServiceSearch    scopedSmokeMessageLogConnection `json:"sameServiceSearch"`
+		NoServiceSearch      scopedSmokeMessageLogConnection `json:"noServiceSearch"`
+		RawDestinationSearch scopedSmokeMessageLogConnection `json:"rawDestinationSearch"`
+		DebugMessages        []scopedSmokeMessageLogNode     `json:"debugMessages"`
 	}
 	require.NoError(t, json.Unmarshal(humanResponse.Data, &humanResult))
 	require.NotNil(t, humanResult.OwnService)
 	require.Equal(t, h.UUID("service-a1"), humanResult.OwnService.ID)
-	require.Nil(t, humanResult.CrossService)
-	requireScopedSmokeMessageLogNodes(t, humanResult.MessageLogs.Nodes, h, false)
+	// The fixture's current Human has platform authority across Normal Organizations.
+	require.NotNil(t, humanResult.CrossService)
+	require.Equal(t, h.UUID("service-b1"), humanResult.CrossService.ID)
+	require.Equal(t, "Human Scoped Service 02", humanResult.CrossService.Name)
+	requirePlatformSmokeMessageLogNodes(t, humanResult.MessageLogs.Nodes, h)
 	requireScopedSmokeMessageLogIDs(t, humanResult.MessageLogs.Nodes,
 		h.UUID("message-log-without-service"),
 		h.UUID("message-log-cross"),
@@ -710,8 +713,10 @@ func TestGraphQLMessageLogsOrganizationScoped(t *testing.T) {
 	require.False(t, humanResult.MessageLogs.PageInfo.HasNextPage)
 
 	requireScopedSmokeMessageLogIDs(t, humanResult.CrossServiceSearch.Nodes, h.UUID("message-log-cross"))
-	require.Nil(t, humanResult.CrossServiceSearch.Nodes[0].ServiceID)
-	require.Nil(t, humanResult.CrossServiceSearch.Nodes[0].ServiceName)
+	require.NotNil(t, humanResult.CrossServiceSearch.Nodes[0].ServiceID)
+	require.Equal(t, h.UUID("service-b1"), *humanResult.CrossServiceSearch.Nodes[0].ServiceID)
+	require.NotNil(t, humanResult.CrossServiceSearch.Nodes[0].ServiceName)
+	require.Equal(t, "Human Scoped Service 02", *humanResult.CrossServiceSearch.Nodes[0].ServiceName)
 	require.False(t, humanResult.CrossServiceSearch.PageInfo.HasNextPage)
 	require.Len(t, humanResult.CrossServiceSearch.Stats.TimeSeries, 1)
 	require.Equal(t, float64(1), humanResult.CrossServiceSearch.Stats.TimeSeries[0].Value)
@@ -723,11 +728,14 @@ func TestGraphQLMessageLogsOrganizationScoped(t *testing.T) {
 	require.Equal(t, "Human Scoped Service 01", *humanResult.SameServiceSearch.Nodes[0].ServiceName)
 	require.False(t, humanResult.SameServiceSearch.PageInfo.HasNextPage)
 
+	// PA search includes contact method type and excludes raw destination values.
+	require.Empty(t, humanResult.RawDestinationSearch.Nodes)
+	require.False(t, humanResult.RawDestinationSearch.PageInfo.HasNextPage)
 	requireScopedSmokeMessageLogIDs(t, humanResult.NoServiceSearch.Nodes, h.UUID("message-log-without-service"))
 	require.Nil(t, humanResult.NoServiceSearch.Nodes[0].ServiceID)
 	require.Nil(t, humanResult.NoServiceSearch.Nodes[0].ServiceName)
 	require.False(t, humanResult.NoServiceSearch.PageInfo.HasNextPage)
-	requireScopedSmokeMessageLogNodes(t, humanResult.DebugMessages, h, false)
+	requirePlatformSmokeMessageLogNodes(t, humanResult.DebugMessages, h)
 	requireScopedSmokeMessageLogIDs(t, humanResult.DebugMessages,
 		h.UUID("message-log-without-service"),
 		h.UUID("message-log-cross"),
@@ -744,6 +752,10 @@ func TestGraphQLMessageLogsOrganizationScoped(t *testing.T) {
 			debugMessages(input: {first: 10}) { id serviceID serviceName }
 		}
 	`
+	_, err = h.App().DB().Exec(`UPDATE users SET role = 'user' WHERE id = $1`, h.UUID("scoped-user-b"))
+	require.NoError(t, err)
+	orgAdmin := h.GraphQLQueryUserT(t, h.UUID("scoped-user-b"), queryDocument)
+	require.NotEmpty(t, orgAdmin.Errors)
 	token := legacyRetirementToken(t, h, queryDocument)
 	legacyRetirementDenied(t, h, token, map[string]any{"operationName": "MessageLogCompatibility"})
 }

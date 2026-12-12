@@ -23,6 +23,8 @@ import ReactGA from 'react-ga4'
 import { useConfigValue } from '../util/RequireConfig'
 import AlertFeedbackDialog from './components/AlertFeedbackDialog'
 import { Target } from 'web/src/schema'
+import { useOrganizationManagement } from '../main/OrganizationManagement'
+import { useSearch } from 'wouter'
 
 type AlertsListProps = {
   secondaryActions?: ReactElement
@@ -109,6 +111,8 @@ function getStatusFilter(s: string): string[] {
 
 export default function AlertsList(props: AlertsListProps): React.JSX.Element {
   const classes = useStyles()
+  const scope = useOrganizationManagement()
+  const search = useSearch()
 
   // event sent to Google Analytics
   const [event, setEvent] = useState('')
@@ -170,13 +174,26 @@ export default function AlertsList(props: AlertsListProps): React.JSX.Element {
     .filter((a: Target) => a.type === 'service')
     .map((a: Target) => a.id)
 
+  const allNormalOrganizations =
+    Boolean(scope?.identity.isPlatformAdmin) &&
+    !serviceID &&
+    !policyID &&
+    (new URLSearchParams(search).get('org') === 'all' ||
+      (scope?.target.id === scope?.identity.homeOrganization.id &&
+        scope?.identity.homeClassification === 'DEFAULT'))
+
   // alerts list query variables
   const variables = {
     input: {
       filterByStatus: getStatusFilter(filter),
       first: 25,
+      allNormalOrganizations,
+      targetOrganizationID: allNormalOrganizations
+        ? undefined
+        : scope?.target.id,
       // default to favorites only, unless viewing alerts from a service or policy page
-      favoritesOnly: !serviceID && !policyID && !allServices,
+      favoritesOnly:
+        !serviceID && !policyID && !allServices && !allNormalOrganizations,
       includeNotified: !serviceID && !policyID, // keep service list alerts specific to that service,
       filterByServiceID: serviceID
         ? [serviceID]
@@ -366,13 +383,18 @@ export default function AlertsList(props: AlertsListProps): React.JSX.Element {
                 <AlertsListFilter allowShowAll={!serviceID && !policyID} />
               )
             }
-            renderCreateDialog={(onClose) => (
-              <CreateAlertDialog
-                serviceID={serviceID}
-                onClose={onClose}
-                onlyIDs={policyID ? policyServiceIDs : undefined}
-              />
-            )}
+            renderCreateDialog={
+              allNormalOrganizations &&
+              scope?.identity.homeClassification === 'DEFAULT'
+                ? undefined
+                : (onClose) => (
+                    <CreateAlertDialog
+                      serviceID={serviceID}
+                      onClose={onClose}
+                      onlyIDs={policyID ? policyServiceIDs : undefined}
+                    />
+                  )
+            }
             createLabel='Alert'
             cardHeader={
               props.cardHeader ?? (
@@ -390,13 +412,13 @@ export default function AlertsList(props: AlertsListProps): React.JSX.Element {
           />
         </Grid>
       </Grid>
-      <AlertFeedbackDialog
-        open={showFeedbackDialog.length > 0}
-        onClose={() => {
-          setShowFeedbackDialog([])
-        }}
-        alertIDs={showFeedbackDialog}
-      />
+      {showFeedbackDialog.length > 0 && (
+        <AlertFeedbackDialog
+          open
+          onClose={() => setShowFeedbackDialog([])}
+          alertIDs={showFeedbackDialog}
+        />
+      )}
     </React.Fragment>
   )
 }

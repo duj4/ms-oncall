@@ -89,7 +89,7 @@ func (db *DB) update(ctx context.Context, all bool, alertID *int) error {
 		return errors.Wrap(err, "escalate forced or expired")
 	}
 
-	return nil
+	return db.recoverNotificationRecipients(ctx)
 }
 
 func (db *DB) processEscalations(ctx context.Context, stmt *sql.Stmt, scan func(*sql.Rows) (int, *alertlog.EscalationMetaData, error)) error {
@@ -110,6 +110,7 @@ func (db *DB) processEscalations(ctx context.Context, stmt *sql.Stmt, scan func(
 	defer rows.Close()
 
 	batch := make(map[alertlog.EscalationMetaData][]int)
+	var entered []int64
 
 	for rows.Next() {
 		id, esc, err := scan(rows)
@@ -117,6 +118,7 @@ func (db *DB) processEscalations(ctx context.Context, stmt *sql.Stmt, scan func(
 			return err
 		}
 		batch[*esc] = append(batch[*esc], id)
+		entered = append(entered, int64(id))
 	}
 	if err := rows.Err(); err != nil {
 		return err
@@ -132,5 +134,8 @@ func (db *DB) processEscalations(ctx context.Context, stmt *sql.Stmt, scan func(
 		}
 	}
 
+	if err := recordStagePaths(ctx, tx, entered, true); err != nil {
+		return err
+	}
 	return tx.Commit()
 }

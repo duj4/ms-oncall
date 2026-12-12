@@ -79,3 +79,11 @@ func validSID(n string) string {
 
 	return n
 }
+
+// callbackAccount uses the account associated with the verified signing
+// configuration and rejects a conflicting account in the signed form.
+func callbackAccount(req *http.Request) (string, bool) {
+	account := config.FromContext(req.Context()).Twilio.AccountSID
+	claimed := req.FormValue("AccountSid")
+	return account, account != "" && (claimed == "" || claimed == account)
+}

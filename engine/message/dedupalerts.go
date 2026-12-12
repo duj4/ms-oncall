@@ -3,6 +3,7 @@ package message
 import (
 	"sort"
 
+	"github.com/google/uuid"
 	"github.com/target/goalert/notification"
 )
 
@@ -20,13 +21,21 @@ func dedupAlerts(msgs []Message, bundleFunc func(parentID string, duplicateIDs [
 	type msgKey struct {
 		notification.DestID
 		AlertID int
+		Stage   uuid.NullUUID
+		Path    uuid.NullUUID
 	}
 	alerts := make(map[msgKey]string, len(msgs))
 	duplicates := make(map[string][]string)
 
 	for _, msg := range toProcess {
 		// check if we have seen this alert before
-		key := msgKey{msg.DestID, msg.AlertID}
+		if msg.ResponseFrozen {
+			result = append(result, msg)
+			continue
+		}
+		// Ordinary rules that become due together share one send within a stage.
+		// MultiAck retains its distinct rule paths.
+		key := msgKey{msg.DestID, msg.AlertID, msg.StageEntry, msg.DedupStagePath}
 
 		if parentID, ok := alerts[key]; ok {
 			duplicates[parentID] = append(duplicates[parentID], msg.ID)

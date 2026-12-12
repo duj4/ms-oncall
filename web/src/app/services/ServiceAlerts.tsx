@@ -8,6 +8,7 @@ import makeStyles from '@mui/styles/makeStyles'
 import AlertsList from '../alerts/AlertsList'
 import FormDialog from '../dialogs/FormDialog'
 import AlertsListFilter from '../alerts/components/AlertsListFilter'
+import { useOrganizationManagement } from '../main/OrganizationManagement'
 
 const mutation = gql`
   mutation UpdateAlertsByServiceMutation($input: UpdateAlertsByServiceInput!) {
@@ -25,6 +26,9 @@ export default function ServiceAlerts(props: {
   serviceID: string
 }): JSX.Element {
   const classes = useStyles()
+  const identity = useOrganizationManagement()?.identity
+  const canManageAll =
+    identity?.isPlatformAdmin || identity?.homeOrgRole === 'ORG_ADMIN'
 
   const [alertStatus, setAlertStatus] = useState('')
   const [showDialog, setShowDialog] = useState(false)
@@ -53,12 +57,14 @@ export default function ServiceAlerts(props: {
       <Grid item>
         <AlertsListFilter />
       </Grid>
-      <Grid item>
-        <ButtonGroup variant='outlined'>
-          <Button onClick={handleClickAckAll}>Acknowledge All</Button>
-          <Button onClick={handleClickCloseAll}>Close All</Button>
-        </ButtonGroup>
-      </Grid>
+      {canManageAll && (
+        <Grid item>
+          <ButtonGroup variant='outlined'>
+            <Button onClick={handleClickAckAll}>Acknowledge All</Button>
+            <Button onClick={handleClickCloseAll}>Close All</Button>
+          </ButtonGroup>
+        </Grid>
+      )}
     </Grid>
   )
 

@@ -349,9 +349,31 @@ func projections(kind ds.ResourceKind) []projection {
 			table string
 			ref   ds.ResourceKind
 			rel   ds.RelationshipKind
-		}{{"alert_data", ds.ResourceAlertData, ds.RelationshipAlertData}, {"alert_feedback", ds.ResourceAlertFeedback, ds.RelationshipAlertFeedback}, {"alert_metrics", ds.ResourceAlertMetrics, ds.RelationshipAlertMetrics}, {"alert_status_subscriptions", ds.ResourceAlertStatusSubscription, ds.RelationshipAlertSubscription}, {"notification_policy_cycles", ds.ResourceNotificationPolicyCycle, ds.RelationshipAlertCycle}, {"escalation_policy_state", ds.ResourceEscalationPolicyState, ds.RelationshipAlertState}, {"alert_logs", ds.ResourceAlertLog, ds.RelationshipAlertLog}} {
+		}{{"alert_data", ds.ResourceAlertData, ds.RelationshipAlertData}, {"alert_feedback", ds.ResourceAlertFeedback, ds.RelationshipAlertFeedback}, {"alert_metrics", ds.ResourceAlertMetrics, ds.RelationshipAlertMetrics}, {"alert_status_subscriptions", ds.ResourceAlertStatusSubscription, ds.RelationshipAlertSubscription}, {"notification_policy_cycles", ds.ResourceNotificationPolicyCycle, ds.RelationshipAlertCycle}, {"escalation_policy_state", ds.ResourceEscalationPolicyState, ds.RelationshipAlertState}, {"alert_logs", ds.ResourceAlertLog, ds.RelationshipAlertLog}, {"logical_alert_notification_members", ds.ResourceAlertNotificationMember, ds.RelationshipAlertNotificationMember}, {"alert_notification_response_results", ds.ResourceAlertResponseResult, ds.RelationshipAlertResponseResult}, {"notification_stage_recipients", ds.ResourceAlertStageRecipient, ds.RelationshipAlertStageRecipient}, {"notification_stage_paths", ds.ResourceAlertStagePath, ds.RelationshipAlertStagePath}} {
 			add(edge(t.rel, kind, t.ref, "public."+t.table+" child LEFT JOIN public.alerts a ON a.id=child.alert_id LEFT JOIN public.services s ON s.id=a.service_id", "child.alert_id", "child.alert_id", "child.id", "s.organization_id"))
 		}
+		// Account for shared evidence only once per actual root identity.
+		// The requested Service set includes co-selected roots outside this pass.
+		const members = `public.logical_alert_notification_members member
+			JOIN public.logical_alert_notifications n ON n.id=member.notification_id`
+		const others = `(SELECT 1 FROM public.logical_alert_notification_members survivor
+			JOIN public.alerts a ON a.id=survivor.alert_id
+			JOIN public.services s ON s.id=a.service_id
+			WHERE survivor.notification_id=n.id
+			AND NOT (s.organization_id=n.organization_id AND s.id=ANY($5::uuid[])))`
+		const lastMember = ` JOIN LATERAL (SELECT 1 WHERE NOT EXISTS ` + others + `) remaining ON true`
+		const sharedMember = ` JOIN LATERAL (SELECT 1 WHERE EXISTS ` + others + `) remaining ON true`
+		add(edge(ds.RelationshipAlertNotificationLastMember, kind, ds.ResourceAlertLogicalNotification,
+			members+lastMember, "member.alert_id", "member.alert_id", "n.id", "n.organization_id"))
+		add(edge(ds.RelationshipAlertNotificationShared, kind, ds.ResourceAlertLogicalNotification,
+			members+sharedMember, "member.alert_id", "member.alert_id", "n.id", "n.organization_id"))
+		add(edge(ds.RelationshipAlertNotificationDelivery, kind, ds.ResourceAlertDeliveryAttempt,
+			members+lastMember+` JOIN public.alert_notification_delivery_attempts d ON d.notification_id=n.id`,
+			"member.alert_id", "member.alert_id", "d.id", "n.organization_id"))
+		add(edge(ds.RelationshipOutgoingMessage, kind, ds.ResourceOutgoingMessage,
+			members+` JOIN public.outgoing_messages m ON m.id=n.id
+				AND m.alert_id IS NULL AND m.service_id IS NULL AND m.cycle_id IS NULL`,
+			"member.alert_id", "member.alert_id", "m.id", "n.organization_id"))
 	}
 	return out
 }

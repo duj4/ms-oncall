@@ -74,10 +74,10 @@ func (t *twiMLResponse) AddOptions(options ...menuOption) {
 			t.Sayf("To close, press %s.", digitClose)
 		case optionAckAll:
 			t.expectResponse = true
-			t.Sayf("To acknowledge all, press %s.", digitAck)
+			t.Sayf("To acknowledge these alerts, press %s.", digitAck)
 		case optionCloseAll:
 			t.expectResponse = true
-			t.Sayf("To close all, press %s.", digitClose)
+			t.Sayf("To close these alerts, press %s.", digitClose)
 		default:
 			panic("Unknown option")
 		}

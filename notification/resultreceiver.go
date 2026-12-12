@@ -10,7 +10,8 @@ import (
 type ResultReceiver interface {
 	SetSendResult(ctx context.Context, res *SendResult) error
 
-	Receive(ctx context.Context, callbackID string, result Result) error
+	Receive(ctx context.Context, response Response) (ResponseOutcome, error)
+	ConfirmDelivery(ctx context.Context, receipt DeliveryReceipt) error
 	Start(context.Context, gadb.DestV1) error
 	Stop(context.Context, gadb.DestV1) error
 

@@ -1,5 +1,5 @@
-import React, { useState, useEffect } from 'react'
-import { useQuery, useMutation, gql } from 'urql'
+import React, { useState } from 'react'
+import { useMutation, gql } from 'urql'
 import Button from '@mui/material/Button'
 import Checkbox from '@mui/material/Checkbox'
 import FormGroup from '@mui/material/FormGroup'
@@ -8,79 +8,85 @@ import TextField from '@mui/material/TextField'
 import { Card, CardContent, CardHeader, Typography } from '@mui/material'
 import CardActions from '../../details/CardActions'
 
-const query = gql`
-  query AlertFeedbackQuery($id: Int!) {
-    alert(id: $id) {
+const mutation = gql`
+  mutation SetAlertNoiseReasonMutation($input: UpdateAlertsInput!) {
+    updateAlerts(input: $input) {
       id
       noiseReason
     }
   }
 `
 
-export const mutation = gql`
-  mutation SetAlertNoiseReasonMutation($input: SetAlertNoiseReasonInput!) {
-    setAlertNoiseReason(input: $input)
-  }
-`
-
 interface AlertFeedbackProps {
   alertID: number
-  alertIDs?: Array<number>
+  noiseReason: string
+  onSaved: () => void
+  onCancel?: () => void
 }
 
 export const options = ['False positive', 'Not actionable', 'Poor details']
 
+export function useSaveAlertFeedback(): {
+  save: (
+    alertIDs: Array<string | number>,
+    noiseReason: string,
+  ) => Promise<number | null>
+  fetching: boolean
+  error: string
+} {
+  const [{ fetching }, commit] = useMutation<{
+    updateAlerts?: Array<{ id: string; noiseReason: string }> | null
+  }>(mutation)
+  const [error, setError] = useState('')
+
+  async function save(
+    alertIDs: Array<string | number>,
+    noiseReason: string,
+  ): Promise<number | null> {
+    setError('')
+    try {
+      const result = await commit({ input: { alertIDs, noiseReason } })
+      if (result.error) {
+        setError(result.error.message)
+        return null
+      }
+      const updated = result.data?.updateAlerts
+      if (Array.isArray(updated) && updated.length === alertIDs.length) {
+        return updated.length
+      }
+    } catch (error) {
+      if (error instanceof Error) {
+        setError(error.message)
+        return null
+      }
+    }
+    setError('The server did not confirm the feedback update.')
+    return null
+  }
+
+  return { save, fetching, error }
+}
+
 export default function AlertFeedback(
   props: AlertFeedbackProps,
 ): React.JSX.Element {
-  const { alertID } = props
-
-  const [{ data }] = useQuery({
-    query,
-    variables: {
-      id: alertID,
-    },
-  })
-
-  const dataNoiseReason = data?.alert?.noiseReason ?? ''
-
-  const getDefaults = (): [Array<string>, string] => {
-    const vals = dataNoiseReason !== '' ? dataNoiseReason.split('|') : []
-    let defaultValue: Array<string> = []
-    let defaultOther = ''
-    vals.forEach((val: string) => {
-      if (!options.includes(val)) {
-        defaultOther = val
-      } else {
-        defaultValue = [...defaultValue, val]
-      }
-    })
-
-    return [defaultValue, defaultOther]
-  }
-
-  const defaults = getDefaults()
-  const [noiseReasons, setNoiseReasons] = useState<Array<string>>(defaults[0])
-  const [other, setOther] = useState(defaults[1])
-  const [otherChecked, setOtherChecked] = useState(Boolean(defaults[1]))
-  const [mutationStatus, commit] = useMutation(mutation)
-  const { error } = mutationStatus
-
-  useEffect(() => {
-    const v = getDefaults()
-    setNoiseReasons(v[0])
-    setOther(v[1])
-    setOtherChecked(Boolean(v[1]))
-  }, [dataNoiseReason])
+  const { alertID, noiseReason, onSaved, onCancel } = props
+  const initialReasons = noiseReason ? noiseReason.split('|') : []
+  const initialOther = initialReasons
+    .filter((reason) => !options.includes(reason))
+    .join('|')
+  const [noiseReasons, setNoiseReasons] = useState(
+    initialReasons.filter((reason) => options.includes(reason)),
+  )
+  const [other, setOther] = useState(initialOther)
+  const [otherChecked, setOtherChecked] = useState(Boolean(initialOther))
+  const { save, fetching, error } = useSaveAlertFeedback()
 
   function handleSubmit(): void {
     let n = noiseReasons.slice()
     if (other !== '' && otherChecked) n = [...n, other]
-    commit({
-      input: {
-        alertID,
-        noiseReason: n.join('|'),
-      },
+    save([alertID], n.join('|')).then((count) => {
+      if (count) onSaved()
     })
   }
 
@@ -97,7 +103,9 @@ export default function AlertFeedback(
 
   return (
     <Card>
-      <CardHeader title='Is this alert noise?' />
+      <CardHeader
+        title={noiseReason ? 'Edit feedback' : 'Is this alert noise?'}
+      />
       <CardContent sx={{ pt: 0 }}>
         <FormGroup>
           {options.map((option) => (
@@ -142,9 +150,9 @@ export default function AlertFeedback(
             disableTypography
           />
         </FormGroup>
-        {error?.message && (
-          <Typography color='error' sx={{ pt: 2 }}>
-            {error?.message}
+        {error && (
+          <Typography role='alert' color='error' sx={{ pt: 2 }}>
+            {error}
           </Typography>
         )}
       </CardContent>
@@ -155,11 +163,23 @@ export default function AlertFeedback(
             key='submit'
             variant='contained'
             onClick={handleSubmit}
-            disabled={!noiseReasons.length && !other}
+            disabled={
+              fetching ||
+              (!noiseReasons.length && !(otherChecked && other) && !noiseReason)
+            }
           >
             Submit
           </Button>,
         ]}
+        secondaryActions={
+          onCancel
+            ? [
+                <Button key='cancel' onClick={onCancel} disabled={fetching}>
+                  Cancel
+                </Button>,
+              ]
+            : undefined
+        }
       />
     </Card>
   )

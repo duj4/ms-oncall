@@ -19,10 +19,10 @@ const multiAckSQL = `
 		({{uuid "u1"}}, 'bob', 'bob@example.com', 'user'),
 		({{uuid "u2"}}, 'jane', 'jane@example.com', 'user');
 
-	insert into user_contact_methods (id, user_id, name, type, value)
+	insert into user_contact_methods (id, user_id, name, type, value, pending)
 	values
-		({{uuid "c1"}}, {{uuid "u1"}}, 'personal', 'SMS', {{phone "1"}}),
-		({{uuid "c2"}}, {{uuid "u2"}}, 'personal', 'SMS', {{phone "2"}});
+		({{uuid "c1"}}, {{uuid "u1"}}, 'personal', 'SMS', {{phone "1"}}, false),
+		({{uuid "c2"}}, {{uuid "u2"}}, 'personal', 'SMS', {{phone "2"}}, false);
 
 	insert into user_notification_rules (user_id, contact_method_id, delay_minutes)
 	values
@@ -65,12 +65,11 @@ func TestMultiAckOtherUsersStillNotified(t *testing.T) {
 	d1 := tw.Device(h.Phone("1"))
 	d2 := tw.Device(h.Phone("2"))
 
-	d1.ExpectSMS("testing")
+	first1 := d1.ExpectSMS("testing")
 	d2.ExpectSMS("testing")
 
 	// bob acknowledges; without multi-ack this would cancel jane's 30m rule.
-	d1.SendSMS("ack198")
-	d1.ExpectSMS("acknowledged")
+	first1.ThenReply(notificationReply(t, first1, 1)).ThenExpect("Response applied to 1 of 1 notified alerts")
 
 	h.FastForward(31 * time.Minute)
 	h.Trigger()
@@ -91,11 +90,10 @@ func TestMultiAckAckerNotNotified(t *testing.T) {
 	d1 := tw.Device(h.Phone("1"))
 	d2 := tw.Device(h.Phone("2"))
 
-	d1.ExpectSMS("testing")
+	first1 := d1.ExpectSMS("testing")
 	d2.ExpectSMS("testing")
 
-	d1.SendSMS("ack198")
-	d1.ExpectSMS("acknowledged")
+	first1.ThenReply(notificationReply(t, first1, 1)).ThenExpect("Response applied to 1 of 1 notified alerts")
 
 	// jane never acknowledges, so she still gets her 30m rule; bob must not.
 	h.FastForward(31 * time.Minute)
@@ -118,14 +116,12 @@ func TestMultiAckSecondAckRecorded(t *testing.T) {
 	d1 := tw.Device(h.Phone("1"))
 	d2 := tw.Device(h.Phone("2"))
 
-	d1.ExpectSMS("testing")
-	d2.ExpectSMS("testing")
+	first1 := d1.ExpectSMS("testing")
+	first2 := d2.ExpectSMS("testing")
 
-	d1.SendSMS("ack198")
-	d1.ExpectSMS("acknowledged")
+	first1.ThenReply(notificationReply(t, first1, 1)).ThenExpect("Response applied to 1 of 1 notified alerts")
 
-	d2.SendSMS("ack198")
-	d2.ExpectSMS("acknowledged")
+	first2.ThenReply(notificationReply(t, first2, 1)).ThenExpect("Response applied to 1 of 1 notified alerts")
 
 	h.FastForward(time.Minute)
 
@@ -170,10 +166,10 @@ func TestMultiAckEscalationAfterAck(t *testing.T) {
 		({{uuid "u1"}}, 'bob', 'bob@example.com', 'user'),
 		({{uuid "u2"}}, 'jane', 'jane@example.com', 'user');
 
-	insert into user_contact_methods (id, user_id, name, type, value)
+	insert into user_contact_methods (id, user_id, name, type, value, pending)
 	values
-		({{uuid "c1"}}, {{uuid "u1"}}, 'personal', 'SMS', {{phone "1"}}),
-		({{uuid "c2"}}, {{uuid "u2"}}, 'personal', 'SMS', {{phone "2"}});
+		({{uuid "c1"}}, {{uuid "u1"}}, 'personal', 'SMS', {{phone "1"}}, false),
+		({{uuid "c2"}}, {{uuid "u2"}}, 'personal', 'SMS', {{phone "2"}}, false);
 
 	insert into user_notification_rules (user_id, contact_method_id, delay_minutes)
 	values
@@ -213,19 +209,17 @@ func TestMultiAckEscalationAfterAck(t *testing.T) {
 	d2 := tw.Device(h.Phone("2"))
 
 	// step 1: only bob.
-	d1.ExpectSMS("testing")
-	d1.SendSMS("ack198")
-	d1.ExpectSMS("acknowledged")
+	first1 := d1.ExpectSMS("testing")
+	first1.ThenReply(notificationReply(t, first1, 1)).ThenExpect("Response applied to 1 of 1 notified alerts")
 
 	// Escalate to step 2, which creates fresh cycles for bob and jane.
 	h.Escalate(198, 0)
 	d1.ExpectSMS("testing")
-	d2.ExpectSMS("testing")
+	second := d2.ExpectSMS("testing")
 
 	// jane acknowledges, putting the alert back into the acknowledged state.
 	// bob's step 2 cycle began after his own earlier ack, so it must survive.
-	d2.SendSMS("ack198")
-	d2.ExpectSMS("acknowledged")
+	second.ThenReply(notificationReply(t, second, 1)).ThenExpect("Response applied to 1 of 1 notified alerts")
 
 	h.FastForward(31 * time.Minute)
 	h.Trigger()
@@ -245,11 +239,12 @@ func TestMultiAckCloseStillCancels(t *testing.T) {
 	d1 := tw.Device(h.Phone("1"))
 	d2 := tw.Device(h.Phone("2"))
 
-	d1.ExpectSMS("testing")
+	first := d1.ExpectSMS("testing")
 	d2.ExpectSMS("testing")
 
-	d1.SendSMS("close198")
-	d1.ExpectSMS("closed")
+	first.ThenReply(notificationReply(t, first, 2)).
+		ThenExpect("Response applied to 1 of 1 notified alerts.")
+	multiAckStatus(t, h, 198, "closed")
 
 	// The 30-minute rules must not fire for anyone.
 	h.FastForward(31 * time.Minute)

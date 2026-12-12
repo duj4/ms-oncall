@@ -106,11 +106,33 @@ func (r *stableReader) lockServiceClosure(roots [][]string) error {
 			return unavailable()
 		}
 	}
-	for _, table := range []string{"alert_data", "alert_feedback", "alert_metrics"} {
+	for _, table := range []string{"alert_data", "alert_feedback", "alert_metrics", "notification_stage_recipients",
+		"notification_stage_paths", "alert_notification_response_results", "logical_alert_notification_members"} {
 		// Identifiers are a closed internal list; no payload or feedback is read.
 		if _, err := r.lockChildren(`SELECT id::text,alert_id::text FROM public.`+table+` WHERE alert_id=ANY($1::bigint[]) ORDER BY id LIMIT 10001`, pq.Array(aids)); err != nil {
 			return err
 		}
+	}
+	notificationRoots, err := r.lockChildren(`SELECT n.id::text
+		FROM public.logical_alert_notifications n WHERE EXISTS (
+			SELECT FROM public.logical_alert_notification_members member
+			WHERE member.notification_id = n.id AND member.alert_id = ANY($1::bigint[])
+		) ORDER BY n.id LIMIT 10001`, pq.Array(aids))
+	if err != nil {
+		return err
+	}
+	notificationIDs := column(notificationRoots, 0)
+	// Include surviving members so the last-member classification cannot
+	// change concurrently through retention or another Service delete.
+	if _, err := r.lockChildren(`SELECT id::text, notification_id::text, alert_id::text
+		FROM public.logical_alert_notification_members WHERE notification_id=ANY($1::uuid[])
+		ORDER BY id LIMIT 10001`, pq.Array(notificationIDs)); err != nil {
+		return err
+	}
+	if _, err := r.lockChildren(`SELECT id::text, notification_id::text
+		FROM public.alert_notification_delivery_attempts WHERE notification_id=ANY($1::uuid[])
+		ORDER BY id LIMIT 10001`, pq.Array(notificationIDs)); err != nil {
+		return err
 	}
 	subs, err := r.lockChildren(`SELECT id::text,alert_id::text,COALESCE(contact_method_id::text,''),COALESCE(channel_id::text,'') FROM public.alert_status_subscriptions WHERE alert_id=ANY($1::bigint[]) ORDER BY id LIMIT 10001`, pq.Array(aids))
 	if err != nil {
@@ -123,7 +145,8 @@ func (r *stableReader) lockServiceClosure(roots [][]string) error {
 	// Messages have WARNING deletion policy, but the frozen D09
 	// Service envelope cannot record their effects. Preserve them until a new
 	// audit contract is approved; never delete them as generic owned children.
-	messages, err := r.lockChildren(`SELECT id::text FROM public.outgoing_messages WHERE service_id=ANY($1::uuid[]) OR alert_id=ANY($2::bigint[]) OR cycle_id=ANY($3::uuid[]) ORDER BY id LIMIT 10001`, pq.Array(ids), pq.Array(aids), pq.Array(column(cycles, 0)))
+	messages, err := r.lockChildren(`SELECT id::text FROM public.outgoing_messages WHERE service_id=ANY($1::uuid[]) OR alert_id=ANY($2::bigint[]) OR cycle_id=ANY($3::uuid[]) OR id=ANY($4::uuid[]) ORDER BY id LIMIT 10001`,
+		pq.Array(ids), pq.Array(aids), pq.Array(column(cycles, 0)), pq.Array(notificationIDs))
 	if err != nil {
 		return err
 	}

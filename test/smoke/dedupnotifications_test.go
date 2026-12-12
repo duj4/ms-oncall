@@ -1,9 +1,11 @@
 package smoke
 
 import (
+	"context"
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/require"
 	"github.com/target/goalert/test/smoke/harness"
 )
 
@@ -15,24 +17,27 @@ func TestDedupNotifications(t *testing.T) {
 	t.Parallel()
 
 	sql := `
-	insert into users (id, name, email) 
-	values 
-		({{uuid "user"}}, 'bob', 'joe');
-	insert into user_contact_methods (id, user_id, name, type, value) 
+	insert into users (id, name, email, role)
 	values
-		({{uuid "cm1"}}, {{uuid "user"}}, 'personal', 'SMS', {{phone "1"}});
+		({{uuid "user"}}, 'bob', 'joe', 'user');
+	insert into user_contact_methods (id, user_id, name, type, value, pending)
+	values
+		({{uuid "cm1"}}, {{uuid "user"}}, 'personal', 'SMS', {{phone "1"}}, false),
+		({{uuid "cm2"}}, {{uuid "user"}}, 'email', 'EMAIL', {{email "1"}}, false);
 
 	insert into user_notification_rules (user_id, contact_method_id, delay_minutes) 
 	values
 		({{uuid "user"}}, {{uuid "cm1"}}, 1),
-		({{uuid "user"}}, {{uuid "cm1"}}, 2);
+		({{uuid "user"}}, {{uuid "cm1"}}, 2),
+		({{uuid "user"}}, {{uuid "cm2"}}, 1),
+		({{uuid "user"}}, {{uuid "cm2"}}, 2);
 
 	insert into escalation_policies (id, name, organization_id)
 	values
 		({{uuid "eid"}}, 'esc policy', {{smokeOrganizationID}});
-	insert into escalation_policy_steps (id, escalation_policy_id) 
+	insert into escalation_policy_steps (id, escalation_policy_id, delay)
 	values
-		({{uuid "esid"}}, {{uuid "eid"}});
+		({{uuid "esid"}}, {{uuid "eid"}}, 60);
 	insert into escalation_policy_actions (escalation_policy_step_id, user_id) 
 	values 
 		({{uuid "esid"}}, {{uuid "user"}});
@@ -40,29 +45,34 @@ func TestDedupNotifications(t *testing.T) {
 	insert into services (id, escalation_policy_id, name, organization_id)
 	values
 		({{uuid "sid"}}, {{uuid "eid"}}, 'service', {{smokeOrganizationID}});
-
-	insert into alerts (service_id, summary, dedup_key)
-	values
-		({{uuid "sid"}}, 'testing', 'auto:1:smoke:dedupnotifications_test:1:1');
-
-	update escalation_policy_state
-	set escalation_policy_step_id = {{uuid "esid"}},
-		escalation_policy_step_number = 0,
-		last_escalation = now(),
-		next_escalation = now() + '1 hour'::interval
-	where alert_id = 1;
-
-	insert into notification_policy_cycles (alert_id, user_id)
-	values
-		(1, {{uuid "user"}});
-
 `
 
-	h := harness.NewHarness(t, sql, "ms-oncall-resource-root-organization-ownership-persistence-v1")
+	h := harness.NewHarness(t, sql, "")
 	defer h.Close()
 
-	// Test that after 3 minutes, only 1 notification is generated
-	h.FastForward(time.Minute * 3)
+	a := h.CreateAlert(h.UUID("sid"), "testing")
+	h.Trigger()
+	require.NoError(t, h.App().Pause(context.Background()))
+	var paths int
+	require.NoError(t, h.App().DB().QueryRow(`SELECT count(*) FROM notification_stage_paths
+		WHERE alert_id=$1 AND queued_at IS NULL`, a.ID()).Scan(&paths))
+	require.Equal(t, 4, paths)
 
-	h.Twilio(t).Device(h.Phone("1")).ExpectSMS("testing")
+	h.FastForward(time.Minute * 3)
+	require.NoError(t, h.App().Resume(context.Background()))
+
+	tw := h.Twilio(t)
+	tw.Device(h.Phone("1")).ExpectSMS("testing", "to ack")
+	h.SMTP().ExpectMessage(h.Email("1"), "testing")
+	for _, cm := range []string{h.UUID("cm1"), h.UUID("cm2")} {
+		require.Eventually(t, func() bool {
+			var sent, bundled int
+			err := h.App().DB().QueryRow(`SELECT count(*) FILTER (WHERE sent_at IS NOT NULL),
+				count(*) FILTER (WHERE last_status='bundled') FROM outgoing_messages
+				WHERE alert_id=$1 AND contact_method_id=$2 AND message_type='alert_notification'`, a.ID(), cm).Scan(&sent, &bundled)
+			return err == nil && sent == 1 && bundled == 1
+		}, 5*time.Second, 20*time.Millisecond)
+	}
+	h.SMTP().WaitAndAssert()
+	tw.WaitAndAssert()
 }

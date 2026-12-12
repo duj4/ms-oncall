@@ -151,7 +151,7 @@ func (q *Query) MessageLogs(ctx context.Context, opts *graphql2.MessageLogSearch
 	if opts == nil {
 		opts = &graphql2.MessageLogSearchOptions{}
 	}
-	var searchOpts notification.SearchOptions
+	searchOpts := notification.SearchOptions{IncludeAlertEvidence: true}
 	if opts.Search != nil {
 		searchOpts.Search = *opts.Search
 	}
@@ -208,6 +208,8 @@ func (q *Query) MessageLogs(ctx context.Context, opts *graphql2.MessageLogSearch
 		log := _log
 		var dest gadb.DestV1
 		switch {
+		case log.HasAlertNotificationEvidence:
+			dest.Type = log.EvidenceProvider
 		case log.ContactMethodID != uuid.Nil:
 			dest.Type, err = q.CMStore.DiagnosticTypeByID(ctx, q.DB, log.ContactMethodID)
 			if err != nil {
@@ -222,14 +224,14 @@ func (q *Query) MessageLogs(ctx context.Context, opts *graphql2.MessageLogSearch
 		}
 
 		dm := graphql2.DebugMessage{
-			ID:         log.ID,
-			CreatedAt:  log.CreatedAt,
-			UpdatedAt:  log.LastStatusAt,
-			Type:       msgTypeFriendlyName(log.MessageType),
-			Status:     msgStatus(notification.Status{State: log.LastStatus, Details: log.StatusDetails}),
-			AlertID:    &log.AlertID,
-			RetryCount: log.RetryCount,
-			SentAt:     log.SentAt,
+			ID:                           log.ID,
+			CreatedAt:                    log.CreatedAt,
+			UpdatedAt:                    log.LastStatusAt,
+			Type:                         msgTypeFriendlyName(log.MessageType),
+			Status:                       msgStatus(notification.Status{State: log.LastStatus, Details: log.StatusDetails}),
+			HasAlertNotificationEvidence: log.HasAlertNotificationEvidence,
+			RetryCount:                   log.RetryCount,
+			SentAt:                       log.SentAt,
 		}
 		if dest.Type != "" {
 			dm.Destination = dest.Type
@@ -255,6 +257,15 @@ func (q *Query) MessageLogs(ctx context.Context, opts *graphql2.MessageLogSearch
 		}
 		if log.ProviderMsgID != nil {
 			dm.ProviderID = &log.ProviderMsgID.ExternalID
+		}
+		if log.HasAlertNotificationEvidence {
+			dm.Source = nil
+			dm.ProviderID = nil
+			if log.DeliveryAccepted {
+				dm.Status = "Accepted"
+			} else if log.LastStatus == notification.StateFailedPerm {
+				dm.Status = "Failed"
+			}
 		}
 
 		conn.Nodes = append(conn.Nodes, dm)

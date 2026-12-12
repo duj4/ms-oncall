@@ -15,9 +15,9 @@ func TestTwilioVoiceAck(t *testing.T) {
 	insert into users (id, name, email, role) 
 	values 
 		({{uuid "user"}}, 'bob', 'joe', 'user');
-	insert into user_contact_methods (id, user_id, name, type, value) 
+	insert into user_contact_methods (id, user_id, name, type, value, pending)
 	values
-		({{uuid "cm1"}}, {{uuid "user"}}, 'personal', 'VOICE', {{phone "1"}});
+		({{uuid "cm1"}}, {{uuid "user"}}, 'personal', 'VOICE', {{phone "1"}}, false);
 
 	insert into user_notification_rules (user_id, contact_method_id, delay_minutes) 
 	values
@@ -51,7 +51,7 @@ func TestTwilioVoiceAck(t *testing.T) {
 
 	d1.ExpectVoice("testing").
 		ThenPress("4").
-		ThenExpect("acknowledged")
+		ThenExpect("Response applied to 1 of 1 notified alerts")
 
 	h.FastForward(time.Hour)
 	// no more messages

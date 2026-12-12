@@ -18,7 +18,7 @@ func (p Policy) Normalize() (*Policy, error) {
 	err := validate.Many(
 		validate.IDName("Name", p.Name),
 		validate.Text("Description", p.Description, 1, 255),
-		validate.Range("Repeat", p.Repeat, 0, 5),
+		validate.Range("Repeat", p.Repeat, 0, 9),
 	)
 	if err != nil {
 		return nil, err

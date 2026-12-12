@@ -287,6 +287,27 @@ func txWrap(ctx context.Context, tx *sql.Tx, stmt *sql.Stmt) *sql.Stmt {
 	return tx.StmtContext(ctx, stmt)
 }
 
+type responseProviderKey struct{}
+
+// WithResponseProvider carries the provider verified by the response
+// transaction, including for evidence whose original outbox row is gone.
+func WithResponseProvider(ctx context.Context, provider string) context.Context {
+	return context.WithValue(ctx, responseProviderKey{}, provider)
+}
+
+func (s *Store) LogNotificationDelivery(ctx context.Context, tx *sql.Tx, alertIDs []int, userID uuid.UUID, provider string, notificationID uuid.UUID) error {
+	if err := permission.LimitCheckAny(ctx, permission.System); err != nil {
+		return err
+	}
+	// Product Audit for delivery authority is stored with the actual
+	// attempt. Alert history records the recipient and the notification ID.
+	ctx = permission.UserSourceContext(ctx, userID.String(), permission.RoleUser, &permission.SourceInfo{
+		Type: permission.SourceTypeNotificationCallback, ID: notificationID.String(),
+	})
+	return s.LogManyTx(WithResponseProvider(ctx, provider), tx, alertIDs, TypeNotificationSent,
+		NotificationMetaData{MessageID: notificationID.String()})
+}
+
 func (s *Store) logEntry(ctx context.Context, tx *sql.Tx, _type Type, meta interface{}) (*Entry, error) {
 	var classExtras []string
 	switch _type {
@@ -361,6 +382,14 @@ func (s *Store) logEntry(ctx context.Context, tx *sql.Tx, _type Type, meta inter
 		case permission.SourceTypeNotificationCallback:
 			r.subject._type = SubjectTypeUser
 			r.subject.userID = permission.UserNullUUID(ctx)
+			if provider, ok := ctx.Value(responseProviderKey{}).(string); ok {
+				info, err := s.reg.TypeInfo(ctx, provider)
+				if err != nil {
+					return nil, errors.Wrap(err, "lookup verified notification provider")
+				}
+				r.subject.classifier = info.Name
+				break
+			}
 
 			id, err := uuid.Parse(src.ID)
 			if err != nil {

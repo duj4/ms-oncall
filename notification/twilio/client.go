@@ -245,7 +245,7 @@ func (voice *VoiceOptions) StatusCallbackURL(cfg config.Config) (string, error) 
 	if voice == nil {
 		voice = &VoiceOptions{}
 	}
-	return cfg.CallbackURL("/api/v2/twilio/call/status", voice.CallbackParams), nil
+	return deliveryStatusCallbackURL(cfg, "/api/v2/twilio/call/status", voice.CallbackParams), nil
 }
 
 // StatusCallbackURL will return the status callback url for the given configuration.
@@ -253,7 +253,16 @@ func (sms *SMSOptions) StatusCallbackURL(cfg config.Config) (string, error) {
 	if sms == nil {
 		sms = &SMSOptions{}
 	}
-	return cfg.CallbackURL("/api/v2/twilio/message/status", sms.CallbackParams), nil
+	return deliveryStatusCallbackURL(cfg, "/api/v2/twilio/message/status", sms.CallbackParams), nil
+}
+
+func deliveryStatusCallbackURL(cfg config.Config, path string, params url.Values) string {
+	callback := cfg.CallbackURL(path, params)
+	if params.Get(msgParamAttempt) != "" {
+		callback, _, _ = strings.Cut(callback, "#")
+		callback += "#rc=2&rp=ct,5xx"
+	}
+	return callback
 }
 
 // StartVoice will initiate a voice call to the given number.

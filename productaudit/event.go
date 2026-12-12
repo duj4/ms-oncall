@@ -58,6 +58,7 @@ const (
 	PersonalKeyRevoke             Operation = "personal_key.revoke"
 	FavoriteSet                   Operation = "favorite.set"
 	FavoriteUnset                 Operation = "favorite.unset"
+	AlertFeedbackUpdate           Operation = "alert.feedback_update"
 	PlatformConfigUpdate          Operation = "platform_config.update"
 	SystemLimitsUpdate            Operation = "system_limits.update"
 )

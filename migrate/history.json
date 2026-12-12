@@ -2542,6 +2542,40 @@
           "sha256": "f358c812fc1021c2546af65ca29d056d37bb673bc8ff1732d94c6a1c6f0bb091"
         }
       ]
+    },
+    {
+      "id": "ms-oncall-g-alert",
+      "first_position": 320,
+      "provenance": "MS_ONCALL",
+      "source": {
+        "kind": "MS_ONCALL_CHECKPOINT_BASE",
+        "repository": "https://github.com/duj4/ms-oncall",
+        "checkpoint": "G-ALERT",
+        "base_commit": "38cbcdd59782acd696a39bb505d45a46f71bbd18",
+        "base_tree": "615748624ee6c10a3540f9d0c4a5123fe7459e4d",
+        "authorization_repository": "https://github.com/duj4/ms-oncall-project",
+        "authorization_commit": "e4ff04697eb7337695d97b816523d657f823c27f",
+        "authorization_tree": "f2f088a83de74bc0faf1d65d715ead943a5a09e1"
+      },
+      "depends_on": {
+        "bundle_id": "ms-oncall-slack-signal-decommission",
+        "migration_id": "20261211090000-slack-signal-decommission.sql",
+        "sha256": "f358c812fc1021c2546af65ca29d056d37bb673bc8ff1732d94c6a1c6f0bb091",
+        "evidence": "APPEND_AFTER_EXACT_POSITION_319"
+      },
+      "adaptation_evidence": "ALERT_AUTHORIZATION_RETENTION_AND_NOTIFICATION_RESPONSE",
+      "entries": [
+        {
+          "id": "20261212090000-alert-operations.sql",
+          "original_id": "20261212090000-alert-operations.sql",
+          "sha256": "5e43a4a3953ad691faca93214ddad50a83a83d3cd077cbaa1647e28e3523d6c3"
+        },
+        {
+          "id": "20261212090100-notification-response.sql",
+          "original_id": "20261212090100-notification-response.sql",
+          "sha256": "5aab8c56269d0d0072182bd8bcca2df4f26e2b54b3cc6ea59821e09ad36e2ff5"
+        }
+      ]
     }
   ]
 }

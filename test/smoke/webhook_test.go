@@ -2,12 +2,12 @@ package smoke
 
 import (
 	"encoding/json"
-	"io"
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"time"
 
-	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 	"github.com/target/goalert/test/smoke/harness"
 )
 
@@ -29,29 +29,27 @@ func TestWebhookAlert(t *testing.T) {
 
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var alert WebhookTestingAlert
-
-		data, err := io.ReadAll(r.Body)
-		if !assert.NoError(t, err) {
+		if r.Method != http.MethodPost || json.NewDecoder(r.Body).Decode(&alert) != nil {
+			w.WriteHeader(http.StatusBadRequest)
 			return
 		}
-
-		err = json.Unmarshal(data, &alert)
-		if !assert.NoError(t, err) {
-			return
+		select {
+		case ch <- alert:
+			w.WriteHeader(http.StatusNoContent)
+		default:
+			w.WriteHeader(http.StatusConflict)
 		}
-
-		ch <- alert
 	}))
 
 	defer ts.Close()
 
 	sql := `
-	insert into users (id, name, email) 
+	insert into users (id, name, email, role)
 	values 
-		({{uuid "user"}}, 'bob', 'joe');
-	insert into user_contact_methods (id, user_id, name, type, value) 
+		({{uuid "user"}}, 'bob', 'joe', 'user');
+	insert into user_contact_methods (id, user_id, name, type, value, pending)
 	values
-		({{uuid "cm1"}}, {{uuid "user"}}, 'personal', 'WEBHOOK', '` + ts.URL + `');
+		({{uuid "cm1"}}, {{uuid "user"}}, 'personal', 'WEBHOOK', '` + ts.URL + `', false);
 
 	insert into user_notification_rules (user_id, contact_method_id, delay_minutes) 
 	values
@@ -71,18 +69,28 @@ func TestWebhookAlert(t *testing.T) {
 	values
 		({{uuid "sid"}}, {{uuid "eid"}}, 'service', 'testing', {{smokeOrganizationID}});
 
-	insert into alerts (service_id, summary, details, status, dedup_key) 
+	insert into alerts (id, service_id, summary, details, status, dedup_key)
 	values
-		({{uuid "sid"}}, 'testing summary', 'testing details', 'triggered', 'auto:1:foo');
+		(198, {{uuid "sid"}}, 'testing summary', 'testing details', 'triggered', 'auto:1:foo');
 `
 
 	h := harness.NewHarness(t, sql, "ms-oncall-resource-root-organization-ownership-persistence-v1")
 	defer h.Close()
 
-	alert := <-ch
-	assert.Equal(t, alert.Type, "Alert")
-	assert.Equal(t, alert.Summary, "testing summary")
-	assert.Equal(t, alert.Details, "testing details")
-	assert.Equal(t, alert.ServiceID, h.UUID("sid"))
-	assert.Equal(t, alert.ServiceName, "service")
+	select {
+	case alert := <-ch:
+		require.Equal(t, WebhookTestingAlert{
+			AlertID: 198, Type: "Alert", Summary: "testing summary", Details: "testing details",
+			ServiceID: h.UUID("sid"), ServiceName: "service",
+		}, alert)
+	case <-time.After(15 * time.Second):
+		t.Fatal("Core did not deliver the Alert webhook")
+	}
+	require.Eventually(t, func() bool {
+		var sent bool
+		err := h.App().DB().QueryRow(`SELECT EXISTS (SELECT FROM outgoing_messages
+			WHERE alert_id=198 AND contact_method_id=$1 AND message_type='alert_notification'
+			  AND last_status IN ('sent','delivered'))`, h.UUID("cm1")).Scan(&sent)
+		return err == nil && sent
+	}, 5*time.Second, 20*time.Millisecond)
 }

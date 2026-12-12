@@ -35,11 +35,12 @@ const query = gql`
   }
 `
 const alertStatusQuery = gql`
-  query policyAlertStatusQuery($serviceIDs: [ID!]!) {
+  query policyAlertStatusQuery($serviceIDs: [ID!]!, $targetOrganizationID: ID) {
     alerts(
       input: {
         filterByStatus: [StatusAcknowledged, StatusUnacknowledged]
         filterByServiceID: $serviceIDs
+        targetOrganizationID: $targetOrganizationID
         first: 1
       }
     ) {
@@ -61,7 +62,7 @@ const alertStatus = (a: { status: string }[]): LinkStatus | null => {
 export default function PolicyDetails(props: {
   policyID: string
 }): React.JSX.Element {
-  const global = !!useOrganizationManagement()?.foreign
+  const targetOrganizationID = useOrganizationManagement()?.target.id
   const [showDeleteDialog, setShowDeleteDialog] = useState(false)
   const [showEditDialog, setShowEditDialog] = useState(false)
 
@@ -73,8 +74,9 @@ export default function PolicyDetails(props: {
   })
   const [alertStatusResult] = useQuery({
     query: alertStatusQuery,
-    pause: global,
+    pause: !_data?.escalationPolicy,
     variables: {
+      targetOrganizationID,
       serviceIDs: _data?.escalationPolicy?.assignedTo
         .filter((a: Target) => a.type === 'service')
         .map((a: Target) => a.id),

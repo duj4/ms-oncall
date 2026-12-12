@@ -77,6 +77,10 @@ func NewStore(ctx context.Context, db *sql.DB, logDB *alertlog.Store) (*Store, e
 				a.dedup_key
 			FROM alerts a
 			WHERE a.id = ANY ($1)
+				AND (NOT $3::boolean OR EXISTS (
+					SELECT FROM services s JOIN normal_organizations n ON n.organization_id = s.organization_id
+					WHERE s.id = a.service_id
+				))
 				AND ($2::uuid IS NULL OR EXISTS (
 					SELECT 1 FROM services svc WHERE svc.id = a.service_id AND svc.organization_id = $2
 				))
@@ -292,15 +296,17 @@ func (s *Store) EscalateAsOf(ctx context.Context, id int, t time.Time) (resultEr
 	}
 
 	if !ok {
-		hasEP, err := gadb.New(tx).Alert_AlertHasEPState(ctx, int64(id))
+		var pending bool
+		err = tx.QueryRowContext(ctx, `SELECT force_escalation FROM escalation_policy_state WHERE alert_id = $1`, id).Scan(&pending)
+		if errors.Is(err, sql.ErrNoRows) {
+			return validation.NewGenericError("alert escalation policy is empty")
+		}
 		if err != nil {
 			return fmt.Errorf("check ep state: %w", err)
 		}
-
-		if !hasEP {
-			return validation.NewGenericError("alert escalation policy is empty")
+		if pending {
+			return attempt.Commit()
 		}
-
 		return validation.NewGenericError("alert has already escalated")
 	}
 
@@ -315,6 +321,22 @@ func (s *Store) EscalateAsOf(ctx context.Context, id int, t time.Time) (resultEr
 	}
 
 	return nil
+}
+
+// RequestNotificationEscalationTx assumes the caller holds the current
+// Service, Alert, and Stage locks and has verified its response authority.
+func (s *Store) RequestNotificationEscalationTx(ctx context.Context, tx *sql.Tx, alertID int) (bool, error) {
+	result, err := tx.ExecContext(ctx, `
+		UPDATE escalation_policy_state SET force_escalation = true
+		WHERE alert_id = $1 AND NOT force_escalation`, alertID)
+	if err != nil {
+		return false, err
+	}
+	n, err := result.RowsAffected()
+	if err != nil || n == 0 {
+		return false, err
+	}
+	return true, s.logDB.LogTx(ctx, tx, alertID, alertlog.TypeEscalationRequest, nil)
 }
 
 func (s *Store) Escalate(ctx context.Context, alertID int, currentLevel int) error {
@@ -437,7 +459,18 @@ func (s *Store) UpdateManyAlertStatus(ctx context.Context, status Status, alertI
 
 // UpdateManyAlertStatusScoped applies server-supplied Service Organization authority.
 // Nil preserves the existing non-human compatibility path.
-func (s *Store) UpdateManyAlertStatusScoped(ctx context.Context, status Status, alertIDs []int, logMeta interface{}, organizationID *uuid.UUID) (result []int, resultErr error) {
+func (s *Store) UpdateManyAlertStatusScoped(ctx context.Context, status Status, alertIDs []int, logMeta interface{}, organizationID *uuid.UUID) ([]int, error) {
+	return s.updateManyAlertStatus(ctx, status, alertIDs, logMeta, organizationID, false)
+}
+
+func (s *Store) UpdateManyAlertStatusGlobal(ctx context.Context, status Status, alertIDs []int) ([]int, error) {
+	if err := requireGlobalAlertAuthority(ctx); err != nil {
+		return nil, err
+	}
+	return s.updateManyAlertStatus(ctx, status, alertIDs, nil, nil, true)
+}
+
+func (s *Store) updateManyAlertStatus(ctx context.Context, status Status, alertIDs []int, logMeta interface{}, organizationID *uuid.UUID, global bool) (result []int, resultErr error) {
 	err := permission.LimitCheckAny(ctx, permission.System, permission.User)
 	if err != nil {
 		return nil, err
@@ -451,11 +484,6 @@ func (s *Store) UpdateManyAlertStatusScoped(ctx context.Context, status Status, 
 		validate.Range("AlertIDs", len(alertIDs), 1, maxBatch),
 		validate.OneOf("Status", status, StatusActive, StatusClosed),
 	)
-	if err != nil {
-		return nil, err
-	}
-
-	alertIDs, err = s.organizationAlertIDs(ctx, s.db, alertIDs, organizationID, false)
 	if err != nil {
 		return nil, err
 	}
@@ -481,7 +509,17 @@ func (s *Store) UpdateManyAlertStatusScoped(ctx context.Context, status Status, 
 		t = alertlog.TypeClosed
 	}
 
+	// Filter the explicit set before taking locks, then verify the same authority
+	// again inside the transaction after the locks have been acquired.
+	ids, err = scopedAlertIDs(ctx, tx, ids, organizationID, global)
+	if err != nil {
+		return nil, err
+	}
 	err = gadb.New(tx).Alert_LockManyAlertServices(ctx, ids)
+	if err != nil {
+		return nil, err
+	}
+	ids, err = scopedAlertIDs(ctx, tx, ids, organizationID, global)
 	if err != nil {
 		return nil, err
 	}
@@ -514,7 +552,7 @@ func (s *Store) UpdateManyAlertStatusScoped(ctx context.Context, status Status, 
 	}
 	successfulIDs := advancedIDs
 	source := permission.Source(ctx)
-	if status == StatusActive && organizationID != nil && !permission.System(ctx) &&
+	if status == StatusActive && (organizationID != nil || global) && !permission.System(ctx) &&
 		permission.User(ctx) && permission.UserID(ctx) != "" && source != nil && source.Type == permission.SourceTypeAuthProvider {
 		// GraphQL validates human authority before supplying the Organization.
 		// The SELECT excludes newly advanced IDs, so each alert is logged once
@@ -591,7 +629,11 @@ func (s *Store) CreateTxScoped(ctx context.Context, tx *sql.Tx, a *Alert, organi
 func (s *Store) _create(ctx context.Context, tx *sql.Tx, a Alert) (*Alert, *alertlog.CreatedMetaData, error) {
 	var meta alertlog.CreatedMetaData
 
-	row := tx.StmtContext(ctx, s.insert).QueryRowContext(ctx, a.Summary, a.Details, a.ServiceID, a.Source, a.Status, a.DedupKey())
+	key := *a.DedupKey()
+	if a.Source == SourceManual {
+		key.Type = "manual-" + key.Type
+	}
+	row := tx.StmtContext(ctx, s.insert).QueryRowContext(ctx, a.Summary, a.Details, a.ServiceID, a.Source, a.Status, key)
 	err := row.Scan(&a.ID, &a.CreatedAt)
 	if err != nil {
 		return nil, nil, err
@@ -879,6 +921,17 @@ func (s *Store) FindMany(ctx context.Context, alertIDs []int) ([]Alert, error) {
 // FindManyScoped applies server-supplied Service Organization authority.
 // Nil preserves the existing non-human compatibility path.
 func (s *Store) FindManyScoped(ctx context.Context, alertIDs []int, organizationID *uuid.UUID) ([]Alert, error) {
+	return s.findManyAlerts(ctx, alertIDs, organizationID, false)
+}
+
+func (s *Store) FindManyGlobal(ctx context.Context, alertIDs []int) ([]Alert, error) {
+	if err := requireGlobalAlertAuthority(ctx); err != nil {
+		return nil, err
+	}
+	return s.findManyAlerts(ctx, alertIDs, nil, true)
+}
+
+func (s *Store) findManyAlerts(ctx context.Context, alertIDs []int, organizationID *uuid.UUID, global bool) ([]Alert, error) {
 	err := permission.LimitCheckAny(ctx, permission.System, permission.User)
 	if err != nil {
 		return nil, err
@@ -895,7 +948,7 @@ func (s *Store) FindManyScoped(ctx context.Context, alertIDs []int, organization
 	if err := checkOrganizationID(organizationID); err != nil {
 		return nil, err
 	}
-	rows, err := s.findMany.QueryContext(ctx, sqlutil.IntArray(alertIDs), organizationID)
+	rows, err := s.findMany.QueryContext(ctx, sqlutil.IntArray(alertIDs), organizationID, global)
 	if err != nil {
 		return nil, err
 	}
@@ -980,83 +1033,6 @@ func (s *Store) Feedback(ctx context.Context, alertIDs []int) ([]Feedback, error
 		result = append(result, Feedback{ID: int(r.AlertID), NoiseReason: r.NoiseReason})
 	}
 	return result, nil
-}
-
-func (s Store) UpdateManyAlertFeedback(ctx context.Context, noiseReason string, alertIDs []int) ([]int, error) {
-	return s.UpdateManyAlertFeedbackScoped(ctx, noiseReason, alertIDs, nil)
-}
-
-// UpdateManyAlertFeedbackScoped authorizes feedback through the live Alert's owning Service.
-func (s Store) UpdateManyAlertFeedbackScoped(ctx context.Context, noiseReason string, alertIDs []int, organizationID *uuid.UUID) ([]int, error) {
-	err := permission.LimitCheckAny(ctx, permission.User)
-	if err != nil {
-		return nil, err
-	}
-
-	err = validate.Many(
-		validate.Range("AlertIDs", len(alertIDs), 1, maxBatch),
-		validate.Text("NoiseReason", noiseReason, 1, 255),
-	)
-	if err != nil {
-		return nil, err
-	}
-
-	if _, err := s.organizationAlertIDs(ctx, s.db, alertIDs, organizationID, true); err != nil {
-		return nil, err
-	}
-
-	// GraphQL generates type of int[], while sqlc
-	// expects an int64[] as a result of the unnest function
-	ids := make([]int64, len(alertIDs))
-	for i, v := range alertIDs {
-		ids[i] = int64(v)
-	}
-
-	res, err := gadb.New(s.db).Alert_SetManyAlertFeedback(ctx, gadb.Alert_SetManyAlertFeedbackParams{
-		AlertIds:    ids,
-		NoiseReason: noiseReason,
-	})
-	if err != nil {
-		return nil, err
-	}
-
-	// cast back to []int
-	updatedIDs := make([]int, len(res))
-	for i, v := range res {
-		updatedIDs[i] = int(v)
-	}
-
-	return updatedIDs, nil
-}
-
-func (s Store) UpdateFeedback(ctx context.Context, feedback *Feedback) error {
-	return s.UpdateFeedbackScoped(ctx, feedback, nil)
-}
-
-// UpdateFeedbackScoped authorizes feedback through the live Alert's owning Service.
-func (s Store) UpdateFeedbackScoped(ctx context.Context, feedback *Feedback, organizationID *uuid.UUID) error {
-	err := permission.LimitCheckAny(ctx, permission.System, permission.User)
-	if err != nil {
-		return err
-	}
-
-	err = validate.Text("NoiseReason", feedback.NoiseReason, 1, 255)
-	if err != nil {
-		return err
-	}
-
-	if err := s.CheckOrganization(ctx, s.db, feedback.ID, organizationID); err != nil {
-		return err
-	}
-	err = gadb.New(s.db).Alert_SetAlertFeedback(ctx, gadb.Alert_SetAlertFeedbackParams{
-		AlertID:     int64(feedback.ID),
-		NoiseReason: feedback.NoiseReason,
-	})
-	if err != nil {
-		return err
-	}
-
-	return nil
 }
 
 func (s *Store) productAttempt(ctx context.Context, op alertlog.ProductOperation) (context.Context, *productaudit.Attempt) {

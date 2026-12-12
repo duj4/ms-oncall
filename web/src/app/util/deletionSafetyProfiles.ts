@@ -418,6 +418,12 @@ export const serviceDeletionProfile: DeletionRootProfile = {
     'MESSAGE_STATUS_HISTORY',
     'ALERT_DATA',
     'ALERT_FEEDBACK',
+    'ALERT_NOTIFICATION_MEMBER',
+    'ALERT_RESPONSE_RESULT',
+    'ALERT_STAGE_RECIPIENT',
+    'ALERT_STAGE_PATH',
+    'ALERT_LOGICAL_NOTIFICATION',
+    'ALERT_DELIVERY_ATTEMPT',
     'ALERT_METRICS',
     'ALERT_STATUS_SUBSCRIPTION',
     'NOTIFICATION_POLICY_CYCLE',
@@ -433,6 +439,13 @@ export const serviceDeletionProfile: DeletionRootProfile = {
     'MESSAGE_STATUS',
     'ALERT_DATA',
     'ALERT_FEEDBACK',
+    'ALERT_NOTIFICATION_MEMBER',
+    'ALERT_RESPONSE_RESULT',
+    'ALERT_STAGE_RECIPIENT',
+    'ALERT_STAGE_PATH',
+    'ALERT_NOTIFICATION_LAST_MEMBER',
+    'ALERT_NOTIFICATION_SHARED',
+    'ALERT_NOTIFICATION_DELIVERY',
     'ALERT_METRICS',
     'ALERT_SUBSCRIPTION',
     'ALERT_CYCLE',
@@ -529,10 +542,34 @@ export const serviceDeletionProfile: DeletionRootProfile = {
         )
       case 'ALERT_DATA':
       case 'ALERT_FEEDBACK':
+      case 'ALERT_NOTIFICATION_MEMBER':
+      case 'ALERT_RESPONSE_RESULT':
+      case 'ALERT_STAGE_RECIPIENT':
+      case 'ALERT_STAGE_PATH':
       case 'ALERT_METRICS':
         return (
           target.type === 'ALERT' &&
           ref.type === relation &&
+          deleted('INFORMATIONAL')
+        )
+      case 'ALERT_NOTIFICATION_LAST_MEMBER':
+        return (
+          target.type === 'ALERT' &&
+          ref.type === 'ALERT_LOGICAL_NOTIFICATION' &&
+          deleted('INFORMATIONAL')
+        )
+      case 'ALERT_NOTIFICATION_SHARED':
+        return (
+          target.type === 'ALERT' &&
+          ref.type === 'ALERT_LOGICAL_NOTIFICATION' &&
+          !co &&
+          info &&
+          change === 'PRESERVED'
+        )
+      case 'ALERT_NOTIFICATION_DELIVERY':
+        return (
+          target.type === 'ALERT' &&
+          ref.type === 'ALERT_DELIVERY_ATTEMPT' &&
           deleted('INFORMATIONAL')
         )
       case 'ALERT_CYCLE':

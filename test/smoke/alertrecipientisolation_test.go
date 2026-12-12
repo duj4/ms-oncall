@@ -352,7 +352,7 @@ func t1Rejected(t *testing.T, h *harness.Harness, db *sql.DB, alertID int, cm st
 	defer cancel()
 	t1RequireOK(t, t1Poll(ctx, 25*time.Millisecond, func(ctx context.Context) (bool, error) {
 		var n int
-		err := db.QueryRowContext(ctx, `SELECT count(*) FROM outgoing_messages WHERE alert_id=$1 AND contact_method_id=$2 AND last_status='failed' AND status_details='notification_recipient_org_denied' AND next_retry_at IS NULL AND cycle_id IS NULL AND sent_at IS NULL AND provider_msg_id IS NULL`, alertID, h.UUID(cm)).Scan(&n)
+		err := db.QueryRowContext(ctx, `SELECT count(*) FROM outgoing_messages WHERE alert_id=$1 AND contact_method_id=$2 AND last_status='failed' AND status_details='notification_recipient_invalid' AND next_retry_at IS NULL AND cycle_id IS NULL AND sent_at IS NULL AND provider_msg_id IS NULL`, alertID, h.UUID(cm)).Scan(&n)
 		return n >= count, err
 	}))
 	address := "target"

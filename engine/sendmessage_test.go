@@ -213,9 +213,9 @@ func (db *alertStatusTestDB) rows(query string) (driver.Rows, error) {
 		}
 	case strings.Contains(strings.ToLower(query), "-- name: nfyoriginalmessagestatus"):
 		values = []driver.Value{
-			int64(42), nil, nil, nil, now, nil, nil, nil,
-			"22222222-3333-4444-8555-666666666666", "sent", now, "alert_notification",
-			nil, nil, int64(0), int64(0), nil, nil, now, nil, nil, nil, "", nil, nil,
+			int64(42), nil, nil, nil, nil, now, nil, nil, nil,
+			"22222222-3333-4444-8555-666666666666", "sent", now, nil, "alert_notification",
+			nil, nil, nil, int64(0), nil, int64(0), nil, nil, now, nil, nil, nil, nil, "", nil, nil,
 			nil, nil,
 		}
 		if db.originalStatusMissing {
@@ -279,7 +279,7 @@ func TestSendMessageDestinationErrorsRedactWebhookURL(t *testing.T) {
 	var logOutput bytes.Buffer
 	logger := log.NewLogger()
 	logger.SetOutput(&logOutput)
-	log.Log(logger.BackgroundContext(), trackStatusUpdateError(msg, errors.New("synthetic tracking failure")))
+	log.Log(logger.BackgroundContext(), trackStatusUpdateError(msg, msg.AlertID, errors.New("synthetic tracking failure")))
 
 	combined := err.Error() + logOutput.String()
 	for _, secret := range []string{webURL, "gateway.invalid", "opaque-secret-token", "secret-query"} {

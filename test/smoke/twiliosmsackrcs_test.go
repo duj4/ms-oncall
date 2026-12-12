@@ -1,9 +1,9 @@
 package smoke
 
 import (
+	"crypto/sha256"
 	"encoding/json"
 	"fmt"
-	"strconv"
 	"testing"
 	"time"
 
@@ -20,9 +20,9 @@ func TestTwilioSMSAckRCS(t *testing.T) {
 	insert into users (id, name, email, role) 
 	values 
 		({{uuid "user"}}, 'bob', 'joe', 'user');
-	insert into user_contact_methods (id, user_id, name, type, value) 
+	insert into user_contact_methods (id, user_id, name, type, value, pending)
 	values
-		({{uuid "cm1"}}, {{uuid "user"}}, 'personal', 'SMS', {{phone "1"}});
+		({{uuid "cm1"}}, {{uuid "user"}}, 'personal', 'SMS', {{phone "1"}}, false);
 
 	insert into user_notification_rules (user_id, contact_method_id, delay_minutes) 
 	values
@@ -55,9 +55,19 @@ func TestTwilioSMSAckRCS(t *testing.T) {
 	d1 := tw.Device(h.Phone("1"))
 
 	a := h.CreateAlert(h.UUID("sid"), "testing")
-	d1.ExpectSMS("testing").
-		ThenReply("ack" + strconv.Itoa(a.ID())).
-		ThenExpect("acknowledged")
+	sms := d1.ExpectSMS("testing")
+	require.True(t, sms.From() == "rcs:"+rcsSenderID, "expected the configured RCS sender")
+	require.EventuallyWithT(t, func(t *assert.CollectT) {
+		var attempt string
+		var digest []byte
+		err := h.App().DB().QueryRow(`SELECT d.id,d.route_digest FROM alert_notification_delivery_attempts d
+			JOIN logical_alert_notification_members m USING (notification_id) WHERE m.alert_id=$1 AND d.status='accepted'`, a.ID()).Scan(&attempt, &digest)
+		if assert.NoError(t, err) {
+			want := sha256.Sum256([]byte(attempt + "\x00" + rcsSenderID))
+			assert.True(t, string(want[:]) == string(digest), "expected an accepted attempt bound to the RCS route")
+		}
+	}, 5*time.Second, 100*time.Millisecond)
+	sms.ThenReply(notificationReply(t, sms, 1)).ThenExpect("Response applied to 1 of 1 notified alerts")
 
 	h.FastForward(time.Hour)
 

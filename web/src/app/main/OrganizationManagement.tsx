@@ -255,6 +255,11 @@ export default function OrganizationManagement({
   }, [authorityKey, client])
 
   const parts = path.split('/').filter(Boolean)
+  const alertRoute = parts[0] === 'alerts'
+  const alertPlatformRoute = alertRoute && identity?.isPlatformAdmin
+  const alertAdminRoute =
+    identity?.isPlatformAdmin &&
+    ['/admin/message-logs', '/admin/config'].includes(path)
   const rootField = roots[parts[0]]
   const rootID = rootField && parts[1]
   const rootQuery = useMemo(
@@ -273,14 +278,17 @@ export default function OrganizationManagement({
     context: queryContext,
   })
   const requested = new URLSearchParams(search).get('org')
-  const targetID = rootID
-    ? rootResult.data?.root?.id === rootID
-      ? rootResult.data.root.organization.id
-      : undefined
-    : requested ||
-      (identity?.homeClassification === 'NORMAL'
-        ? identity.homeOrganization.id
-        : undefined)
+  const allAlertOrganizations = alertPlatformRoute && requested === 'all'
+  const targetID = allAlertOrganizations
+    ? undefined
+    : rootID
+      ? rootResult.data?.root?.id === rootID
+        ? rootResult.data.root.organization.id
+        : undefined
+      : requested ||
+        (identity?.homeClassification === 'NORMAL'
+          ? identity.homeOrganization.id
+          : undefined)
   const target = identity?.isPlatformAdmin
     ? directory?.find((org) => org.id === targetID)
     : identity && identity.homeOrganization.id === targetID
@@ -304,7 +312,11 @@ export default function OrganizationManagement({
       return
     }
     setMessage('')
-    const list = rootField ? '/' + parts[0] : '/services'
+    const list = alertRoute
+      ? '/alerts'
+      : rootField
+        ? '/' + parts[0]
+        : '/services'
     navigate(list + '?org=' + encodeURIComponent(id))
   }
   let error = identityResult.error
@@ -344,7 +356,10 @@ export default function OrganizationManagement({
   const minimalDefault =
     identity?.homeClassification === 'DEFAULT' && !identity.isPlatformAdmin
   const defaultLanding =
-    identity?.homeClassification === 'DEFAULT' && !rootField
+    identity?.homeClassification === 'DEFAULT' &&
+    !rootField &&
+    !alertPlatformRoute &&
+    !alertAdminRoute
   const directoryRoute = [
     '/on-call-directory',
     '/on-call-directory/platform',
@@ -357,7 +372,10 @@ export default function OrganizationManagement({
     !identityResult.error &&
     !identityResult.fetching &&
     !identityResult.stale
-  const scopedTarget = directoryRoute ? identity?.homeOrganization : target
+  const scopedTarget =
+    directoryRoute || alertAdminRoute || (alertPlatformRoute && !targetID)
+      ? identity?.homeOrganization
+      : target
   const scoped =
     identity &&
     scopedTarget &&
@@ -380,7 +398,7 @@ export default function OrganizationManagement({
         <TextField
           select
           label='Management organization'
-          value={target?.id || ''}
+          value={target?.id || (alertPlatformRoute ? 'all' : '')}
           onChange={(event) => choose(event.target.value)}
           disabled={lockCount > 0 || !directory}
           size='small'
@@ -389,6 +407,9 @@ export default function OrganizationManagement({
           <MenuItem value='' disabled>
             Select an organization
           </MenuItem>
+          {alertPlatformRoute && (
+            <MenuItem value='all'>All Normal organizations</MenuItem>
+          )}
           {(directory || []).map((org) => (
             <MenuItem key={org.id} value={org.id}>
               {org.displayName}
@@ -413,7 +434,9 @@ export default function OrganizationManagement({
       {identity?.isPlatformAdmin &&
         !targetID &&
         !error &&
-        !notificationHealthRoute && (
+        !notificationHealthRoute &&
+        !alertPlatformRoute &&
+        !alertAdminRoute && (
           <Alert severity='info'>Select a Normal organization to manage.</Alert>
         )}
       {rootID && !targetID && !error && <Spinner />}
@@ -442,6 +465,13 @@ export default function OrganizationManagement({
         !notificationHealthRoute &&
         identity?.isPlatformAdmin && (
           <Box>
+            <Button onClick={() => navigate('/alerts?org=all')}>Alerts</Button>
+            <Button onClick={() => navigate('/admin/message-logs')}>
+              Message Logs
+            </Button>
+            <Button onClick={() => navigate('/admin/config')}>
+              Alert retention
+            </Button>
             <Button onClick={() => navigate('/users/notification-health')}>
               User notification health
             </Button>

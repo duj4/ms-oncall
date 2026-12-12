@@ -1,5 +1,4 @@
 import React, { useState, useContext } from 'react'
-import { useMutation, gql } from 'urql'
 import Button from '@mui/material/Button'
 import Checkbox from '@mui/material/Checkbox'
 import Dialog from '@mui/material/Dialog'
@@ -8,18 +7,9 @@ import DialogTitle from '@mui/material/DialogTitle'
 import FormGroup from '@mui/material/FormGroup'
 import FormControlLabel from '@mui/material/FormControlLabel'
 import TextField from '@mui/material/TextField'
-import { options } from './AlertFeedback'
+import { options, useSaveAlertFeedback } from './AlertFeedback'
 import { DialogActions, Typography } from '@mui/material'
 import { NotificationContext } from '../../main/SnackbarNotification'
-
-const updateMutation = gql`
-  mutation UpdateAlertsMutation($input: UpdateAlertsInput!) {
-    updateAlerts(input: $input) {
-      status
-      id
-    }
-  }
-`
 
 interface AlertFeedbackDialogProps {
   open: boolean
@@ -35,8 +25,7 @@ export default function AlertFeedbackDialog(
   const [noiseReasons, setNoiseReasons] = useState<Array<string>>([])
   const [other, setOther] = useState('')
   const [otherChecked, setOtherChecked] = useState(false)
-  const [mutationStatus, commit] = useMutation(updateMutation)
-  const { error } = mutationStatus
+  const { save, fetching, error } = useSaveAlertFeedback()
 
   const { setNotification } = useContext(NotificationContext)
 
@@ -54,13 +43,8 @@ export default function AlertFeedbackDialog(
   function handleSubmit(): void {
     let n = noiseReasons.slice()
     if (other !== '' && otherChecked) n = [...n, other]
-    commit({
-      input: {
-        alertIDs,
-        noiseReason: n.join('|'),
-      },
-    }).then((result) => {
-      const numUpdated = result.data.updateAlerts.length
+    save(alertIDs, n.join('|')).then((numUpdated) => {
+      if (numUpdated === null) return
       const count = alertIDs.length
 
       const msg = `${numUpdated} of ${count} alert${
@@ -77,7 +61,7 @@ export default function AlertFeedbackDialog(
   }
 
   return (
-    <Dialog open={open} onClose={onClose}>
+    <Dialog open={open} onClose={fetching ? undefined : onClose}>
       <DialogTitle data-cy='dialog-title'>
         Mark the Following Alerts as Noise
       </DialogTitle>
@@ -126,9 +110,9 @@ export default function AlertFeedbackDialog(
             disableTypography
           />
         </FormGroup>
-        {error?.message && (
-          <Typography color='error' sx={{ pt: 2 }}>
-            {error?.message}
+        {error && (
+          <Typography role='alert' color='error' sx={{ pt: 2 }}>
+            {error}
           </Typography>
         )}
       </DialogContent>
@@ -137,7 +121,9 @@ export default function AlertFeedbackDialog(
           aria-label='Submit noise reasons'
           variant='contained'
           onClick={handleSubmit}
-          disabled={!noiseReasons.length && !other}
+          disabled={
+            fetching || (!noiseReasons.length && !(otherChecked && other))
+          }
         >
           Submit
         </Button>

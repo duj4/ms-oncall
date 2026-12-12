@@ -26,7 +26,6 @@ import (
 	"github.com/target/goalert/notification"
 	"github.com/target/goalert/notification/twilio"
 	"github.com/target/goalert/permission"
-	"github.com/target/goalert/user"
 	"github.com/target/goalert/util/log"
 	"github.com/target/goalert/util/sqlutil"
 )
@@ -200,7 +199,7 @@ func (p *Engine) processMessages(ctx context.Context) {
 	ctx, cancel := context.WithTimeout(ctx, time.Minute)
 	defer cancel()
 
-	err := p.msg.SendMessages(ctx, p.sendMessage, p.cfg.NotificationManager.MessageStatus)
+	err := p.msg.SendMessages(ctx, p.sendMessage, p.pollMessageStatus)
 	if errors.Is(err, processinglock.ErrNoLock) {
 		return
 	}
@@ -361,65 +360,6 @@ func (p *Engine) SetSendResult(ctx context.Context, res *notification.SendResult
 		err = p.msg.UpdateMessageStatus(ctx, res)
 	})
 	return err
-}
-
-// Receive will process a notification result.
-func (p *Engine) Receive(ctx context.Context, callbackID string, result notification.Result) error {
-	cb, err := p.b.FindOne(ctx, callbackID)
-	if err != nil {
-		return err
-	}
-	if cb.ServiceID != "" {
-		ctx = log.WithField(ctx, "ServiceID", cb.ServiceID)
-	}
-	if cb.AlertID != 0 {
-		ctx = log.WithField(ctx, "AlertID", cb.AlertID)
-	}
-
-	var usr *user.User
-	permission.SudoContext(ctx, func(ctx context.Context) {
-		cm, serr := p.cfg.ContactMethodStore.FindOne(ctx, p.b.db, cb.ContactMethodID)
-		if serr != nil {
-			err = errors.Wrap(serr, "lookup contact method")
-			return
-		}
-		usr, serr = p.cfg.UserStore.FindOne(ctx, cm.UserID)
-		if serr != nil {
-			err = errors.Wrap(serr, "lookup user")
-		}
-	})
-	if err != nil {
-		return err
-	}
-	ctx = permission.UserSourceContext(ctx, usr.ID, usr.Role, &permission.SourceInfo{
-		Type: permission.SourceTypeNotificationCallback,
-		ID:   callbackID,
-	})
-
-	var newStatus alert.Status
-	switch result {
-	case notification.ResultAcknowledge:
-		newStatus = alert.StatusActive
-	case notification.ResultResolve:
-		newStatus = alert.StatusClosed
-	case notification.ResultEscalate:
-		err = p.a.EscalateAsOf(ctx, cb.AlertID, cb.CreatedAt)
-		if err != nil {
-			return fmt.Errorf("escalate alert: %w", err)
-		}
-		return nil
-	default:
-		return errors.New("unknown result type")
-	}
-
-	if cb.AlertID != 0 {
-		return errors.Wrap(p.a.UpdateStatus(ctx, cb.AlertID, newStatus), "update alert")
-	}
-	if cb.ServiceID != "" {
-		return errors.Wrap(p.a.UpdateStatusByService(ctx, cb.ServiceID, newStatus), "update all alerts")
-	}
-
-	return errors.New("unknown callback type")
 }
 
 // Start will enable all associated contact methods of `value` with type `t`. This should

@@ -42,6 +42,10 @@ type MessageLog struct {
 	SentAt     *time.Time
 	RetryCount int
 
+	HasAlertNotificationEvidence bool
+	EvidenceProvider             string
+	DeliveryAccepted             bool
+
 	sortAt *time.Time
 }
 
@@ -57,6 +61,8 @@ type SearchOptions struct {
 	// authenticated-human requests. Its zero value preserves the existing
 	// trusted/internal compatibility path.
 	OrganizationID uuid.UUID `json:"-"`
+
+	IncludeAlertEvidence bool `json:"-"`
 
 	Search string        `json:"s,omitempty"`
 	After  *SearchCursor `json:"a,omitempty"`
@@ -89,29 +95,113 @@ func (c *SearchCursor) Validate() error {
 var searchTemplate = template.Must(template.New("search").Funcs(search.Helpers()).Parse(`
 	{{if .TimeSeries}}
 	SELECT
-		(trunc((extract('epoch' from om.created_at)-:timeSeriesOrigin)/:timeSeriesInterval))::bigint AS bucket,
+		(trunc((extract('epoch' from log_key.created_at)-:timeSeriesOrigin)/:timeSeriesInterval))::bigint AS bucket,
 		count(*)
 	{{else}}
 	SELECT
-		om.id, om.created_at, om.last_status_at, om.message_type, om.last_status, om.status_details,
-		om.src_value, om.alert_id, om.provider_msg_id,
-		om.user_id, u.name, om.contact_method_id, om.channel_id,
+		om.id, log_key.created_at,
+		{{if .IncludeAlertEvidence}}
+			CASE WHEN n.id IS NULL THEN om.last_status_at
+				ELSE coalesce(delivery.observed_at, delivery.started_at, n.created_at) END,
+		{{else}}
+			om.last_status_at,
+		{{end}}
+		{{if .IncludeAlertEvidence}}
+			CASE
+				WHEN n.is_bundle THEN 'alert_notification_bundle'
+				WHEN n.id IS NOT NULL THEN 'alert_notification'
+				ELSE om.message_type
+			END,
+		{{else}}
+			om.message_type,
+		{{end}}
+		{{if .IncludeAlertEvidence}}
+			CASE WHEN n.id IS NULL THEN om.last_status ELSE delivery.status END,
+			CASE WHEN n.id IS NULL THEN om.status_details ELSE '' END,
+			CASE WHEN om.response_bundle_organization_id IS NULL AND n.id IS NULL THEN om.src_value END,
+			om.alert_id,
+			CASE WHEN om.response_bundle_organization_id IS NULL AND n.id IS NULL THEN om.provider_msg_id END,
+		{{else}}
+			om.last_status, om.status_details,
+			om.src_value, om.alert_id, om.provider_msg_id,
+		{{end}}
+		u.id, u.name, om.contact_method_id, om.channel_id,
 		{{if .OrganizationScoped}}
 			CASE WHEN s.organization_id = :organizationID THEN s.id END,
 			CASE WHEN s.organization_id = :organizationID THEN s.name END,
 		{{else}}
 			om.service_id, s.name,
 		{{end}}
-		om.sent_at, om.retry_count, sort_key.status_at
+		{{if .IncludeAlertEvidence}}
+			CASE WHEN n.id IS NULL THEN om.sent_at ELSE n.first_accepted_at END,
+			CASE WHEN n.id IS NULL THEN om.retry_count ELSE greatest(0, coalesce(delivery.attempt_count, 0) - 1) END,
+		{{else}}
+			om.sent_at, om.retry_count,
+		{{end}}
+		sort_key.status_at,
+		{{if .IncludeAlertEvidence}} n.id IS NOT NULL, coalesce(n.provider, '') {{else}} false, '' {{end}}
 	{{end}}
+	{{if .IncludeAlertEvidence}}
+	FROM (
+		SELECT id, created_at, last_status_at, message_type, last_status, status_details, src_value,
+		       alert_id, provider_msg_id, user_id, contact_method_id, channel_id, service_id, sent_at, retry_count,
+		       response_bundle_organization_id
+		FROM outgoing_messages
+		UNION ALL
+		SELECT n.id, n.created_at, n.created_at,
+		       (CASE WHEN n.is_bundle THEN 'alert_notification_bundle' ELSE 'alert_notification' END)::enum_outgoing_messages_type,
+		       'sending'::enum_outgoing_messages_status,
+		       '', NULL, NULL, NULL, n.user_id, NULL, NULL, NULL, n.first_accepted_at, 0, n.organization_id
+		FROM logical_alert_notifications n
+		WHERE NOT EXISTS (SELECT FROM outgoing_messages m WHERE m.id = n.id)
+	) om
+	LEFT JOIN logical_alert_notifications n ON n.id = om.id
+	{{if not .TimeSeries}}
+	LEFT JOIN LATERAL (
+		SELECT event.status, event.observed_at, d.started_at, count(*) OVER () AS attempt_count
+		FROM alert_notification_delivery_attempts d
+		LEFT JOIN LATERAL (
+			-- A terminal failure supersedes acceptance of this attempt. A
+			-- delivered or read receipt survives a stale failed or sent receipt.
+			SELECT status, observed_at
+			FROM alert_notification_delivery_status_events
+			WHERE attempt_id = d.id
+			ORDER BY CASE status
+				WHEN 'read' THEN 1 WHEN 'delivered' THEN 2 WHEN 'failed' THEN 3
+				WHEN 'sent' THEN 4 WHEN 'queued_remotely' THEN 5 END
+			LIMIT 1
+		) event ON true
+		WHERE d.notification_id = n.id
+		-- A confirmed delivery on any attempt establishes delivery. A
+		-- notification with pending evidence on another attempt stays unknown
+		-- if the other attempts failed.
+		ORDER BY CASE event.status
+			WHEN 'read' THEN 1 WHEN 'delivered' THEN 2 WHEN 'sent' THEN 3
+			WHEN 'queued_remotely' THEN 4 WHEN 'failed' THEN 6 ELSE 5 END,
+			d.started_at DESC, d.id
+		LIMIT 1
+	) delivery ON true
+	{{end}}
+	{{else}}
 	FROM outgoing_messages om
+	{{end}}
 	LEFT JOIN users u ON om.user_id = u.id
 	LEFT JOIN services s ON om.service_id = s.id
 	LEFT JOIN user_contact_methods cm ON om.contact_method_id = cm.id
 	LEFT JOIN notification_channels nc ON om.channel_id = nc.id
+	CROSS JOIN LATERAL (
+		SELECT {{if .IncludeAlertEvidence}}coalesce(n.created_at, om.created_at){{else}}om.created_at{{end}} AS created_at
+	) log_key
 	{{if not .TimeSeries}}
 	CROSS JOIN LATERAL (
-		SELECT om.last_status = 'pending' AS pending, coalesce(om.sent_at, om.last_status_at) AS status_at
+		SELECT
+		{{if .IncludeAlertEvidence}}
+			n.id IS NULL AND om.last_status = 'pending' AS pending,
+			CASE WHEN n.id IS NULL THEN coalesce(om.sent_at, om.last_status_at)
+				ELSE coalesce(n.first_accepted_at, delivery.observed_at, delivery.started_at, n.created_at) END AS status_at
+		{{else}}
+			om.last_status = 'pending' AS pending, coalesce(om.sent_at, om.last_status_at) AS status_at
+		{{end}}
 	) sort_key
 	{{end}}
 	WHERE true
@@ -119,10 +209,10 @@ var searchTemplate = template.Must(template.New("search").Funcs(search.Helpers()
 		AND NOT om.id = any(:omit)
 	{{end}}
 	{{if not .CreatedAfter.IsZero}}
-		AND om.created_at >= :createdAfter
+		AND log_key.created_at >= :createdAfter
 	{{end}}
 	{{if not .CreatedBefore.IsZero}}
-		AND om.created_at < :createdBefore
+		AND log_key.created_at < :createdBefore
 	{{end}}
 	{{if .Search}}
 		AND (
@@ -135,6 +225,16 @@ var searchTemplate = template.Must(template.New("search").Funcs(search.Helpers()
 				lower(cm.type::text) = lower(:search)
 			OR
 				lower(nc.type::text) = lower(:search)
+			{{if .IncludeAlertEvidence}}
+			OR (n.provider = 'builtin-twilio-sms' AND lower(:search) = 'sms')
+			OR (n.provider = 'builtin-twilio-voice' AND lower(:search) = 'voice')
+			OR EXISTS (
+				SELECT FROM logical_alert_notification_members member
+				JOIN services svc ON svc.id = member.service_id
+				WHERE member.notification_id = n.id
+				  AND ({{orderedPrefixSearch "search" "svc.name"}} OR {{contains "search" "svc.name"}})
+			)
+			{{end}}
 		)
 	{{end}}
 	{{if and (not .TimeSeries) .After}}
@@ -144,8 +244,8 @@ var searchTemplate = template.Must(template.New("search").Funcs(search.Helpers()
 				sort_key.status_at < :cursorSortAt
 				OR (CAST(:cursorSortAt AS timestamptz) IS NULL AND sort_key.status_at IS NOT NULL)
 				OR (sort_key.status_at IS NOT DISTINCT FROM :cursorSortAt AND (
-					om.created_at < :cursorCreatedAt
-					OR (om.created_at = :cursorCreatedAt AND om.id > :cursorID)
+					log_key.created_at < :cursorCreatedAt
+					OR (log_key.created_at = :cursorCreatedAt AND om.id > :cursorID)
 				))
 			))
 		)
@@ -154,7 +254,7 @@ var searchTemplate = template.Must(template.New("search").Funcs(search.Helpers()
 	{{if .TimeSeries}}
 	GROUP BY bucket
 	{{else}}
-	ORDER BY sort_key.pending DESC, sort_key.status_at DESC NULLS FIRST, om.created_at DESC, om.id ASC
+ORDER BY sort_key.pending DESC, sort_key.status_at DESC NULLS FIRST, log_key.created_at DESC, om.id ASC
 	LIMIT {{.Limit}}
 	{{end}}
 `))
@@ -364,6 +464,8 @@ func (s *Store) Search(ctx context.Context, opts *SearchOptions) ([]MessageLog, 
 			&sentAt,
 			&retryCount,
 			&sortAt,
+			&l.HasAlertNotificationEvidence,
+			&l.EvidenceProvider,
 		)
 		if err != nil {
 			return nil, err
@@ -394,9 +496,16 @@ func (s *Store) Search(ctx context.Context, opts *SearchOptions) ([]MessageLog, 
 		}
 		l.RetryCount = int(retryCount.Int32)
 
-		l.LastStatus, err = messageStateFromStatus(lastStatus.EnumOutgoingMessagesStatus, false)
-		if err != nil {
-			return nil, err
+		if l.HasAlertNotificationEvidence && !lastStatus.Valid {
+			l.LastStatus = StateUnknown
+		} else {
+			l.LastStatus, err = messageStateFromStatus(lastStatus.EnumOutgoingMessagesStatus, false)
+			if err != nil {
+				return nil, err
+			}
+			if l.HasAlertNotificationEvidence && lastStatus.EnumOutgoingMessagesStatus == gadb.EnumOutgoingMessagesStatusQueuedRemotely {
+				l.DeliveryAccepted = true
+			}
 		}
 
 		result = append(result, l)

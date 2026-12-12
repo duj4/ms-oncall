@@ -61,7 +61,7 @@ function AlertDetailPage({ alertID }: { alertID: string }): React.JSX.Element {
   if (error) return <GenericError error={error.message} />
   if (!data.alert) return <ObjectNotFound type='alert' />
 
-  return <AlertDetails data={data.alert} />
+  return <AlertDetails key={data.alert.id} data={data.alert} />
 }
 
 export default AlertDetailPage

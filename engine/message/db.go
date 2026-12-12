@@ -288,9 +288,10 @@ func NewDB(ctx context.Context, db *sql.DB, a *alertlog.Store, pausable lifecycl
 				contact_method_id,
 				channel_id,
 				user_id,
-				service_id
+				service_id,
+				response_bundle_organization_id
 			) values (
-				$1, $2, 'alert_notification_bundle', $3, $4, $5, $6
+				$1, $2, 'alert_notification_bundle', $3, $4, $5, $6, $7
 			)
 		`),
 
@@ -300,7 +301,7 @@ func NewDB(ctx context.Context, db *sql.DB, a *alertlog.Store, pausable lifecycl
 				last_status = 'bundled',
 				last_status_at = now(),
 				status_details = $1,
-				cycle_id = null
+				cycle_id = CASE WHEN stage_entry_id IS NULL THEN NULL ELSE cycle_id END
 			where id = any($2::uuid[])
 		`),
 
@@ -343,6 +344,16 @@ func (db *DB) currentQueue(ctx context.Context, tx *sql.Tx, now time.Time) (*que
 		msg.DestID.NCID = row.ChanID
 		msg.Dest = row.Dest.DestV1
 		msg.StatusAlertIDs = row.StatusAlertIds
+		msg.StageEntry = row.StageEntryID
+		if !row.CoalesceStagePaths {
+			msg.DedupStagePath = row.NotificationStagePathID
+		}
+		msg.BundleOrganization = row.ResponseBundleOrganizationID
+		if msg.DestID.IsUserCM() && msg.StageEntry.Valid && row.ServiceOrganizationID.Valid && responseProvider(msg.Dest.Type) {
+			msg.BundleOrganization = row.ServiceOrganizationID
+		}
+		msg.ResponseFrozen = row.ResponseFrozen
+		msg.KeepSingle = row.KeepSingle
 		if row.ScheduleID.Valid {
 			msg.ScheduleID = row.ScheduleID.UUID.String()
 		}
@@ -410,7 +421,7 @@ func (db *DB) currentQueue(ctx context.Context, tx *sql.Tx, now time.Time) (*que
 		}
 
 		newID := uuid.NewString()
-		_, err := tx.StmtContext(ctx, db.createAlertBundle).ExecContext(ctx, newID, msg.CreatedAt, msg.DestID.CMID, msg.DestID.NCID, userID, msg.ServiceID)
+		_, err := tx.StmtContext(ctx, db.createAlertBundle).ExecContext(ctx, newID, msg.CreatedAt, msg.DestID.CMID, msg.DestID.NCID, userID, sql.NullString{String: msg.ServiceID, Valid: msg.ServiceID != ""}, msg.BundleOrganization)
 		if err != nil {
 			return "", err
 		}

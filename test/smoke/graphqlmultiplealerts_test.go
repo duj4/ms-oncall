@@ -18,9 +18,9 @@ func TestGraphQLMultipleAlerts(t *testing.T) {
 	insert into users (id, name, email, role) 
 	values 
 		({{uuid "user"}}, 'bob', 'joe', 'user');
-	insert into user_contact_methods (id, user_id, name, type, value) 
+	insert into user_contact_methods (id, user_id, name, type, value, pending)
 	values
-		({{uuid "cm1"}}, {{uuid "user"}}, 'personal', 'SMS', {{phone "1"}});
+		({{uuid "cm1"}}, {{uuid "user"}}, 'personal', 'SMS', {{phone "1"}}, false);
 
 	insert into user_notification_rules (user_id, contact_method_id, delay_minutes) 
 	values
@@ -44,6 +44,7 @@ func TestGraphQLMultipleAlerts(t *testing.T) {
 
 	h := harness.NewHarness(t, sql, "ms-oncall-resource-root-organization-ownership-persistence-v1")
 	defer h.Close()
+	h.SetConfigValue("General.DisableMessageBundles", "true")
 
 	phone := h.Phone("1")
 	sid := h.UUID("sid")
@@ -88,6 +89,7 @@ func TestGraphQLMultipleAlerts(t *testing.T) {
 			}){alertID}
 		}
 	`, 3), nil)
+	multiAckStatus(t, h, 3, "active")
 
 	h.FastForward(30 * time.Minute) // notification rule
 	// Expect 2 SMS for 2 unacknowledged alerts
@@ -124,6 +126,9 @@ func TestGraphQLMultipleAlerts(t *testing.T) {
 			}){alertID}
 		}
 	`, 1, 2, 3), nil)
+	for _, id := range []int{1, 2, 3} {
+		multiAckStatus(t, h, id, "closed")
+	}
 
 	h.FastForward(1 * time.Minute)
 }

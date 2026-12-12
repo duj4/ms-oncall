@@ -12,7 +12,8 @@ type Receiver interface {
 	SetMessageStatus(ctx context.Context, externalID string, status *Status) error
 
 	// Receive records a response to a previously sent message.
-	Receive(ctx context.Context, callbackID string, result Result) error
+	Receive(ctx context.Context, response Response) (ResponseOutcome, error)
+	ConfirmDelivery(ctx context.Context, receipt DeliveryReceipt) error
 
 	// Start indicates a user has opted-in for notifications to this contact method.
 	Start(context.Context, gadb.DestV1) error

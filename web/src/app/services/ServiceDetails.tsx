@@ -32,7 +32,11 @@ const query = gql`
     description
   }
 
-  query serviceDetailsQuery($serviceID: ID!, $global: Boolean!) {
+  query serviceDetailsQuery(
+    $serviceID: ID!
+    $global: Boolean!
+    $targetOrganizationID: ID
+  ) {
     service(id: $serviceID) {
       ...ServiceTitleQuery
       maintenanceExpiresAt
@@ -59,9 +63,10 @@ const query = gql`
       input: {
         filterByStatus: [StatusAcknowledged, StatusUnacknowledged]
         filterByServiceID: [$serviceID]
+        targetOrganizationID: $targetOrganizationID
         first: 1
       }
-    ) @skip(if: $global) {
+    ) {
       nodes {
         id
         status
@@ -101,7 +106,7 @@ export default function ServiceDetails(props: {
   const queryContext = useMemo(() => ({ suspense: !showDelete }), [showDelete])
   const [{ data, fetching, error }] = useQuery({
     query,
-    variables: { serviceID, global },
+    variables: { serviceID, global, targetOrganizationID: scope?.target.id },
     pause: !serviceID,
     context: queryContext,
   })
@@ -159,7 +164,7 @@ export default function ServiceDetails(props: {
                 <ServiceOnCallList serviceID={serviceID} />
               </Grid>
               <Grid item xs={12}>
-                {!global && <ServiceRecentEvents serviceID={serviceID} />}
+                <ServiceRecentEvents serviceID={serviceID} />
               </Grid>
             </Grid>
           }

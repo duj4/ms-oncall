@@ -3,6 +3,8 @@ package smoke
 import (
 	"testing"
 
+	"github.com/stretchr/testify/require"
+
 	"github.com/target/goalert/test/smoke/harness"
 )
 
@@ -14,9 +16,9 @@ func TestTwilioSMSReplyCode(t *testing.T) {
 	insert into users (id, name, email, role) 
 	values 
 		({{uuid "user"}}, 'bob', 'joe', 'user');
-	insert into user_contact_methods (id, user_id, name, type, value) 
+	insert into user_contact_methods (id, user_id, name, type, value, pending)
 	values
-		({{uuid "cm1"}}, {{uuid "user"}}, 'personal', 'SMS', {{phone "1"}});
+		({{uuid "cm1"}}, {{uuid "user"}}, 'personal', 'SMS', {{phone "1"}}, false);
 
 	insert into user_notification_rules (user_id, contact_method_id, delay_minutes) 
 	values
@@ -44,25 +46,22 @@ func TestTwilioSMSReplyCode(t *testing.T) {
 	tw := h.Twilio(t)
 	d1 := tw.Device(h.Phone("1"))
 
-	h.CreateAlert(h.UUID("sid"), "test1")
-	d1.ExpectSMS("test1", "1c", "1a").
-		ThenReply("1a").
-		ThenExpect("Acknowledged", "#1")
+	a := h.CreateAlert(h.UUID("sid"), "test1")
+	first := d1.ExpectSMS("test1")
+	ack := notificationReply(t, first, 1)
+	first.ThenReply(ack).ThenExpect("Response applied to 1 of 1 notified alerts")
 
-	h.CreateAlert(h.UUID("sid"), "test2")
-	d1.ExpectSMS("test2", "2c", "2a").
-		ThenReply("1a"). // ack again
-		ThenExpect("already", "ack").
-		ThenReply("'1c'").
-		ThenExpect("Closed", "#1")
-
-	h.CreateAlert(h.UUID("sid"), "test3")
-	d1.ExpectSMS("test3", "1c", "1a").
-		ThenReply("1 a").
-		ThenExpect("Ack", "#3")
-
-	h.CreateAlert(h.UUID("sid"), "test4")
-	d1.ExpectSMS("test4", "3c", "3a").
-		ThenReply("close 4").
-		ThenExpect("Closed", "#4")
+	b := h.CreateAlert(h.UUID("sid"), "test2")
+	second := d1.ExpectSMS("test2")
+	require.NotEqual(t, ack, notificationReply(t, second, 1))
+	first.ThenReply(ack).ThenExpect("Response applied to 1 of 1 notified alerts")
+	multiAckStatus(t, h, a.ID(), "active")
+	multiAckStatus(t, h, b.ID(), "triggered")
+	first.ThenReply(notificationReply(t, first, 2)).ThenExpect("Response applied to 1 of 1 notified alerts")
+	multiAckStatus(t, h, a.ID(), "closed")
+	multiAckStatus(t, h, b.ID(), "triggered")
+	second.ThenReply("close 2").ThenExpect("reference from the notification")
+	multiAckStatus(t, h, b.ID(), "triggered")
+	second.ThenReply(notificationReply(t, second, 2)).ThenExpect("Response applied to 1 of 1 notified alerts")
+	multiAckStatus(t, h, b.ID(), "closed")
 }

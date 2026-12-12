@@ -47,6 +47,7 @@ export function useAlerts(
 ): AlertsData {
   const {
     filterByServiceID,
+    targetOrganizationID,
     filterByStatus,
     notClosedBefore,
     notCreatedBefore,
@@ -81,6 +82,7 @@ export function useAlerts(
         .query(alertsQuery, {
           input: {
             filterByServiceID,
+            targetOrganizationID,
             first: QUERY_LIMIT,
             notClosedBefore,
             closedBefore,

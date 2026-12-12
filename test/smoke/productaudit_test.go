@@ -422,11 +422,17 @@ func TestProductAuditAlertHistory(t *testing.T) {
 	require.NoError(t, err)
 	require.NotNil(t, entry.Subject())
 	require.True(t, entry.Subject().ID == safeKey, "old History exposes only a safe IntegrationKey identity")
-	history := a.GraphQLQueryUserT(t, a.member, fmt.Sprintf(`query{alert(id:%s){recentEvents{nodes{message}}}}`, id))
+	query := fmt.Sprintf(`query{alert(id:%s){recentEvents{nodes{message}}}}`, id)
+	history := a.GraphQLQueryUserT(t, a.oa, query)
 	require.Empty(t, history.Errors)
 	require.True(t, bytes.Contains(history.Data, []byte("Synthetic Audit Ingress")))
 	require.False(t, bytes.Contains(history.Data, []byte(key)), "raw credential in History response")
 
+	memberHistory := a.GraphQLQueryUserT(t, a.member, query)
+	require.Empty(t, memberHistory.Errors)
+	require.True(t, bytes.Contains(memberHistory.Data, []byte(" integration")))
+	require.False(t, bytes.Contains(memberHistory.Data, []byte("Synthetic Audit Ingress")))
+	require.False(t, bytes.Contains(memberHistory.Data, []byte(key)), "raw credential in Member History response")
 }
 
 func TestProductAuditManagedAlertsAndIngress(t *testing.T) {
@@ -440,7 +446,7 @@ func TestProductAuditManagedAlertsAndIngress(t *testing.T) {
 	a.exec(t, `INSERT INTO escalation_policy_state(alert_id,escalation_policy_id,service_id)
 	VALUES(501,$1,$2) ON CONFLICT(alert_id) DO NOTHING`, policy, service)
 	a.mutate(t, a.oa, "A68-escalate", `mutation { escalateAlerts(input:[501]){alertID} }`)
-	a.mutate(t, a.oa, "A68-match", `mutation { closeMatchingAlert(input:{serviceID:%q,dedup:"match-test"}) }`, service)
+	a.mutate(t, a.oa, "A68-id-close", `mutation { updateAlerts(input:{alertIDs:[502],newStatus:StatusClosed}){id} }`)
 	a.mutate(t, a.oa, "A68-service-ack", `mutation { updateAlertsByService(input:{serviceID:%q,newStatus:StatusAcknowledged}) }`, service)
 	a.mutate(t, a.oa, "A68-service-close", `mutation { updateAlertsByService(input:{serviceID:%q,newStatus:StatusClosed}) }`, service)
 
@@ -450,7 +456,7 @@ func TestProductAuditManagedAlertsAndIngress(t *testing.T) {
 	}
 	for _, f := range []fact{
 		{501, "alert.escalate", "escalation_request"},
-		{502, "alert.close_matching", "closed"},
+		{502, "alert.close", "closed"},
 		{503, "alert.acknowledge_service", "acknowledged"},
 		{503, "alert.close_service", "closed"},
 	} {

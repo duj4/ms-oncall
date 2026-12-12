@@ -16,10 +16,10 @@ func TestTwilioSID(t *testing.T) {
 	insert into users (id, name, email, role) 
 	values 
 		({{uuid "user"}}, 'bob', 'joe', 'user');
-	insert into user_contact_methods (id, user_id, name, type, value) 
+	insert into user_contact_methods (id, user_id, name, type, value, pending)
 	values
-		({{uuid "cm1"}}, {{uuid "user"}}, 'personal', 'SMS', {{phone "1"}}),
-		({{uuid "cm2"}}, {{uuid "user"}}, 'personal', 'VOICE', {{phone "1"}});
+		({{uuid "cm1"}}, {{uuid "user"}}, 'personal', 'SMS', {{phone "1"}}, false),
+		({{uuid "cm2"}}, {{uuid "user"}}, 'personal', 'VOICE', {{phone "1"}}, false);
 
 	insert into user_notification_rules (user_id, contact_method_id, delay_minutes) 
 	values
@@ -47,7 +47,7 @@ func TestTwilioSID(t *testing.T) {
 
 	h.SetConfigValue("Twilio.MessagingServiceSID", h.TwilioMessagingService())
 
-	h.CreateAlert(h.UUID("sid"), "testing")
+	a := h.CreateAlert(h.UUID("sid"), "testing")
 
 	tw := h.Twilio(t)
 	d1 := tw.Device(h.Phone("1"))
@@ -56,13 +56,15 @@ func TestTwilioSID(t *testing.T) {
 
 	// should use a messaging service number
 	assert.NotEqual(t, h.TwilioNumber(""), sms.From())
-	sms.ThenReply("ack 1").
-		ThenExpect("acknowledged")
+	sms.ThenReply(notificationReply(t, sms, 1)).
+		ThenExpect("Response applied to 1 of 1 notified alerts")
+	multiAckStatus(t, h, a.ID(), "active")
 
 	d1.ExpectVoice("testing").
 		ThenPress("6").
-		ThenExpect("closed")
+		ThenExpect("Response applied to 1 of 1 notified alerts")
+	multiAckStatus(t, h, a.ID(), "closed")
 
 	h.FastForward(time.Hour)
-	// no more messages
+	tw.WaitAndAssert()
 }

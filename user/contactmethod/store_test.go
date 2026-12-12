@@ -80,6 +80,7 @@ func (c *contactMethodUpdateTestConn) QueryContext(context.Context, string, []dr
 		return nil, errors.New("test-only destination encoding failed")
 	}
 	return &contactMethodUpdateTestRows{values: []driver.Value{
+		testOnlyContactMethodID, // contact_response_version
 		destination,
 		nil,                     // directory_authority_version
 		nil,                     // directory_grant_home
