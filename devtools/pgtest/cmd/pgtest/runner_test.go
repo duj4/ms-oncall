@@ -166,14 +166,13 @@ func TestExactOutputAndReceipt(t *testing.T) {
 		{"partial-skip", prefix + first + makeEvent("skip", "TestSecond") + finish, "SKIP", "PASS", false},
 		{"missing", prefix + finish, "NOT RUN", "PASS", false},
 		{"extra", prefix + first + makeEvent("pass", "TestSecond") + makeEvent("run", "TestExtra") + makeEvent("fail", "TestExtra") + finish, "PASS", "PASS", false},
-		{"truncated", prefix + first + `{"Action":"pa`, "NOT RUN", "NOT RUN", false},
+		{"truncated", prefix + first + `{"Action":"pa`, "INCOMPLETE", "NOT RUN", false},
 		{"unterminated", strings.TrimSuffix(prefix+first+makeEvent("pass", "TestSecond")+finish, "\n"), "PASS", "PASS", false},
 		{"nonzero-output", prefix + first + makeEvent("fail", "TestSecond") + makeEvent("fail", ""), "FAIL", "FAIL", false},
 		{"duplicate", prefix + first + makeEvent("pass", "TestSecond") + makeEvent("pass", "TestSecond") + finish, "PASS", "PASS", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			report := receipt{ExpectedTests: []string{"TestFirst", "TestSecond"},
-				TestEvents: map[string]string{"TestFirst": "NOT RUN", "TestSecond": "NOT RUN"}, PackageResult: "NOT RUN"}
+			report := resultFixture(t, "legacy-smoke", "^(TestFirst|TestSecond)$")
 			err := parseTestResults([]byte(tc.input), "fixture", &report)
 			require.Equal(t, tc.passes, err == nil)
 			require.Equal(t, "PASS", report.TestEvents["TestFirst"])
@@ -227,11 +226,7 @@ func TestInvalidResultCannotPublishSuccess(t *testing.T) {
 		{"multiple-objects-on-line", run + strings.TrimSuffix(pass, "\n") + "{}\n"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			report := receipt{
-				ExpectedTests: []string{test},
-				TestEvents:    map[string]string{test: "NOT RUN"},
-				PackageResult: "NOT RUN",
-			}
+			report := resultFixture(t, "legacy-smoke", "TestFirst")
 			err := parseTestResults([]byte(start+tc.events+finish), pkg, &report)
 			path := filepath.Join(t.TempDir(), "receipt.json")
 			finalErr := finalizeReceipt(&report, err, func(report *receipt) error {
@@ -274,11 +269,7 @@ func TestResultReceiptUTF8(t *testing.T) {
 		{"replacement-character", output("\ufffd"), true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			report := receipt{
-				ExpectedTests: []string{"TestFirst"},
-				TestEvents:    map[string]string{"TestFirst": "NOT RUN"},
-				PackageResult: "NOT RUN",
-			}
+			report := resultFixture(t, "legacy-smoke", "TestFirst")
 			parseErr := parseTestResults([]byte(start+tc.event+finish), "fixture", &report)
 			path := filepath.Join(t.TempDir(), "receipt.json")
 			finalErr := finalizeReceipt(&report, parseErr, func(report *receipt) error {
@@ -310,7 +301,9 @@ func TestReceiptDeliveryFailure(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "existing")
 	require.NoError(t, os.WriteFile(path, []byte("prior"), 0600))
-	report := receipt{TestEvents: map[string]string{"TestFirst": "PASS"}}
+	report := resultFixture(t, "legacy-smoke", "TestFirst")
+	report.TestEvents["TestFirst"] = "PASS"
+	report.PackageResult = "PASS"
 	err := finalizeReceipt(&report, nil, func(report *receipt) error { return writeReceipt(path, report) })
 	require.ErrorContains(t, err, "deliver execution receipt")
 	require.Equal(t, "FAIL", report.Status)

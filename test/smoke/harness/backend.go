@@ -122,6 +122,7 @@ func (h *Harness) watchBackendLogs(r io.Reader) {
 		// Error is json.RawMessage because some log entries emit it as an object
 		// (e.g. structured errors) rather than a string.
 		var entry struct {
+			HarnessEvent json.RawMessage
 			Error        json.RawMessage
 			Message      string `json:"msg"`
 			Source       string
@@ -151,7 +152,9 @@ func (h *Harness) watchBackendLogs(r io.Reader) {
 				// ignore printed SQL errors
 				continue
 			}
-			h.backendDiagnostic(true, "Backend: %s: %s", level, classification)
+			var id uint64
+			_ = json.Unmarshal(entry.HarnessEvent, &id)
+			h.backendDiagnostic(true, "Backend: %s: %s (event=%d)", level, classification, id)
 			continue
 		} else {
 			h.backendDiagnostic(false, "Backend: %s: %s", level, classification)

@@ -2,6 +2,26 @@
 
 package main
 
+import "slices"
+
+// Package discovery extends the top-level inventory. Known tests retain
+// their exact manifest, including the ones with no subtests.
+func discoveredSuite(target string) suiteSpec {
+	known := make(map[string][]string)
+	for _, spec := range suites {
+		if spec.target != target || spec.variableSubtests {
+			continue
+		}
+		for name, children := range spec.tests {
+			if prior, exists := known[name]; exists && !slices.Equal(prior, children) {
+				panic("conflicting pgtest manifests for " + name)
+			}
+			known[name] = children
+		}
+	}
+	return suiteSpec{target: target, tests: known, variableSubtests: true, listTests: true}
+}
+
 // These suites bind the full top-level tests. Some of their cases derive
 // subtest names at runtime, so receipts also require every observed
 // descendant to complete successfully.
@@ -26,8 +46,8 @@ func init() {
 	}}
 	// These packages also contain older independently selectable cases.
 	// Confirm requested top-level names using Go's test listing before initdb.
-	suites["legacy-migration"] = suiteSpec{target: "./migrate", variableSubtests: true, listTests: true}
-	suites["legacy-smoke"] = suiteSpec{target: "./test/smoke", variableSubtests: true, listTests: true}
+	suites["legacy-migration"] = discoveredSuite("./migrate")
+	suites["legacy-smoke"] = discoveredSuite("./test/smoke")
 	suites["organization"] = suiteSpec{target: "./organization", variableSubtests: true, tests: map[string][]string{
 		"TestPostgresConcurrentCorporateMappingKeyCreate":                             nil,
 		"TestPostgresCreateNormalIsAtomicAndUnique":                                   nil,
