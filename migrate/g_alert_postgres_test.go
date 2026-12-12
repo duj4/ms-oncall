@@ -64,6 +64,44 @@ func TestPostgresGAlertUpgradeAndNotificationLifecycle(t *testing.T) {
 	t.Run("combined", func(t *testing.T) { testGAlertNotificationLifecycle(t, true) })
 }
 
+func TestPostgresGAlertUpgradeDedupNamespaces(t *testing.T) {
+	ctx, database, db := boundedAuditDB(t, 319)
+	fixture := newServiceProfileFixture(t, ctx, db)
+	enforcementExec(t, ctx, db, `INSERT INTO alerts(service_id, summary, source, dedup_key) VALUES
+		($1,'Explicit Manual','manual','user:1:shared'),
+		($1,'Automatic Manual','manual','auto:1:manual'),
+		($1,'Provider','grafana','user:2:shared'),
+		($1,'Provider Auto','email','auto:1:provider'),
+		($1,'Heartbeat','manual','heartbeat:1:monitor'),
+		($1,'Other Dedup','manual','other:1:unchanged')`, fixture.service)
+	migrator := Connector(database.Connect)
+	applied, err := migrator.Up(ctx, "alert-operations")
+	require.NoError(t, err)
+	require.Equal(t, 1, applied)
+	_, err = migrator.Down(ctx, "slack-signal-decommission")
+	require.ErrorContains(t, err, "forward-only")
+	applied, err = migrator.Up(ctx, "notification-response")
+	require.NoError(t, err)
+	require.Equal(t, 1, applied)
+	require.NoError(t, migrator.VerifyAll(ctx))
+	for summary, wanted := range map[string]string{
+		"Explicit Manual":  "manual-user:1:shared",
+		"Automatic Manual": "manual-auto:1:manual",
+		"Provider":         "user:2:shared",
+		"Provider Auto":    "auto:1:provider",
+		"Heartbeat":        "heartbeat:1:monitor",
+		"Other Dedup":      "other:1:unchanged",
+	} {
+		var actual string
+		require.NoError(t, db.QueryRowContext(ctx, `SELECT dedup_key FROM alerts
+			WHERE service_id=$1 AND summary=$2`, fixture.service, summary).Scan(&actual))
+		require.Equal(t, wanted, actual, summary)
+	}
+	_, err = migrator.Down(ctx, "slack-signal-decommission")
+	require.ErrorContains(t, err, "forward-only")
+	require.NoError(t, migrator.VerifyAll(ctx))
+}
+
 func testGAlertNotificationLifecycle(t *testing.T, combined bool) {
 	ctx, database, db := boundedAuditDB(t, 319)
 	f := newServiceProfileFixture(t, ctx, db)

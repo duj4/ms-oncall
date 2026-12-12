@@ -49,7 +49,7 @@ func TestTwilioSMSNotCMOwner(t *testing.T) {
 	require.NoError(t, err)
 	missing := h.GraphQLQuery2(fmt.Sprintf(`mutation{testContactMethod(id:%q)}`, cm1))
 	require.Len(t, missing.Errors, 1)
-	require.Equal(t, "access denied: normal Organization scoped authority is required", missing.Errors[0].Message)
+	require.Equal(t, "access denied: current Human authority is required", missing.Errors[0].Message)
 	encoded, err = json.Marshal(missing)
 	require.NoError(t, err)
 	require.NotContains(t, string(encoded), h.Phone("1"))

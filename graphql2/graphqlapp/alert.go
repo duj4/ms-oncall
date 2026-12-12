@@ -575,6 +575,11 @@ func (a *App) RecentAlertEvents(ctx context.Context, opts *graphql2.AlertRecentE
 		if organizationID != nil && (target == nil || *organizationID != *target) {
 			return nil, permission.NewAccessDenied("Alert event targets must share an Organization")
 		}
+		if target != nil {
+			if _, err := a.ServiceStore.FindOne(ctx, s.FilterServiceID.String(), target); err != nil {
+				return nil, err
+			}
+		}
 		organizationID = target
 	}
 

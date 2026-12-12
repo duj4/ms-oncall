@@ -33,7 +33,7 @@ type DeliveryReceipt struct {
 	Route      string
 	AttemptID  uuid.UUID
 	ExternalID string
-	Accepted   bool
+	State      State
 }
 
 var ErrResponseUnavailable = errors.New("notification response is unavailable")

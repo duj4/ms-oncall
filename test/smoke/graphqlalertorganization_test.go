@@ -117,10 +117,10 @@ func TestGraphQLAlertOrganizationMaterializationAndCursors(t *testing.T) {
 	} {
 		cursor, err := search.Cursor(forged)
 		require.NoError(t, err)
-		ids := alertOrganizationIDs(t, stepOrganizationQuery(t, h, fmt.Sprintf(`{alerts(input:{after:%q}){nodes{alertID}}}`, cursor)))
-		for _, id := range ids {
-			require.Contains(t, []int{11, 12, 13}, id)
-		}
+		response := stepOrganizationQuery(t, h, fmt.Sprintf(`{alerts(input:{after:%q}){nodes{alertID}}}`, cursor))
+		require.Len(t, response.Errors, 1)
+		require.Equal(t, "Alert search scope changed", response.Errors[0].Message)
+		require.JSONEq(t, "null", string(response.Data))
 	}
 	// Pagination cannot drop scope at a page boundary.
 	var after string
@@ -155,6 +155,82 @@ func TestGraphQLAlertOrganizationMaterializationAndCursors(t *testing.T) {
 	// Alert is not a supported DeleteAll target; this slice must not add one.
 	var target assignment.TargetType
 	require.Error(t, target.UnmarshalText([]byte("alert")))
+}
+
+func TestGraphQLAlertOrganizationPlatformPagination(t *testing.T) {
+	f := newPersonalFixture(t)
+	h := f.h
+	pauseStepOrganizationEngine(t, h)
+	type alertRow struct {
+		AlertID int
+		Service struct {
+			Organization struct{ ID string }
+		}
+	}
+	orgA, orgB := h.UUID("s2-org-a"), h.UUID("s2-org-b")
+	row := func(id int, org string) alertRow {
+		a := alertRow{AlertID: id}
+		a.Service.Organization.ID = org
+		return a
+	}
+	s2Exec(t, f.s2Fixture, `INSERT INTO alerts(id, service_id, summary, status, dedup_key)
+		VALUES (11,$1,'Home A1','triggered','manual-auto:1:a1'), (12,$1,'Home A2','triggered','manual-auto:1:a2'),
+		       (21,$2,'Foreign B1','triggered','manual-auto:1:b1'), (22,$2,'Foreign B2','triggered','manual-auto:1:b2')`,
+		h.UUID("svc-a"), h.UUID("svc-b"))
+	const global = "allNormalOrganizations:true,"
+	targetA := fmt.Sprintf("targetOrganizationID:%q,", orgA)
+	targetB := fmt.Sprintf("targetOrganizationID:%q,", orgB)
+	query := func(scope, after string) string {
+		return fmt.Sprintf(`{alerts(input:{%s first:1,after:%q}){
+			nodes{alertID service{organization{id}}} pageInfo{hasNextPage endCursor}
+		}}`, scope, after)
+	}
+	pages := func(actor, scope string, expected []alertRow) string {
+		t.Helper()
+		var cursor, firstCursor string
+		for i, want := range expected {
+			response := f.human(t, actor, query(scope, cursor))
+			response.requireOK(t, "alerts")
+			var page struct {
+				Nodes    []alertRow
+				PageInfo struct {
+					HasNextPage bool
+					EndCursor   string
+				}
+			}
+			require.NoError(t, json.Unmarshal(response.data["alerts"], &page))
+			require.Equal(t, []alertRow{want}, page.Nodes)
+			require.Equal(t, i+1 < len(expected), page.PageInfo.HasNextPage)
+			require.NotEmpty(t, page.PageInfo.EndCursor)
+			require.NotEqual(t, cursor, page.PageInfo.EndCursor)
+			cursor = page.PageInfo.EndCursor
+			if i == 0 {
+				firstCursor = cursor
+			}
+		}
+		empty := f.human(t, actor, query(scope, cursor))
+		empty.requireOK(t, "alerts")
+		require.JSONEq(t, `{"nodes":[],"pageInfo":{"hasNextPage":false,"endCursor":null}}`, string(empty.data["alerts"]))
+		return firstCursor
+	}
+	home := []alertRow{row(12, orgA), row(11, orgA)}
+	foreign := []alertRow{row(22, orgB), row(21, orgB)}
+	homeCursor := pages("paa", "", home)
+	for _, actor := range []string{"paa", "pd0"} {
+		pages(actor, targetA, home)
+		foreignCursor := pages(actor, targetB, foreign)
+		globalCursor := pages(actor, global, append(append([]alertRow{}, foreign...), home...))
+		for _, test := range []struct{ scope, cursor string }{
+			{targetA, foreignCursor}, {targetB, homeCursor},
+			{global, homeCursor}, {targetA, globalCursor},
+			{targetA, "invalid base64"},
+		} {
+			f.human(t, actor, query(test.scope, test.cursor)).requireDenied(t)
+		}
+	}
+	f.human(t, "pd0", query("", homeCursor)).requireDenied(t)
+	f.human(t, "om", query(targetB, homeCursor)).requireDenied(t)
+	f.human(t, "om", query(global, homeCursor)).requireDenied(t)
 }
 
 func TestGraphQLAlertOrganizationRawParents(t *testing.T) {

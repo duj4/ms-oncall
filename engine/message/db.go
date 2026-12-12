@@ -345,7 +345,9 @@ func (db *DB) currentQueue(ctx context.Context, tx *sql.Tx, now time.Time) (*que
 		msg.Dest = row.Dest.DestV1
 		msg.StatusAlertIDs = row.StatusAlertIds
 		msg.StageEntry = row.StageEntryID
-		msg.StagePath = row.NotificationStagePathID
+		if !row.CoalesceStagePaths {
+			msg.DedupStagePath = row.NotificationStagePathID
+		}
 		msg.BundleOrganization = row.ResponseBundleOrganizationID
 		if msg.DestID.IsUserCM() && msg.StageEntry.Valid && row.ServiceOrganizationID.Valid && responseProvider(msg.Dest.Type) {
 			msg.BundleOrganization = row.ServiceOrganizationID

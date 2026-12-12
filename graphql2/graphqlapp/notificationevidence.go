@@ -91,11 +91,20 @@ func (q *Query) AlertNotificationEvidence(ctx context.Context, messageID string)
 		return nil, err
 	}
 
-	// Only project the state and event time of the verified logical
-	// notification. Free-form status details can contain Provider data.
+	// Attempt start and the first observation of each Provider state have
+	// independent lifetimes from the outgoing message and its raw history.
 	historyRows, err := tx.QueryContext(ctx, `
-		SELECT status, timestamp FROM message_status_history
-		WHERE message_id = $1 ORDER BY timestamp DESC, id DESC`, id)
+		SELECT status, recorded_at
+		FROM (
+			SELECT 'sending' AS status, started_at AS recorded_at, id AS attempt_id
+			FROM alert_notification_delivery_attempts WHERE notification_id = $1
+			UNION ALL
+			SELECT e.status::text, e.observed_at, d.id
+			FROM alert_notification_delivery_attempts d
+			JOIN alert_notification_delivery_status_events e ON e.attempt_id = d.id
+			WHERE d.notification_id = $1
+		) AS history
+		ORDER BY recorded_at DESC, attempt_id, status`, id)
 	if err != nil {
 		return nil, err
 	}

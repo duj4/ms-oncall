@@ -28,7 +28,7 @@ type Message struct {
 	StatusAlertIDs []int64
 
 	StageEntry         uuid.NullUUID
-	StagePath          uuid.NullUUID
+	DedupStagePath     uuid.NullUUID
 	BundleOrganization uuid.NullUUID
 	ResponseFrozen     bool
 	KeepSingle         bool

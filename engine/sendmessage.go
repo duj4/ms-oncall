@@ -4,16 +4,13 @@ import (
 	"context"
 	stderrors "errors"
 	"fmt"
-	"strings"
 
 	"github.com/google/uuid"
 
 	"github.com/pkg/errors"
 	"github.com/target/goalert/alert/alertlog"
-	"github.com/target/goalert/config"
 	"github.com/target/goalert/engine/message"
 	"github.com/target/goalert/notification"
-	"github.com/target/goalert/notification/twilio"
 	"github.com/target/goalert/permission"
 	"github.com/target/goalert/util/log"
 )
@@ -211,21 +208,7 @@ func (p *Engine) sendMessage(ctx context.Context, msg *message.Message) (*notifi
 		return nil, err
 	}
 
-	if delivery.AttemptID != uuid.Nil {
-		cfg := config.FromContext(ctx)
-		if res.ProviderMessageID.ExternalID != "" && res.SrcValue != "" {
-			err = p.ConfirmDelivery(ctx, notification.DeliveryReceipt{
-				Provider: msg.Dest.Type, Account: cfg.Twilio.AccountSID,
-				Recipient: msg.Dest.Args[twilio.FieldPhoneNumber], Route: strings.TrimPrefix(res.SrcValue, "rcs:"),
-				AttemptID: delivery.AttemptID, ExternalID: res.ProviderMessageID.ExternalID, Accepted: res.State.IsOK(),
-			})
-			if err != nil {
-				// Provider I/O has completed; let its signed status callback
-				// reconcile an ambiguous or late receipt. Never resend here.
-				log.Log(ctx, errors.Wrap(err, "record notification delivery receipt"))
-			}
-		}
-	} else {
+	if delivery.AttemptID == uuid.Nil {
 		switch msg.Type {
 		case notification.MessageTypeAlert:
 			p.cfg.AlertLogStore.MustLog(ctx, msg.AlertID, alertlog.TypeNotificationSent, meta)

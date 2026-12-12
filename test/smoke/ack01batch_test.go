@@ -18,6 +18,7 @@ import (
 	"github.com/target/goalert/executioncontext"
 	"github.com/target/goalert/graphql2"
 	"github.com/target/goalert/permission"
+	"github.com/target/goalert/productaudit"
 	"github.com/target/goalert/test/smoke/harness"
 )
 
@@ -176,14 +177,24 @@ func TestACK01EligibilityAndCompatibility(t *testing.T) {
 func TestACK01LogFailureRollsBackBatch(t *testing.T) {
 	h := ack01Harness(t)
 	// Reject the supplemental ACK; the other row in the same batch advances.
-	_, err := h.App().DB().Exec(`CREATE FUNCTION ack01_reject_log() RETURNS trigger LANGUAGE plpgsql AS $$
-		BEGIN IF NEW.alert_id=31 AND NEW.event='acknowledged' THEN RAISE EXCEPTION 'ACK01 log failure'; END IF; RETURN NEW; END $$;
+	_, err := h.App().DB().Exec(`CREATE SEQUENCE ack01_reject_observed;
+		CREATE FUNCTION ack01_reject_log() RETURNS trigger LANGUAGE plpgsql AS $$
+		BEGIN
+			IF NEW.alert_id=31 AND NEW.event='acknowledged' THEN
+				PERFORM nextval('ack01_reject_observed');
+				RAISE EXCEPTION 'ACK01 log failure';
+			END IF;
+			RETURN NEW;
+		END $$;
 		CREATE TRIGGER ack01_reject_log BEFORE INSERT ON alert_logs FOR EACH ROW EXECUTE FUNCTION ack01_reject_log()`)
 	require.NoError(t, err)
 	before := alertOrganizationSnapshot(t, h)
 	org := uuid.MustParse(harness.SmokeOrganizationID)
 	ids, err := h.App().AlertStore.UpdateManyAlertStatusScoped(ack01Human(t, h, "user-a"), alert.StatusActive, []int{11, 31}, map[string]string{"check": "ACK01"}, &org)
-	require.ErrorContains(t, err, "ACK01 log failure")
+	require.ErrorIs(t, err, productaudit.ErrUnavailable)
+	var rejectionReached bool
+	require.NoError(t, h.App().DB().QueryRow(`SELECT is_called FROM ack01_reject_observed`).Scan(&rejectionReached))
+	require.True(t, rejectionReached)
 	require.Empty(t, ids)
 	require.Equal(t, before, alertOrganizationSnapshot(t, h), "both state advancement and all logs must roll back")
 	_, err = h.App().DB().Exec(`DROP TRIGGER ack01_reject_log ON alert_logs; DROP FUNCTION ack01_reject_log()`)

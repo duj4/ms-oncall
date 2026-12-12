@@ -33,7 +33,9 @@ func dedupAlerts(msgs []Message, bundleFunc func(parentID string, duplicateIDs [
 			result = append(result, msg)
 			continue
 		}
-		key := msgKey{msg.DestID, msg.AlertID, msg.StageEntry, msg.StagePath}
+		// Ordinary rules that become due together share one send within a stage.
+		// MultiAck retains its distinct rule paths.
+		key := msgKey{msg.DestID, msg.AlertID, msg.StageEntry, msg.DedupStagePath}
 
 		if parentID, ok := alerts[key]; ok {
 			duplicates[parentID] = append(duplicates[parentID], msg.ID)

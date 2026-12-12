@@ -88,9 +88,8 @@ export default function AdminMessageLogDrawer(props: Props): React.JSX.Element {
   const isOpen = Boolean(log)
 
   const sentAtText = (): string => {
-    return log?.sentAt
-      ? DateTime.fromISO(log.sentAt).toFormat('fff')
-      : 'Not Sent'
+    if (log?.sentAt) return DateTime.fromISO(log.sentAt).toFormat('fff')
+    return log?.hasAlertNotificationEvidence ? 'Unconfirmed' : 'Not Sent'
   }
 
   return (

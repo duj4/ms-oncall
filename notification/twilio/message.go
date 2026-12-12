@@ -26,6 +26,16 @@ const (
 	MessageStatusFailed      = MessageStatus("failed")
 )
 
+func (s MessageStatus) knownOutgoingState() bool {
+	switch s {
+	case MessageStatusAccepted, MessageStatusQueued, MessageStatusSending, MessageStatusSent,
+		MessageStatusDelivered, MessageStatusRead, MessageStatusUndelivered, MessageStatusFailed:
+		return true
+	default:
+		return false
+	}
+}
+
 // Scan implements the sql.Scanner interface.
 func (s *MessageStatus) Scan(value interface{}) error {
 	switch t := value.(type) {
@@ -106,8 +116,10 @@ func (msg *Message) messageStatus() *notification.Status {
 		status.State = notification.StateDelivered
 	case MessageStatusRead:
 		status.State = notification.StateRead
-	case MessageStatusSent, MessageStatusUndelivered:
+	case MessageStatusSent:
 		status.State = notification.StateSent
+	case MessageStatusUndelivered:
+		status.State = notification.StateFailedPerm
 	default:
 		status.State = notification.StateSending
 	}

@@ -360,6 +360,12 @@ func (f *signedReadFixture) connections(t *testing.T) {
 			}
 			// Hide cursor from diagnostic output without changing the query payload.
 			res := f.request(t, label+" "+e.field, actor, e.doc, map[string]any{"opts": opts})
+			if e.field == "alerts" && cursor != "" && target != "" {
+				require.Len(t, res.Errors, 1)
+				require.Equal(t, "Alert search scope changed", res.Errors[0].Message)
+				require.Empty(t, res.Data[e.field])
+				return signedReadPage{}
+			}
 			if actor != "pa-a" && target != "" && (e.field == "users" || e.field == "services") {
 				require.NotEmpty(t, res.Errors)
 				require.Empty(t, res.Data[e.field])
@@ -432,7 +438,7 @@ func (f *signedReadFixture) connections(t *testing.T) {
 
 func (f *signedReadFixture) alertsAndEvents(t *testing.T) {
 	t.Helper()
-	const one = "query($home:Int!,$foreign:Int!){home:alert(id:$home){alertID summary service{id organization{id}} recentEvents(input:{limit:1}){nodes{id alertID message} pageInfo{hasNextPage endCursor}}} foreign:alert(id:$foreign){alertID summary service{id} recentEvents{nodes{id}}}}"
+	const one = "query($home:Int!,$foreign:Int!){home:alert(id:$home){alertID summary service{id organization{id}} recentEvents(input:{limit:1}){nodes{id alertID message} pageInfo{hasNextPage endCursor}}} foreign:alert(id:$foreign){alertID service{id organization{id}} recentEvents{nodes{id alertID}}}}"
 	type eventPage struct {
 		Nodes []struct {
 			ID, AlertID int
@@ -450,7 +456,7 @@ func (f *signedReadFixture) alertsAndEvents(t *testing.T) {
 			home, foreign, side = foreign, home, "b"
 		}
 		res := f.request(t, "Alert Loader batch and current event relation", actor, one, map[string]any{"home": f.alerts[home], "foreign": f.alerts[foreign]})
-		var node struct {
+		type alertNode struct {
 			AlertID int
 			Service struct {
 				ID           string
@@ -458,6 +464,7 @@ func (f *signedReadFixture) alertsAndEvents(t *testing.T) {
 			}
 			RecentEvents eventPage
 		}
+		var node alertNode
 		require.Empty(t, res.Errors)
 		require.NoError(t, json.Unmarshal(res.Data["home"], &node))
 		require.Equal(t, f.alerts[home], node.AlertID)
@@ -470,6 +477,18 @@ func (f *signedReadFixture) alertsAndEvents(t *testing.T) {
 		require.True(t, node.RecentEvents.PageInfo.HasNextPage)
 		require.NotEmpty(t, node.RecentEvents.PageInfo.EndCursor)
 		eventFirst[side] = node.RecentEvents
+		if actor == "pa-a" {
+			var foreignNode alertNode
+			require.NoError(t, json.Unmarshal(res.Data["foreign"], &foreignNode))
+			require.Equal(t, f.alerts[foreign], foreignNode.AlertID)
+			require.Equal(t, f.h.UUID("signed-service-"+foreign), foreignNode.Service.ID)
+			require.Equal(t, f.orgs["b"], foreignNode.Service.Organization.ID)
+			require.Len(t, foreignNode.RecentEvents.Nodes, len(f.events[foreign]))
+			for _, event := range foreignNode.RecentEvents.Nodes {
+				require.Equal(t, f.alerts[foreign], event.AlertID)
+			}
+			continue
+		}
 		require.Equal(t, "null", string(res.Data["foreign"]))
 	}
 	const nextEvent = "query($home:Int!,$cursor:String!){alert(id:$home){recentEvents(input:{after:$cursor,limit:1}){nodes{id alertID message} pageInfo{hasNextPage endCursor}}}}"

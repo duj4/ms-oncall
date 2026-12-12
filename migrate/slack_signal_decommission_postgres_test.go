@@ -116,7 +116,8 @@ func TestPostgresSlackSignalDecommission(t *testing.T) {
 	count, err := m.Up(ctx, slackSignalMigration)
 	require.NoError(t, err)
 	require.Equal(t, 1, count)
-	require.NoError(t, m.VerifyAll(ctx))
+	const newestMigration = `SELECT id FROM gorp_migrations ORDER BY id DESC LIMIT 1`
+	require.Equal(t, "20261211090000-slack-signal-decommission.sql", value(newestMigration))
 	require.Equal(t, "true", value(`SELECT to_regclass('pending_signals') IS NULL AND to_regclass('user_slack_data') IS NULL`))
 	require.Equal(t, "1", value(`SELECT unscheduled_count FROM signal_decommission_receipt`))
 	require.Equal(t, "failed", value(`SELECT last_status FROM outgoing_messages WHERE id = $1 AND next_retry_at IS NULL`, pending))
@@ -141,5 +142,8 @@ func TestPostgresSlackSignalDecommission(t *testing.T) {
 	require.ErrorContains(t, err, "auth_subjects_no_retired_slack")
 	_, err = m.Down(ctx, retiredUIKMigration)
 	require.ErrorContains(t, err, "forward-only")
+	require.Equal(t, "20261211090000-slack-signal-decommission.sql", value(newestMigration))
+	_, err = m.Up(ctx, "")
+	require.NoError(t, err)
 	require.NoError(t, m.VerifyAll(ctx))
 }

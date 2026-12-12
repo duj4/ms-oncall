@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/require"
 	"github.com/target/goalert/test/smoke/harness"
 )
 
@@ -34,7 +35,7 @@ func TestManyAlerts(t *testing.T) {
 
 	insert into escalation_policy_steps (id, escalation_policy_id, delay)
 	values
-		({{uuid "esid"}}, {{uuid "eid"}}, 1);
+		({{uuid "esid"}}, {{uuid "eid"}}, 60);
 
 	insert into escalation_policy_actions (escalation_policy_step_id, user_id)
 	values
@@ -48,7 +49,7 @@ func TestManyAlerts(t *testing.T) {
 	values
 		({{uuid "int_key"}}, 'generic', 'my key', {{uuid "sid"}});
 `
-	h := harness.NewHarness(t, sql, "ms-oncall-resource-root-organization-ownership-persistence-v1")
+	h := harness.NewHarness(t, sql, "")
 	defer h.Close()
 
 	createAlert := func(summary string) {
@@ -71,11 +72,20 @@ func TestManyAlerts(t *testing.T) {
 		t.Helper()
 		summary := fmt.Sprintf("hello-%d-", i)
 		createAlert(summary)
-		h.FastForward(1 * time.Minute)
-		h.FastForward(1 * time.Minute)
-		h.FastForward(1 * time.Minute)
+		// The mock provider advances time while waiting. Keep the original
+		// stage live until this notification has been accepted and answered.
 		sms := h.Twilio(t).Device(h.Phone("1")).ExpectSMS(summary)
+		db := h.App().DB()
+		require.Eventually(t, func() bool {
+			var accepted bool
+			err := db.QueryRow(`SELECT EXISTS (SELECT FROM outgoing_messages m JOIN alerts a ON a.id=m.alert_id
+				WHERE a.summary=$1 AND m.message_type='alert_notification' AND m.last_status IN ('sent','delivered','read'))`, summary).Scan(&accepted)
+			return err == nil && accepted
+		}, 5*time.Second, 20*time.Millisecond)
 		sms.ThenReply(notificationReply(t, sms, 2)).ThenExpect("Response applied to 1 of 1 notified alerts")
+		var status string
+		require.NoError(t, db.QueryRow(`SELECT status FROM alerts WHERE summary=$1`, summary).Scan(&status))
+		require.Equal(t, "closed", status)
 		h.Twilio(t).Device(h.Phone("1")).IgnoreUnexpectedSMS(summary)
 		h.FastForward(20 * time.Minute)
 	}

@@ -47,7 +47,7 @@ func TestTwilioSID(t *testing.T) {
 
 	h.SetConfigValue("Twilio.MessagingServiceSID", h.TwilioMessagingService())
 
-	h.CreateAlert(h.UUID("sid"), "testing")
+	a := h.CreateAlert(h.UUID("sid"), "testing")
 
 	tw := h.Twilio(t)
 	d1 := tw.Device(h.Phone("1"))
@@ -58,11 +58,13 @@ func TestTwilioSID(t *testing.T) {
 	assert.NotEqual(t, h.TwilioNumber(""), sms.From())
 	sms.ThenReply(notificationReply(t, sms, 1)).
 		ThenExpect("Response applied to 1 of 1 notified alerts")
+	multiAckStatus(t, h, a.ID(), "active")
 
 	d1.ExpectVoice("testing").
 		ThenPress("6").
 		ThenExpect("Response applied to 1 of 1 notified alerts")
+	multiAckStatus(t, h, a.ID(), "closed")
 
 	h.FastForward(time.Hour)
-	// no more messages
+	tw.WaitAndAssert()
 }

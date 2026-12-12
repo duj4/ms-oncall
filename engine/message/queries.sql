@@ -16,6 +16,7 @@ SELECT
     msg.schedule_id,
     msg.stage_entry_id,
     msg.notification_stage_path_id,
+    (cycle.multi_ack IS FALSE)::boolean AS coalesce_stage_paths,
     msg.response_bundle_organization_id,
     svc.organization_id AS service_organization_id,
     (EXISTS (SELECT FROM logical_alert_notifications n WHERE n.id = msg.id)) AS response_frozen,

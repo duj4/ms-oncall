@@ -302,6 +302,12 @@ async function main(): Promise<void> {
       await expect(
         platform.getByText(/Foreign G-ALERT browser alert/),
       ).toBeVisible()
+      await platform.locator('#content').evaluate((content) => {
+        content.scrollTop = content.scrollHeight
+      })
+      await expect(platform.getByText(/Foreign alert pagination/)).toHaveCount(
+        32,
+      )
       await go(platform, '/alerts/' + f.evidence.Foreign)
       await expect(
         platform.getByText(/Foreign G-ALERT browser alert/),
@@ -331,7 +337,16 @@ async function main(): Promise<void> {
         platform.getByText(/Foreign G-ALERT browser alert/),
       ).toBeVisible()
       await expect(platform.getByText(/G-ALERT member manual/)).toHaveCount(0)
+      await platform.locator('#content').evaluate((content) => {
+        content.scrollTop = content.scrollHeight
+      })
+      await expect(platform.getByText(/Foreign alert pagination/)).toHaveCount(
+        32,
+      )
+      await expect(platform.getByText(/G-ALERT member manual/)).toHaveCount(0)
       await go(platform, logsPath)
+      await expect(platform.getByText('Unknown', { exact: true })).toBeVisible()
+      await expect(platform.getByText('Failed', { exact: true })).toBeVisible()
       let releaseSingle = (): void => {}
       const singleRead = new Promise<void>((resolve) => {
         releaseSingle = resolve
@@ -359,9 +374,10 @@ async function main(): Promise<void> {
           '1 originally notified, 0 removed',
         ],
       ]) {
-        const row = platform.getByRole('button').filter({
-          has: platform.getByText(label, { exact: true }),
-        })
+        const row = platform
+          .getByRole('button')
+          .filter({ has: platform.getByText(label, { exact: true }) })
+          .filter({ has: platform.getByText('Delivered', { exact: true }) })
         await row.getByText(label, { exact: true }).click()
         const drawer = platform.getByRole('region', {
           name: 'Message log details',

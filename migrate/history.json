@@ -2568,12 +2568,12 @@
         {
           "id": "20261212090000-alert-operations.sql",
           "original_id": "20261212090000-alert-operations.sql",
-          "sha256": "c38edab5b2a6f5cdf1202e24a86d539253d9cb0690d6c754802ace59772cdcab"
+          "sha256": "5e43a4a3953ad691faca93214ddad50a83a83d3cd077cbaa1647e28e3523d6c3"
         },
         {
           "id": "20261212090100-notification-response.sql",
           "original_id": "20261212090100-notification-response.sql",
-          "sha256": "fe74093087f2dfa0373ea116371d9e1c0ec71138f64a7b7fb914934e21dec9c3"
+          "sha256": "5aab8c56269d0d0072182bd8bcca2df4f26e2b54b3cc6ea59821e09ad36e2ff5"
         }
       ]
     }

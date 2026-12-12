@@ -154,15 +154,6 @@ func (s *Server) serveMessageStatus(w http.ResponseWriter, req *http.Request) {
 func (sms *SMS) updateStatus(stat twilio.MessageStatus) {
 	sms.mx.Lock()
 	sms.msg.Status = stat
-	switch stat {
-	case twilio.MessageStatusAccepted, twilio.MessageStatusQueued:
-	default:
-		if sms.msg.MessagingServiceSID == "" || strings.HasPrefix(sms.msg.From, "rcs:") {
-			break
-		}
-
-		sms.msg.From = sms.s.getFromNumber(sms.msg.MessagingServiceSID)
-	}
 	sms.mx.Unlock()
 
 	if sms.statusURL == "" {

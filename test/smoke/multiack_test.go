@@ -239,11 +239,12 @@ func TestMultiAckCloseStillCancels(t *testing.T) {
 	d1 := tw.Device(h.Phone("1"))
 	d2 := tw.Device(h.Phone("2"))
 
-	d1.ExpectSMS("testing")
+	first := d1.ExpectSMS("testing")
 	d2.ExpectSMS("testing")
 
-	d1.SendSMS("close198")
-	d1.ExpectSMS("closed")
+	first.ThenReply(notificationReply(t, first, 2)).
+		ThenExpect("Response applied to 1 of 1 notified alerts.")
+	multiAckStatus(t, h, 198, "closed")
 
 	// The 30-minute rules must not fire for anyone.
 	h.FastForward(31 * time.Minute)

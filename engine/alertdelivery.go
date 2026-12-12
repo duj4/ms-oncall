@@ -212,11 +212,11 @@ func (p *Engine) prepareAlertDelivery(ctx context.Context, msg *message.Message)
 		err = tx.QueryRowContext(ctx, `
 			INSERT INTO logical_alert_notifications
 				(id, organization_id, user_id, contact_method_id, membership_response_version,
-				contact_response_version, provider, reply_nonce, original_member_count, is_bundle)
-			VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)
+				contact_response_version, provider, reply_nonce, original_member_count, is_bundle, created_at)
+			VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)
 			ON CONFLICT (id) DO NOTHING RETURNING reply_number`,
 			id, org, userID, cmID, membership, cmVersion, msg.Dest.Type, nonce, len(members),
-			delivery.isBundle).Scan(&number)
+			delivery.isBundle, msg.CreatedAt).Scan(&number)
 		if errors.Is(err, sql.ErrNoRows) {
 			return delivery, notification.ErrResponseUnavailable
 		}
@@ -342,6 +342,10 @@ func (p *Engine) ConfirmDelivery(ctx context.Context, receipt notification.Deliv
 	if receipt.AttemptID == uuid.Nil || receipt.ExternalID == "" || receipt.Route == "" || receipt.Recipient == "" {
 		return notification.ErrResponseUnavailable
 	}
+	evidenceStatus := deliveryEvidenceStatus(receipt.State)
+	if evidenceStatus == "" {
+		return notification.ErrResponseUnavailable
+	}
 	tx, err := p.b.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
@@ -381,7 +385,8 @@ func (p *Engine) ConfirmDelivery(ctx context.Context, receipt notification.Deliv
 		return err
 	}
 	status := "failed"
-	if receipt.Accepted {
+	accepted := receipt.State.IsOK()
+	if accepted {
 		status = "accepted"
 	}
 	sid := responseDigest(receipt.ExternalID)
@@ -403,7 +408,14 @@ func (p *Engine) ConfirmDelivery(ctx context.Context, receipt notification.Deliv
 	if err != nil {
 		return err
 	}
-	if receipt.Accepted && !first.Valid {
+	_, err = tx.ExecContext(ctx, `
+		INSERT INTO alert_notification_delivery_status_events (attempt_id, status)
+		VALUES ($1, $2)
+		ON CONFLICT (attempt_id, status) DO NOTHING`, receipt.AttemptID, evidenceStatus)
+	if err != nil {
+		return err
+	}
+	if accepted && !first.Valid {
 		// Reload after the member locks. Concurrent Alert deletion can have
 		// removed members while the receipt was waiting.
 		members, err := queryNotificationMembers(ctx, tx, selectNotificationMembers, id)
@@ -423,6 +435,53 @@ func (p *Engine) ConfirmDelivery(ctx context.Context, receipt notification.Deliv
 		}
 	}
 	return tx.Commit()
+}
+
+func deliveryEvidenceStatus(state notification.State) gadb.EnumOutgoingMessagesStatus {
+	switch state {
+	case notification.StateSending:
+		return gadb.EnumOutgoingMessagesStatusQueuedRemotely
+	case notification.StateSent:
+		return gadb.EnumOutgoingMessagesStatusSent
+	case notification.StateDelivered:
+		return gadb.EnumOutgoingMessagesStatusDelivered
+	case notification.StateRead:
+		return gadb.EnumOutgoingMessagesStatusRead
+	case notification.StateFailedTemp, notification.StateFailedPerm:
+		return gadb.EnumOutgoingMessagesStatusFailed
+	default:
+		return ""
+	}
+}
+
+func (p *Engine) pollMessageStatus(ctx context.Context, id notification.ProviderMessageID) (*notification.Status, error) {
+	result, err := p.cfg.NotificationManager.MessageStatus(ctx, id)
+	if err != nil || result == nil {
+		return result, err
+	}
+	if id.ProviderName != twilio.DestTypeTwilioSMS && id.ProviderName != twilio.DestTypeTwilioVoice {
+		return result, nil
+	}
+	status := deliveryEvidenceStatus(result.State)
+	if status == "" {
+		return result, nil
+	}
+	// Polling requires an already-bound Provider/message identity. Lock the
+	// attempt before insertion so racing final-member cleanup cannot leave
+	// orphaned evidence or make a missing attempt into a failed receipt.
+	_, err = p.b.db.ExecContext(ctx, `
+		INSERT INTO alert_notification_delivery_status_events (attempt_id, status)
+		SELECT d.id, $4 FROM alert_notification_delivery_attempts d
+		JOIN logical_alert_notifications n ON n.id = d.notification_id
+		WHERE n.provider = $1 AND d.provider_account_digest = $2 AND d.provider_message_digest = $3
+		FOR KEY SHARE OF d
+		ON CONFLICT (attempt_id, status) DO NOTHING`, id.ProviderName,
+		responseDigest(id.ProviderName, config.FromContext(ctx).Twilio.AccountSID),
+		responseDigest(id.ExternalID), status)
+	if err != nil {
+		return nil, fmt.Errorf("persist polled notification status: %w", err)
+	}
+	return result, nil
 }
 
 func (p *Engine) allowLateMultiAck(ctx context.Context, msg *message.Message) (bool, error) {

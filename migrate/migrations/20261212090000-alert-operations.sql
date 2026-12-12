@@ -41,7 +41,7 @@ CREATE INDEX idx_alert_cleanup ON public.alerts (closed_at, id) WHERE status = '
 -- Scope manual keys separately from provider ingress while preserving the
 -- original user/auto key and its versions within the manual namespace.
 UPDATE public.alerts SET dedup_key = 'manual-' || dedup_key
-WHERE source = 'manual' AND dedup_key IS NOT NULL;
+WHERE source = 'manual' AND split_part(dedup_key, ':', 1) IN ('auto', 'user');
 
 ALTER TABLE public.product_audit_events
     DROP CONSTRAINT product_audit_events_operation_check,

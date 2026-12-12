@@ -227,7 +227,11 @@ func TestServiceIntegrationKeyExpiryDelivery(t *testing.T) {
 	require.NotEmpty(t, post(defaultMember, write).Errors)
 	require.Empty(t, post(defaultAdmin, read).Errors)
 	require.Empty(t, post(defaultAdmin, write).Errors)
-	require.NotEmpty(t, post(defaultAdmin, `{config(all:true){id}}`).Errors)
+	const configQuery = `{config(all:true){id}}`
+	require.NotEmpty(t, post(defaultMember, configQuery).Errors)
+	configResponse := post(defaultAdmin, configQuery)
+	require.Empty(t, configResponse.Errors)
+	require.JSONEq(t, `{"config":[{"id":"Maintenance.AlertCleanupDays"}]}`, string(configResponse.Data))
 	require.Zero(t, count(`SELECT cardinality(home_addresses) FROM service_expiry_recipients WHERE service_id=$1`, f.h.UUID("service-a")))
 
 	require.Empty(t, f.revoke(t, key.ID).Errors)

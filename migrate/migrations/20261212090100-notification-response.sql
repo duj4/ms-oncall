@@ -177,6 +177,17 @@ CREATE TABLE public.alert_notification_delivery_attempts (
 CREATE INDEX alert_delivery_attempts_order_idx
     ON public.alert_notification_delivery_attempts (notification_id, started_at, id);
 
+-- A receipt records the first observation of each safe Provider state per
+-- attempt. The Alert membership owns its lifetime through the attempt FK.
+-- Neither queue failures nor details from Provider payloads are stored here.
+CREATE TABLE public.alert_notification_delivery_status_events (
+    attempt_id uuid NOT NULL REFERENCES public.alert_notification_delivery_attempts(id) ON DELETE CASCADE,
+    status public.enum_outgoing_messages_status NOT NULL
+        CHECK (status IN ('queued_remotely', 'sent', 'delivered', 'read', 'failed')),
+    observed_at timestamptz NOT NULL DEFAULT clock_timestamp() CHECK (isfinite(observed_at)),
+    PRIMARY KEY (attempt_id, status)
+);
+
 CREATE TABLE public.alert_notification_response_results (
     id uuid NOT NULL UNIQUE DEFAULT gen_random_uuid(),
     notification_id uuid NOT NULL,

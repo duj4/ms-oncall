@@ -323,6 +323,9 @@ func TestStaffingHistoricalCycleAndPending(t *testing.T) {
 	var pending, cycle string
 	t1Query(t, db, []any{&pending, &cycle}, `SELECT id,cycle_id FROM outgoing_messages WHERE alert_id=$1 AND user_id=$2`, id, h.UUID("target"))
 	recipientAssign(t, h, db, true)
+	require.Equal(t, 1, staffingCount(t, db, `SELECT count(*) FROM outgoing_messages m
+		JOIN users u ON u.id=m.user_id WHERE m.id=$1
+		AND m.membership_response_version <> u.membership_response_version`, pending))
 	// Commit assignment before the next normal due batch. Preserve the old
 	// outbox FK and verify that suppression does not cascade-delete it.
 	recipientExec(t, db, `UPDATE notification_policy_cycles SET last_tick=now()-interval '2 minutes' WHERE alert_id=$1`, id)
@@ -335,6 +338,7 @@ func TestStaffingHistoricalCycleAndPending(t *testing.T) {
 	t1Snapshot(t, db, "after-old-cycle-suppression")
 	t1RequireOK(t, h.App().Engine.Resume(t.Context()))
 	h.Trigger()
+	// The send guard rejects the stale queued version before consulting the new Organization.
 	t1Rejected(t, h, db, id, "cm-target", 1)
 	t1RequireOK(t, h.D08T1Consume(h.Email("control"), "Outbound isolation control", ""))
 	recipientNoUnread(t, h)
@@ -358,7 +362,7 @@ func TestStaffingDelayedAndAckClose(t *testing.T) {
 			t1RequireOK(t, ep.UpdateAll(ctx))
 			t1RequireOK(t, np.UpdateAll(ctx))
 			require.Zero(t, staffingCount(t, db, `SELECT count(*) FROM outgoing_messages WHERE alert_id=$1`, id))
-			recipientExec(t, db, `UPDATE notification_policy_cycles SET started_at=now()-interval '3 minutes',last_tick=now()-interval '2 minutes' WHERE alert_id=$1`, id)
+			h.FastForward(3 * time.Minute)
 			t1RequireOK(t, np.UpdateAll(ctx))
 			require.Equal(t, 2, staffingCount(t, db, `SELECT count(*) FROM outgoing_messages WHERE alert_id=$1`, id))
 			t1RequireOK(t, h.App().Engine.Resume(t.Context()))

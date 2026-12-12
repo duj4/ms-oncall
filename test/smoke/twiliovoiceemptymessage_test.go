@@ -11,12 +11,12 @@ func TestTwilioVoiceEmptyMessage(t *testing.T) {
 	t.Parallel()
 
 	sql := `
-	insert into users (id, name, email) 
+	insert into users (id, name, email, role)
 	values 
-		({{uuid "user"}}, 'bob', 'joe');
-	insert into user_contact_methods (id, user_id, name, type, value) 
+		({{uuid "user"}}, 'bob', 'joe', 'user');
+	insert into user_contact_methods (id, user_id, name, type, value, pending)
 	values
-		({{uuid "cm1"}}, {{uuid "user"}}, 'personal', 'VOICE', {{phone "1"}});
+		({{uuid "cm1"}}, {{uuid "user"}}, 'personal', 'VOICE', {{phone "1"}}, false);
 
 	insert into user_notification_rules (user_id, contact_method_id, delay_minutes) 
 	values

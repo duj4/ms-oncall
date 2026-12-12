@@ -26,6 +26,16 @@ const (
 	CallStatusCanceled   = CallStatus("canceled")
 )
 
+func (s CallStatus) knownOutgoingState() bool {
+	switch s {
+	case CallStatusInitiated, CallStatusQueued, CallStatusRinging, CallStatusInProgress, CallStatusCompleted,
+		CallStatusBusy, CallStatusFailed, CallStatusNoAnswer, CallStatusCanceled:
+		return true
+	default:
+		return false
+	}
+}
+
 // Scan implements the sql.Scanner interface.
 func (s *CallStatus) Scan(value interface{}) error {
 	switch t := value.(type) {

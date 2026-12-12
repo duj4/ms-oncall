@@ -422,11 +422,17 @@ func TestProductAuditAlertHistory(t *testing.T) {
 	require.NoError(t, err)
 	require.NotNil(t, entry.Subject())
 	require.True(t, entry.Subject().ID == safeKey, "old History exposes only a safe IntegrationKey identity")
-	history := a.GraphQLQueryUserT(t, a.member, fmt.Sprintf(`query{alert(id:%s){recentEvents{nodes{message}}}}`, id))
+	query := fmt.Sprintf(`query{alert(id:%s){recentEvents{nodes{message}}}}`, id)
+	history := a.GraphQLQueryUserT(t, a.oa, query)
 	require.Empty(t, history.Errors)
 	require.True(t, bytes.Contains(history.Data, []byte("Synthetic Audit Ingress")))
 	require.False(t, bytes.Contains(history.Data, []byte(key)), "raw credential in History response")
 
+	memberHistory := a.GraphQLQueryUserT(t, a.member, query)
+	require.Empty(t, memberHistory.Errors)
+	require.True(t, bytes.Contains(memberHistory.Data, []byte(" integration")))
+	require.False(t, bytes.Contains(memberHistory.Data, []byte("Synthetic Audit Ingress")))
+	require.False(t, bytes.Contains(memberHistory.Data, []byte(key)), "raw credential in Member History response")
 }
 
 func TestProductAuditManagedAlertsAndIngress(t *testing.T) {

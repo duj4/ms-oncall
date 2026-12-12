@@ -112,6 +112,9 @@ func (v *Voice) MessageStatus(ctx context.Context, externalID string) (*notifica
 	if err != nil {
 		return nil, err
 	}
+	if !call.Status.knownOutgoingState() {
+		return nil, notification.ErrStatusUnsupported
+	}
 	return call.messageStatus(), nil
 }
 
@@ -163,6 +166,9 @@ func (v *Voice) SendMessage(ctx context.Context, msg notification.Message) (*not
 	opts.setMsgBody(msgBody)
 
 	voiceResponse, err := v.c.StartVoice(ctx, toNumber, opts)
+	if voiceResponse != nil && voiceResponse.Status.knownOutgoingState() {
+		recordSendReceipt(ctx, v.r, toNumber, voiceResponse.sentMessage())
+	}
 	if err != nil {
 		log.Log(ctx, errors.Wrap(err, "call user"))
 		return nil, err
@@ -219,7 +225,7 @@ func (v *Voice) ServeStatusCallback(w http.ResponseWriter, req *http.Request) {
 		callState.SequenceNumber = &seq
 	}
 
-	if attempt, err := uuid.Parse(req.URL.Query().Get(msgParamAttempt)); err == nil {
+	if attempt, err := uuid.Parse(req.URL.Query().Get(msgParamAttempt)); err == nil && status.knownOutgoingState() {
 		account, ok := callbackAccount(req)
 		if !ok {
 			http.Error(w, "", http.StatusBadRequest)
@@ -227,7 +233,7 @@ func (v *Voice) ServeStatusCallback(w http.ResponseWriter, req *http.Request) {
 		}
 		err := v.r.ConfirmDelivery(ctx, notification.DeliveryReceipt{
 			Account: account, Recipient: number, Route: callState.From, AttemptID: attempt,
-			ExternalID: sid, Accepted: callState.messageStatus().State.IsOK(),
+			ExternalID: sid, State: callState.messageStatus().State,
 		})
 		if err != nil {
 			log.Log(ctx, fmt.Errorf("confirm Voice attempt: %w", err))
@@ -485,7 +491,7 @@ func (v *Voice) ServeAlert(w http.ResponseWriter, req *http.Request) {
 	}
 	if call.Digits == "" {
 		err := v.r.ConfirmDelivery(ctx, notification.DeliveryReceipt{
-			Account: account, Recipient: to, Route: route, AttemptID: attempt, ExternalID: call.SID, Accepted: true,
+			Account: account, Recipient: to, Route: route, AttemptID: attempt, ExternalID: call.SID, State: notification.StateSending,
 		})
 		if errResp(false, err, "") {
 			return

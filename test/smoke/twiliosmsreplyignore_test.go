@@ -14,13 +14,13 @@ func TestTwilioSMSReplyIgnore(t *testing.T) {
 	insert into users (id, name, email, role) 
 	values 
 		({{uuid "user"}}, 'bob', 'joe', 'user');
-	insert into user_contact_methods (id, disabled, user_id, name, type, value) 
+	insert into user_contact_methods (id, disabled, user_id, name, type, value, pending)
 	values
-		({{uuid "cm1"}}, false, {{uuid "user"}}, 'personal1', 'SMS', {{phone "1"}}),
-		({{uuid "cm2"}}, true, {{uuid "user"}}, 'personal2', 'SMS', {{phone "2"}});
+		({{uuid "cm1"}}, false, {{uuid "user"}}, 'personal1', 'SMS', {{phone "1"}}, false),
+		({{uuid "cm2"}}, true, {{uuid "user"}}, 'personal2', 'SMS', {{phone "2"}}, false);
 `
 
-	h := harness.NewHarness(t, sql, "ids-to-uuids")
+	h := harness.NewHarness(t, sql, "")
 	defer h.Close()
 
 	tw := h.Twilio(t)
@@ -32,8 +32,9 @@ func TestTwilioSMSReplyIgnore(t *testing.T) {
 	d2.SendSMS("nonsense")
 	d3.SendSMS("nonsense")
 
-	d1.ExpectSMS("sorry")
+	d1.ExpectSMS("reference from the notification")
 
 	// d2 should not get a message, as it's disabled
 	// d3 should not get a message, as it's unknown
+	tw.WaitAndAssert()
 }

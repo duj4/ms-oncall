@@ -1000,6 +1000,12 @@ type AlertNotificationDeliveryAttempt struct {
 	Status                string
 }
 
+type AlertNotificationDeliveryStatusEvent struct {
+	AttemptID  uuid.UUID
+	ObservedAt time.Time
+	Status     EnumOutgoingMessagesStatus
+}
+
 type AlertNotificationResponseResult struct {
 	Action         string
 	AlertID        int64

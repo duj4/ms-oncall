@@ -57,6 +57,9 @@ func (s *SMS) MessageStatus(ctx context.Context, externalID string) (*notificati
 	if err != nil {
 		return nil, err
 	}
+	if !msg.Status.knownOutgoingState() {
+		return nil, notification.ErrStatusUnsupported
+	}
 
 	return msg.messageStatus(), nil
 }
@@ -130,6 +133,9 @@ func (s *SMS) SendMessage(ctx context.Context, msg notification.Message) (*notif
 	}
 	// Actually send notification to end user & receive Message Status
 	resp, err := s.c.SendSMS(ctx, destNumber, message, opts)
+	if resp != nil && resp.Status.knownOutgoingState() {
+		recordSendReceipt(ctx, s.r, destNumber, resp.sentMessage())
+	}
 	if err != nil {
 		return nil, errors.Wrap(err, "send message")
 	}
@@ -166,10 +172,11 @@ func (s *SMS) ServeStatusCallback(w http.ResponseWriter, req *http.Request) {
 		"Type": "TwilioSMS",
 	})
 	msg := Message{SID: sid, Status: status, From: strings.TrimPrefix(req.FormValue("From"), "rcs:")}
+	messageStatus := msg.messageStatus()
 
 	log.Debugf(ctx, "Got Twilio SMS status callback.")
 
-	if attempt, err := uuid.Parse(req.URL.Query().Get(msgParamAttempt)); err == nil {
+	if attempt, err := uuid.Parse(req.URL.Query().Get(msgParamAttempt)); err == nil && status.knownOutgoingState() {
 		account, ok := callbackAccount(req)
 		if !ok {
 			http.Error(w, "", http.StatusBadRequest)
@@ -177,7 +184,7 @@ func (s *SMS) ServeStatusCallback(w http.ResponseWriter, req *http.Request) {
 		}
 		err := s.r.ConfirmDelivery(ctx, notification.DeliveryReceipt{
 			Account: account, Recipient: number, Route: msg.From, AttemptID: attempt,
-			ExternalID: sid, Accepted: msg.messageStatus().State.IsOK(),
+			ExternalID: sid, State: messageStatus.State,
 		})
 		if err != nil {
 			log.Log(ctx, fmt.Errorf("confirm SMS attempt: %w", err))
@@ -189,7 +196,7 @@ func (s *SMS) ServeStatusCallback(w http.ResponseWriter, req *http.Request) {
 			return
 		}
 	}
-	err := s.r.SetMessageStatus(ctx, sid, msg.messageStatus())
+	err := s.r.SetMessageStatus(ctx, sid, messageStatus)
 	if err != nil {
 		// log and continue
 		log.Log(ctx, err)

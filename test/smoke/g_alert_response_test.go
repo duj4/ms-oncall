@@ -160,13 +160,13 @@ func TestGAlertDeliveryReceiptOrder(t *testing.T) {
 	reordered := notification.DeliveryReceipt{
 		Provider: twilio.DestTypeTwilioSMS, Account: h.Config().Twilio.AccountSID,
 		Recipient: h.Phone("1"), Route: sms.From(), AttemptID: attemptID,
-		ExternalID: sms.(interface{ ID() string }).ID(), Accepted: false,
+		ExternalID: sms.(interface{ ID() string }).ID(), State: notification.StateFailedPerm,
 	}
 	// Replay an earlier failed delivery result after the real simulated
 	// provider acceptance. Neither it nor duplicate acceptance may create
 	// another delivery event or invalidate response authority.
 	require.NoError(t, h.App().Engine.ConfirmDelivery(ctx, reordered))
-	reordered.Accepted = true
+	reordered.State = notification.StateSent
 	require.NoError(t, h.App().Engine.ConfirmDelivery(ctx, reordered))
 	require.NoError(t, h.App().Engine.ConfirmDelivery(ctx, reordered))
 	var state string
@@ -403,11 +403,14 @@ func TestGAlertSameAlertPathsRetainSingleActions(t *testing.T) {
 }
 
 func TestGAlertStaleEmailPathDoesNotSuppressHealthyDispatch(t *testing.T) {
-	t.Run("bundle", func(t *testing.T) { testGAlertStaleEmailPath(t, true) })
-	t.Run("single", func(t *testing.T) { testGAlertStaleEmailPath(t, false) })
+	t.Run("bundle", func(t *testing.T) { testGAlertStaleEmailPath(t, "bundle") })
+	t.Run("single", func(t *testing.T) { testGAlertStaleEmailPath(t, "single") })
+	t.Run("deduplicated single", func(t *testing.T) { testGAlertStaleEmailPath(t, "deduplicated") })
 }
 
-func testGAlertStaleEmailPath(t *testing.T, bundle bool) {
+func testGAlertStaleEmailPath(t *testing.T, mode string) {
+	bundle := mode == "bundle"
+	deduplicated := mode == "deduplicated"
 	fixture := multiAckSQL + `
 		DELETE FROM escalation_policy_actions;
 		DELETE FROM user_notification_rules;
@@ -427,9 +430,9 @@ func testGAlertStaleEmailPath(t *testing.T, bundle bool) {
 			u.membership_response_version, cm.id, cm.contact_response_version, 0, now(), now()
 		FROM users u JOIN user_contact_methods cm ON cm.user_id=u.id
 		CROSS JOIN (VALUES ({{uuid "stale-path"}}::uuid,198,{{uuid "deleted-rule"}}::uuid),
-			({{uuid "current-path"}}::uuid,{{if .}}199{{else}}198{{end}},{{uuid "new-rule"}}::uuid)) paths(id, alert_id, rule_id)
+			({{uuid "current-path"}}::uuid,{{if .Bundle}}199{{else}}198{{end}},{{uuid "new-rule"}}::uuid)) paths(id, alert_id, rule_id)
 		WHERE cm.id={{uuid "c1"}};
-		{{if .}}
+		{{if .Bundle}}
 		INSERT INTO outgoing_messages(id,message_type,service_id,user_id,contact_method_id)
 		VALUES ({{uuid "bundle"}},'alert_notification_bundle',{{uuid "sid"}},{{uuid "u1"}},{{uuid "c1"}});
 		{{end}}
@@ -437,15 +440,32 @@ func testGAlertStaleEmailPath(t *testing.T, bundle bool) {
 			escalation_policy_id,last_status,status_details,stage_entry_id,notification_stage_path_id,
 			membership_response_version,contact_response_version)
 		SELECT msgs.id, 'alert_notification', {{uuid "sid"}}, p.user_id, p.contact_method_id, p.alert_id,
-			{{uuid "eid"}}, {{if .}}'bundled', ({{uuid "bundle"}}::uuid)::text{{else}}'pending', ''{{end}}, p.stage_entry_id, p.id,
+			{{uuid "eid"}}, {{if .Bundle}}'bundled', ({{uuid "bundle"}}::uuid)::text{{else}}'pending', ''{{end}}, p.stage_entry_id, p.id,
 			p.membership_response_version, p.contact_response_version
 		FROM notification_stage_paths p
 		JOIN (VALUES ({{uuid "stale-message"}}::uuid,{{uuid "stale-path"}}::uuid),
 			({{uuid "healthy-message"}}::uuid,{{uuid "current-path"}}::uuid)) msgs(id, path_id)
 			ON msgs.path_id=p.id;
+		{{if .Deduplicated}}
+		UPDATE outgoing_messages SET last_status='bundled', status_details=({{uuid "stale-message"}}::uuid)::text
+		WHERE id={{uuid "healthy-message"}};
+		{{end}}
 	`
-	h := harness.NewHarnessWithData(t, fixture, bundle, "")
+	h := harness.NewHarnessWithData(t, fixture, struct{ Bundle, Deduplicated bool }{bundle, deduplicated}, "")
 	defer h.Close()
+	if deduplicated {
+		h.SMTP().ExpectMessage(h.Email("1"), "testing")
+		var current bool
+		require.NoError(t, h.App().DB().QueryRow(`SELECT notification_stage_path_is_current($1)`, h.UUID("stale-path")).Scan(&current))
+		require.False(t, current)
+		require.Eventually(t, func() bool {
+			var sent bool
+			err := h.App().DB().QueryRow(`SELECT sent_at IS NOT NULL FROM outgoing_messages WHERE id=$1`, h.UUID("stale-message")).Scan(&sent)
+			return err == nil && sent
+		}, 5*time.Second, 20*time.Millisecond)
+		h.SMTP().WaitAndAssert()
+		return
+	}
 	summary, failure := "testing", "notification_recipient_invalid"
 	if bundle {
 		summary, failure = "Healthy email after rule edit", "notification_path_changed"

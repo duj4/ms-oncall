@@ -114,7 +114,7 @@ func TestPostgresUniversalIntegrationKeyDecommission(t *testing.T) {
 }
 
 func TestPostgresCanonicalSchema(t *testing.T) {
-	ctx, database, _ := boundedAuditDB(t, 319)
+	ctx, database, _ := boundedAuditDB(t, len(Names()))
 	conn, err := database.Connect(ctx)
 	require.NoError(t, err)
 	defer func() { require.NoError(t, conn.Close(ctx)) }()

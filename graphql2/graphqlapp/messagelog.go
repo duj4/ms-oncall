@@ -208,6 +208,8 @@ func (q *Query) MessageLogs(ctx context.Context, opts *graphql2.MessageLogSearch
 		log := _log
 		var dest gadb.DestV1
 		switch {
+		case log.HasAlertNotificationEvidence:
+			dest.Type = log.EvidenceProvider
 		case log.ContactMethodID != uuid.Nil:
 			dest.Type, err = q.CMStore.DiagnosticTypeByID(ctx, q.DB, log.ContactMethodID)
 			if err != nil {
@@ -257,10 +259,13 @@ func (q *Query) MessageLogs(ctx context.Context, opts *graphql2.MessageLogSearch
 			dm.ProviderID = &log.ProviderMsgID.ExternalID
 		}
 		if log.HasAlertNotificationEvidence {
-			dm.Destination = log.EvidenceProvider
 			dm.Source = nil
 			dm.ProviderID = nil
-			dm.Status = msgStatus(notification.Status{State: log.LastStatus})
+			if log.DeliveryAccepted {
+				dm.Status = "Accepted"
+			} else if log.LastStatus == notification.StateFailedPerm {
+				dm.Status = "Failed"
+			}
 		}
 
 		conn.Nodes = append(conn.Nodes, dm)

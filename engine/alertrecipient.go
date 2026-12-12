@@ -44,30 +44,34 @@ SELECT cm.user_id, s.organization_id, coalesce(
     AND m.service_id IS NOT DISTINCT FROM nullif($6, '')::uuid
     AND coalesce(m.alert_id, 0) = $7
     AND coalesce(m.alert_log_id, 0) = $8
-    AND (SELECT bool_and(coalesce(
-        (intent.membership_response_version IS NULL OR intent.membership_response_version = u.membership_response_version)
-        AND (intent.contact_response_version IS NULL OR intent.contact_response_version = cm.contact_response_version)
-        AND public.notification_stage_path_is_current(intent.notification_stage_path_id)
-        AND r.contact_method_id = cm.id
-        AND r.channel_id IS NULL
-        AND r.user_id = cm.user_id
-        AND (r.service_id = s.id OR r.message_type = 'alert_status_update' AND r.service_id IS NULL)
-        AND CASE r.message_type
-            WHEN 'alert_notification' THEN
-                a.id IS NOT NULL AND a.service_id = s.id AND r.alert_log_id IS NULL
-            WHEN 'alert_status_update' THEN
-                r.id = m.id AND a.id IS NOT NULL AND a.service_id = s.id
-                AND l.alert_id = a.id
-            WHEN 'alert_notification_bundle' THEN
-                r.alert_id IS NULL AND r.alert_log_id IS NULL
-                AND EXISTS (SELECT 1 FROM related c
-                    WHERE c.last_status = 'bundled' AND c.status_details = r.id::text)
-            ELSE false
-        END, false))
-        FROM related r
-        JOIN outgoing_messages intent ON intent.id = r.id
-        LEFT JOIN alerts a ON a.id = r.alert_id
-        LEFT JOIN alert_logs l ON l.id = r.alert_log_id)
+    AND (SELECT CASE WHEN m.message_type = 'alert_notification' THEN bool_or(allowed) ELSE bool_and(allowed) END
+        FROM (SELECT coalesce(
+            (intent.membership_response_version IS NULL OR intent.membership_response_version = u.membership_response_version)
+            AND (intent.contact_response_version IS NULL OR intent.contact_response_version = cm.contact_response_version)
+            AND public.notification_stage_path_is_current(intent.notification_stage_path_id)
+            AND r.contact_method_id = cm.id
+            AND r.channel_id IS NULL
+            AND r.user_id = cm.user_id
+            AND (r.service_id = s.id OR r.message_type = 'alert_status_update' AND r.service_id IS NULL)
+            AND CASE r.message_type
+                WHEN 'alert_notification' THEN
+                    a.id IS NOT NULL AND a.service_id = s.id AND r.alert_log_id IS NULL
+                    AND (m.message_type <> 'alert_notification'
+                        OR a.id = m.alert_id AND intent.stage_entry_id IS NOT DISTINCT FROM m.stage_entry_id)
+                WHEN 'alert_status_update' THEN
+                    r.id = m.id AND a.id IS NOT NULL AND a.service_id = s.id
+                    AND l.alert_id = a.id
+                WHEN 'alert_notification_bundle' THEN
+                    m.message_type <> 'alert_notification'
+                    AND r.alert_id IS NULL AND r.alert_log_id IS NULL
+                    AND EXISTS (SELECT 1 FROM related c
+                        WHERE c.last_status = 'bundled' AND c.status_details = r.id::text)
+                ELSE false
+            END, false) AS allowed
+            FROM related r
+            JOIN outgoing_messages intent ON intent.id = r.id
+            LEFT JOIN alerts a ON a.id = r.alert_id
+            LEFT JOIN alert_logs l ON l.id = r.alert_log_id) intents)
     AND (m.message_type <> 'alert_notification_bundle'
         OR EXISTS (SELECT 1 FROM related WHERE message_type = 'alert_notification')),
     false)
