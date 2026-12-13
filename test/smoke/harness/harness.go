@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/pkg/errors"
@@ -386,6 +387,13 @@ func (h *Harness) Start() {
 
 func (h *Harness) StartWithAppCfgHook(fn func(*app.Config)) {
 	h.t.Helper()
+	h.StartWithQueryTracer(nil, fn)
+}
+
+// StartWithQueryTracer observes only the application pool. Its connection
+// admission and the independent fixture connections are unchanged.
+func (h *Harness) StartWithQueryTracer(tracer pgx.QueryTracer, fn func(*app.Config)) {
+	h.t.Helper()
 	defer func() {
 		if !h.started {
 			h.closeResources()
@@ -448,6 +456,13 @@ func (h *Harness) StartWithAppCfgHook(fn func(*app.Config)) {
 
 	poolCfg, err := h.poolConfig()
 	requireDBNoError(h.t, err, "parse db url")
+	if tracer != nil {
+		require.Nil(h.t, poolCfg.ConnConfig.Tracer)
+		poolCfg.ConnConfig.Tracer = tracer
+		if _, ok := tracer.(CommitReplyTracer); ok {
+			poolCfg.ConnConfig.DialFunc = wrapReplyDial(poolCfg.ConnConfig.DialFunc)
+		}
+	}
 	poolCfg.MaxConns = 5
 	poolCfg.ConnConfig.ConnectTimeout = testConnectBudget
 

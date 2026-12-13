@@ -11,13 +11,31 @@ import (
 	"github.com/pkg/errors"
 )
 
+// ShutdownDone signals when the owner can release shared resources.
+func (app *App) ShutdownDone() <-chan struct{} { return app.mgr.ShutdownDone() }
+
 // Shutdown will cause the App to begin a graceful shutdown, using
 // the provided context for any cleanup operations.
 func (app *App) Shutdown(ctx context.Context) error {
 	return app.mgr.Shutdown(app.Context(ctx))
 }
 
+// Preserve both the caller's budget failure and the final cleanup result.
+// A timed-out waiter cannot authorize releasing the owner's resources.
+func shutdownAndWait(ctx context.Context, owner interface {
+	Shutdown(context.Context) error
+	ShutdownDone() <-chan struct{}
+}) error {
+	err := owner.Shutdown(ctx)
+	<-owner.ShutdownDone()
+	if err != nil && err == ctx.Err() {
+		return stderrors.Join(err, owner.Shutdown(context.WithoutCancel(ctx)))
+	}
+	return err
+}
+
 func (app *App) _Shutdown(ctx context.Context) error {
+	app.serveOnce.Do(func() {}) // prevent a late launch after joining Serve
 	var errs []error
 	closeListener := func(l net.Listener, label string) {
 		if l == nil {
@@ -46,7 +64,7 @@ func (app *App) _Shutdown(ctx context.Context) error {
 			return
 		}
 		err := sh.Shutdown(ctx)
-		if err != nil && !errors.Is(err, context.Canceled) {
+		if err != nil {
 			errs = append(errs, errors.Wrap(err, msg))
 		}
 	}
@@ -62,6 +80,7 @@ func (app *App) _Shutdown(ctx context.Context) error {
 		case <-waitCh:
 		}
 		app.sysAPISrv.Stop()
+		<-waitCh
 	}
 
 	// It's important to shutdown the HTTP server first
@@ -74,14 +93,33 @@ func (app *App) _Shutdown(ctx context.Context) error {
 	closeListener(app.l, "close HTTP listener")
 	closeListener(app.smtpsrvL, "close SMTP listener")
 	closeListener(app.sysAPIL, "close System API listener")
-	shut(app.Engine, "engine")
-	shut(app.events, "event listener")
+	app.ui.stop()
+	if app.engineDone == nil {
+		shut(app.Engine, "engine")
+	} else {
+		if err := shutdownAndWait(ctx, app.Engine); err != nil {
+			errs = append(errs, errors.Wrap(err, "engine"))
+		}
+		<-app.engineDone
+	}
+	// The listener and reloader own their final DB reads and log records.
+	// Let the waiter time out, but never abandon the actual stop request.
+	if app.events != nil {
+		if err := app.events.Shutdown(context.WithoutCancel(ctx)); err != nil {
+			errs = append(errs, errors.Wrap(err, "event listener"))
+		}
+	}
+	app.serving.Wait()
 	shut(app.SessionKeyring, "session keyring")
 	shut(app.OAuthKeyring, "oauth keyring")
 	shut(app.APIKeyring, "API keyring")
 	shut(app.AuthLinkKeyring, "auth link keyring")
 	shut(app.NonceStore, "nonce store")
-	shut(app.ConfigStore, "config store")
+	if app.ConfigStore != nil {
+		if err := app.ConfigStore.Shutdown(context.WithoutCancel(ctx)); err != nil {
+			errs = append(errs, errors.Wrap(err, "config store"))
+		}
+	}
 
 	err := app.db.Close()
 	if err != nil {

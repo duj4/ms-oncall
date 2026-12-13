@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"database/sql"
+	stderrors "errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -235,11 +236,8 @@ Available Flags:
 		runErr := app.Run(ctx)
 		cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), shutdownTimeout)
 		defer cancel()
-		shutdownErr := app.Shutdown(cleanupCtx)
-		if runErr != nil {
-			return errors.Wrap(runErr, "run app")
-		}
-		return errors.Wrap(shutdownErr, "shut down app")
+		shutdownErr := shutdownAndWait(cleanupCtx, app)
+		return stderrors.Join(errors.Wrap(runErr, "run app"), errors.Wrap(shutdownErr, "shut down app"))
 	},
 }
 

@@ -144,13 +144,9 @@ func (l *Logger) Error(ctx context.Context, err error) {
 	}
 
 	ctx = l.addSource(ctx, err)
-	lg := l.entry(ctx).WithError(err)
-	if errors.Is(err, context.Canceled) {
-		lg.Debugln()
-		return
-	}
-
-	lg.Errorln()
+	// Only the operation owner knows whether cancellation is safe.
+	// A shutdown error can also contain independent failures.
+	l.entry(ctx).WithError(err).Errorln()
 }
 
 // Logf will log application information.

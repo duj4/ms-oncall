@@ -87,6 +87,11 @@ func s2New(t *testing.T) *s2Fixture {
 
 func s2NewWithFlags(t *testing.T, flags expflag.FlagSet) *s2Fixture {
 	t.Helper()
+	return s2WithStart(t, flags, (*harness.Harness).StartWithAppCfgHook)
+}
+
+func s2WithStart(t *testing.T, flags expflag.FlagSet, start func(*harness.Harness, func(*app.Config))) *s2Fixture {
+	t.Helper()
 	var endpoint string
 	t.Cleanup(func() {
 		if endpoint == "" {
@@ -105,7 +110,7 @@ func s2NewWithFlags(t *testing.T, flags expflag.FlagSet) *s2Fixture {
 	testKey := make([]byte, 32)
 	_, e := rand.Read(testKey)
 	require.NoError(t, e)
-	h.StartWithAppCfgHook(func(c *app.Config) { c.EncryptionKeys = keyring.Keys{testKey, nil} })
+	start(h, func(c *app.Config) { c.EncryptionKeys = keyring.Keys{testKey, nil} })
 	endpoint = h.URL()
 	t.Cleanup(h.Close)
 	pauseStepOrganizationEngine(t, h)

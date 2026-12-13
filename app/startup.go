@@ -114,7 +114,11 @@ func (app *App) startup(ctx, runCtx context.Context) error {
 	}
 
 	app.setupListenEvents()
+	if err := app.ui.start(ctx, runCtx, app.RiverUI.Start); err != nil {
+		return errors.Wrap(err, "start River UI")
+	}
 	if err := app.startEngine(ctx, runCtx); err != nil {
+		app.ui.stop()
 		return err
 	}
 
@@ -127,9 +131,13 @@ func (app *App) startup(ctx, runCtx context.Context) error {
 }
 
 func (app *App) startEngine(startupCtx, runCtx context.Context) error {
+	app.engineDone = make(chan struct{})
 	go func() {
+		defer close(app.engineDone)
 		err := app.Engine.RunWithStartupContext(runCtx, startupCtx)
-		if err != nil && !errors.Is(err, lifecycle.ErrShutdown) && !errors.Is(err, context.Canceled) {
+		if err == context.Canceled && context.Cause(runCtx) == context.Canceled {
+			app.Logger.InfoContext(runCtx, "Engine run canceled.", slog.Any("error", err))
+		} else if err != nil && err != lifecycle.ErrShutdown {
 			app.Logger.ErrorContext(runCtx, "Failed to run engine.", slog.Any("error", err))
 		}
 	}()

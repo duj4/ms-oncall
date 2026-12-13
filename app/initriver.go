@@ -11,6 +11,8 @@ import (
 	"github.com/riverqueue/river/riverdriver/riverpgxv5"
 	"github.com/riverqueue/river/rivertype"
 	"riverqueue.com/riverui"
+
+	"github.com/target/goalert/internal/riverlife"
 )
 
 type riverErrs struct {
@@ -38,42 +40,6 @@ func (r *riverErrs) HandlePanic(ctx context.Context, job *rivertype.JobRow, pani
 	)
 
 	return nil
-}
-
-// ignoreCancel is a slog.Handler that ignores log records with an "error" attribute of "context canceled".
-type ignoreCancel struct{ h slog.Handler }
-
-// Enabled implements the slog.Handler interface.
-func (i *ignoreCancel) Enabled(ctx context.Context, level slog.Level) bool {
-	return i.h.Enabled(ctx, level)
-}
-
-// Handle implements the slog.Handler interface.
-func (i *ignoreCancel) Handle(ctx context.Context, rec slog.Record) error {
-	var shouldIgnore bool
-	rec.Attrs(func(a slog.Attr) bool {
-		if a.Key == "error" && a.Value.String() == "context canceled" {
-			shouldIgnore = true
-		}
-		if a.Key == "err" && a.Value.String() == "context canceled" {
-			shouldIgnore = true
-		}
-		return true
-	})
-	if shouldIgnore {
-		return nil
-	}
-	return i.h.Handle(ctx, rec)
-}
-
-// WithContext implements the slog.Handler interface.
-func (i *ignoreCancel) WithGroup(name string) slog.Handler {
-	return &ignoreCancel{h: i.h.WithGroup(name)}
-}
-
-// WithAttrs implements the slog.Handler interface.
-func (i *ignoreCancel) WithAttrs(attrs []slog.Attr) slog.Handler {
-	return &ignoreCancel{h: i.h.WithAttrs(attrs)}
 }
 
 type workerMiddlewareFunc func(context.Context, func(ctx context.Context) error) error
@@ -114,9 +80,8 @@ func (app *App) initRiver(ctx context.Context) error {
 	}
 
 	var err error
-	app.River, err = river.NewClient(riverpgxv5.New(app.pgx), &river.Config{
-		// River tends to log "context canceled" errors while shutting down
-		Logger:  slog.New(&ignoreCancel{h: app.Logger.With("module", "river").Handler()}),
+	app.River, err = river.NewClient(riverlife.Driver{Driver: riverpgxv5.New(app.pgx)}, &river.Config{
+		Logger:  slog.New(riverlife.Handler{Handler: app.Logger.With("module", "river").Handler()}),
 		Workers: app.RiverWorkers,
 		Queues: map[string]river.QueueConfig{
 			river.QueueDefault: {MaxWorkers: 100},
@@ -146,10 +111,11 @@ func (app *App) initRiver(ctx context.Context) error {
 		return err
 	}
 
+	app.ui = &uiServices{Bundle: riverui.NewEndpoints(app.River, nil)}
 	opts := &riverui.HandlerOpts{
 		Prefix:    "/admin/riverui",
-		Endpoints: riverui.NewEndpoints(app.River, nil),
-		Logger:    slog.New(&ignoreCancel{h: app.Logger.With("module", "riverui").Handler()}),
+		Endpoints: app.ui,
+		Logger:    slog.New(riverlife.Handler{Handler: app.Logger.With("module", "riverui").Handler()}),
 	}
 	app.RiverUI, err = riverui.NewHandler(opts)
 	if err != nil {

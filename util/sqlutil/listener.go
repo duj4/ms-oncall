@@ -23,6 +23,7 @@ type Listener struct {
 	changed   chan struct{}
 	paused    bool
 	listening bool
+	listenCtx context.Context
 	shutdown  bool
 	ready     bool
 	remaining int
@@ -48,11 +49,43 @@ func NewListener(p *pgxpool.Pool) *Listener {
 			l.mx.Lock()
 			l.ready = false
 			l.signalLocked()
+			current := l.listenCtx == ctx
 			l.mx.Unlock()
+			// pgxlisten reports registration and reads synchronously
+			// on the dedicated connection with one wrapper. Handler failures
+			// are logged separately in Handle, never classified here.
+			if current && l.canceledListen(ctx, err) {
+				log.Logf(log.WithField(ctx, "error", err), "Database listener stopped.")
+				return
+			}
 			log.Log(ctx, err)
 		},
 	}
 	return l
+}
+
+func (l *Listener) canceledListen(ctx context.Context, err error) bool {
+	if ctx.Err() != context.Canceled || context.Cause(ctx) != context.Canceled {
+		return false
+	}
+	inner := errors.Unwrap(err)
+	if inner == nil || (inner != context.Canceled && !CanceledBeforeSend(inner)) {
+		return false
+	}
+	if err.Error() == "waiting for notification: "+inner.Error() {
+		return true
+	}
+	if !CanceledBeforeSend(inner) {
+		return false
+	}
+	// Channels are fixed before Run. Registration is only classified
+	// when pgx confirms that PostgreSQL never received the command.
+	for channel := range l.handlers {
+		if err.Error() == fmt.Sprintf("listen %q: %v", channel, inner) {
+			return true
+		}
+	}
+	return false
 }
 
 type listenerHandler struct {
@@ -124,12 +157,14 @@ func (l *Listener) Run(ctx context.Context) {
 		listenCtx, cancel := context.WithCancelCause(ctx)
 		l.cancel = cancel
 		l.listening = true
+		l.listenCtx = listenCtx
 		l.mx.Unlock()
 
 		err := l.l.Listen(listenCtx)
 
 		l.mx.Lock()
 		l.listening = false
+		l.listenCtx = nil
 		l.ready = false
 		l.signalLocked()
 		canceled := listenCtx.Err() != nil
