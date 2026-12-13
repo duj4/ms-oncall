@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/signal"
 	"runtime"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -30,6 +31,7 @@ import (
 	"github.com/target/goalert/migrate"
 	"github.com/target/goalert/permission"
 	"github.com/target/goalert/remotemonitor"
+	"github.com/target/goalert/smtpsrv"
 	"github.com/target/goalert/swo"
 	"github.com/target/goalert/user"
 	"github.com/target/goalert/util"
@@ -105,17 +107,17 @@ Available Flags:
 			return errors.Wrap(err, "read config")
 		}
 
+		ctx := cmd.Context()
+		cfg, err := getConfig(ctx)
+		if err != nil {
+			return err
+		}
+
 		err = initPromServer()
 		if err != nil {
 			return err
 		}
 		err = initPprofServer()
-		if err != nil {
-			return err
-		}
-
-		ctx := cmd.Context()
-		cfg, err := getConfig(ctx)
 		if err != nil {
 			return err
 		}
@@ -742,6 +744,15 @@ Migration: %s (#%d)
 
 // getConfig will load the current configuration from viper
 func getConfig(ctx context.Context) (Config, error) {
+	// GetInt silently converts malformed configuration values to zero.
+	n, err := strconv.ParseInt(strings.TrimSpace(viper.GetString("smtp-max-recipients")), 0, 0)
+	if err != nil {
+		return Config{}, errors.New("smtp-max-recipients must be an integer")
+	}
+	limit, err := smtpsrv.NormalizeMaxRecipients(int(n))
+	if err != nil {
+		return Config{}, err
+	}
 	cfg := Config{
 		LegacyLogger: log.FromContext(ctx),
 
@@ -774,7 +785,7 @@ func getConfig(ctx context.Context) (Config, error) {
 		SMTPListenAddr:        viper.GetString("smtp-listen"),
 		SMTPListenAddrTLS:     viper.GetString("smtp-listen-tls"),
 		SMTPAdditionalDomains: viper.GetString("smtp-additional-domains"),
-		SMTPMaxRecipients:     viper.GetInt("smtp-max-recipients"),
+		SMTPMaxRecipients:     limit,
 
 		EmailIntegrationDomain: viper.GetString("email-integration-domain"),
 
@@ -851,7 +862,6 @@ func getConfig(ctx context.Context) (Config, error) {
 		return cfg, ErrDBRequired
 	}
 
-	var err error
 	cfg.TLSConfig, err = getTLSConfig("")
 	if err != nil {
 		return cfg, err
@@ -914,7 +924,7 @@ func init() {
 	RootCmd.Flags().String("smtp-tls-cert-data", "", "Specifies a PEM-encoded certificate.  Has no effect if --smtp-listen-tls is unset.")
 	RootCmd.Flags().String("smtp-tls-key-data", "", "Specifies a PEM-encoded private key.  Has no effect if --smtp-listen-tls is unset.")
 
-	RootCmd.Flags().Int("smtp-max-recipients", def.SMTPMaxRecipients, "Specifies the maximum number of recipients allowed per message.")
+	RootCmd.Flags().Int("smtp-max-recipients", def.SMTPMaxRecipients, "Maximum recipients per message. Zero selects one recipient. Negative values are invalid.")
 	RootCmd.Flags().String("smtp-additional-domains", "", "Specifies additional destination domains that are allowed for the SMTP server.  For multiple domains, separate them with a comma, e.g., \"domain1.com,domain2.org,domain3.net\".")
 
 	RootCmd.Flags().Duration("engine-cycle-time", def.EngineCycleTime, "Time between engine cycles.")

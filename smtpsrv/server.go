@@ -48,8 +48,14 @@ type Server struct {
 	srv *smtp.Server
 }
 
-// NewServer creates a new Server.
+// NewServer creates a new Server. It panics on a negative recipient limit or
+// missing required callbacks. Validate user input with NormalizeMaxRecipients.
 func NewServer(cfg Config) *Server {
+	var err error
+	cfg.MaxRecipients, err = NormalizeMaxRecipients(cfg.MaxRecipients)
+	if err != nil {
+		panic(err)
+	}
 	if cfg.Logger == nil {
 		cfg.Logger = slog.Default()
 	}
@@ -63,9 +69,6 @@ func NewServer(cfg Config) *Server {
 	srv.TLSConfig = cfg.TLSConfig
 	s.srv = srv
 
-	if cfg.MaxRecipients == 0 {
-		cfg.MaxRecipients = 1
-	}
 	if cfg.BackgroundContext == nil {
 		panic("smtpsrv: BackgroundContext is required")
 	}

@@ -160,6 +160,11 @@ func NewApp(ctx context.Context, c Config, pool *pgxpool.Pool) (*App, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
+	var err error
+	c.SMTPMaxRecipients, err = smtpsrv.NormalizeMaxRecipients(c.SMTPMaxRecipients)
+	if err != nil {
+		return nil, err
+	}
 	// Reject SysAPI before opening the database or binding HTTP/status sockets.
 	// Startup has not served those sockets yet, so HTTP Shutdown cannot clean
 	// them up if a later SysAPI configuration check fails.
@@ -172,7 +177,6 @@ func NewApp(ctx context.Context, c Config, pool *pgxpool.Pool) (*App, error) {
 	}
 	ready := false
 
-	var err error
 	httpClient, err := newHTTPClient()
 	if err != nil {
 		return nil, errors.Wrap(err, "init http client")

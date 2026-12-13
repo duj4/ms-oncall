@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"net/mail"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -26,9 +27,14 @@ type Session struct {
 	data   *workgroup.Group
 	cfg    Config
 
-	from    string
+	envelope   uint64
+	from       string
+	recipients []acceptedRecipient
+}
+
+type acceptedRecipient struct {
+	authCtx context.Context
 	dedup   string
-	authCtx []context.Context
 }
 
 func (s *Session) isValidDomain(d string) bool {
@@ -63,8 +69,36 @@ func (s *Session) Mail(from string, opts *smtp.MailOptions) error {
 	}
 
 	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closed {
+		return smtp.ErrDataReset
+	}
+	// The protocol still owns the current recipient list until reset.
+	// Keep its sender with it until the message finishes or the client sends RSET.
+	if s.from != "" {
+		return &smtp.SMTPError{
+			Code:         503,
+			EnhancedCode: smtp.EnhancedCode{5, 5, 1},
+			Message:      "MAIL transaction already in progress",
+		}
+	}
 	s.from = addr.String()
-	s.mu.Unlock()
+	return nil
+}
+
+// checkRecipientLocked runs before and after authorization. A reset or logout
+// while the store is busy must not admit a recipient into the next message.
+func (s *Session) checkRecipientLocked(envelope uint64) error {
+	if s.closed || s.envelope != envelope {
+		return smtp.ErrDataReset
+	}
+	if len(s.recipients) >= s.cfg.MaxRecipients {
+		return &smtp.SMTPError{
+			Code:         452,
+			EnhancedCode: smtp.EnhancedCode{4, 5, 3},
+			Message:      "Too many recipients",
+		}
+	}
 	return nil
 }
 
@@ -96,10 +130,7 @@ func (s *Session) Rcpt(recipient string, opts *smtp.RcptOptions) error {
 			Message:      "Recipient domain not handled here",
 		}
 	}
-	s.mu.Lock()
-	id, s.dedup, _ = strings.Cut(id, "+")
-	n := len(s.authCtx)
-	s.mu.Unlock()
+	id, dedup, _ := strings.Cut(id, "+")
 	err = validate.UUID("recipient", id)
 	if err != nil {
 		return &smtp.SMTPError{
@@ -109,12 +140,12 @@ func (s *Session) Rcpt(recipient string, opts *smtp.RcptOptions) error {
 		}
 	}
 
-	if n >= s.cfg.MaxRecipients {
-		return &smtp.SMTPError{
-			Code:         452,
-			EnhancedCode: smtp.EnhancedCode{4, 5, 3},
-			Message:      "Too many recipients",
-		}
+	s.mu.Lock()
+	envelope := s.envelope
+	err = s.checkRecipientLocked(envelope)
+	s.mu.Unlock()
+	if err != nil {
+		return err
 	}
 
 	parent := s.cfg.BackgroundContext()
@@ -137,8 +168,11 @@ func (s *Session) Rcpt(recipient string, opts *smtp.RcptOptions) error {
 	}
 
 	s.mu.Lock()
-	s.authCtx = append(s.authCtx, ctx)
-	s.mu.Unlock()
+	defer s.mu.Unlock()
+	if err := s.checkRecipientLocked(envelope); err != nil {
+		return err
+	}
+	s.recipients = append(s.recipients, acceptedRecipient{authCtx: ctx, dedup: dedup})
 	return nil
 }
 
@@ -167,7 +201,7 @@ func (s *Session) Data(r io.Reader) error {
 		defer s.data.Done()
 	}
 	s.mu.Lock()
-	closed, from, key, recipients := s.closed, s.from, s.dedup, s.authCtx
+	closed, from, recipients := s.closed, s.from, slices.Clone(s.recipients)
 	s.mu.Unlock()
 	if closed {
 		return smtp.ErrDataReset
@@ -202,19 +236,18 @@ func (s *Session) Data(r io.Reader) error {
 	summary := validate.SanitizeText(email.Headers.Subject, alert.MaxSummaryLength)
 	details := fmt.Sprintf("From: %s\n\n%s", from, body)
 	details = validate.SanitizeText(details, alert.MaxDetailsLength)
-	var dedup *alert.DedupID
-	if key != "" {
-		dedup = alert.NewUserDedup(key)
-	}
 
-	for _, authCtx := range recipients {
+	for _, recipient := range recipients {
+		authCtx := recipient.authCtx
 		newAlert := &alert.Alert{
 			Summary:   summary,
 			Details:   details,
 			ServiceID: permission.ServiceID(authCtx),
 			Status:    alert.StatusTriggered,
 			Source:    alert.SourceEmail,
-			Dedup:     dedup,
+		}
+		if recipient.dedup != "" {
+			newAlert.Dedup = alert.NewUserDedup(recipient.dedup)
 		}
 
 		err = retry.DoTemporaryError(func(_ int) error {
@@ -240,15 +273,20 @@ func (s *Session) Data(r io.Reader) error {
 func (s *Session) Reset() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.dedup = ""
+	s.resetLocked()
+}
+
+func (s *Session) resetLocked() {
+	s.envelope++
 	s.from = ""
-	s.authCtx = nil
+	s.recipients = nil
 }
 
 // Logout is called when the client requests to log out.
 func (s *Session) Logout() error {
 	s.mu.Lock()
 	s.closed = true
+	s.resetLocked()
 	s.mu.Unlock()
 	return nil
 }
