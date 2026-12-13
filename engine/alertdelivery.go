@@ -364,15 +364,15 @@ func (p *Engine) ConfirmDelivery(ctx context.Context, receipt notification.Deliv
 	if err != nil {
 		return err
 	}
-	members, err := queryNotificationMembers(ctx, tx, selectNotificationMembers, id)
+	// Receipts record evidence, not an Alert action. Protect members from
+	// cascading deletion without locking the Service: duplicate ingress
+	// holds the Service and needs KEY SHARE on the Alert to write its log.
+	_, err = tx.ExecContext(ctx, `
+		SELECT a.id FROM logical_alert_notification_members m
+		JOIN alerts a ON a.id = m.alert_id
+		WHERE m.notification_id = $1
+		ORDER BY a.service_id, a.id FOR KEY SHARE OF a`, id)
 	if err != nil {
-		return err
-	}
-	ids := make([]int64, len(members))
-	for i, m := range members {
-		ids[i] = m.alertID
-	}
-	if err := gadb.New(tx).Alert_LockManyAlertServices(ctx, ids); err != nil {
 		return err
 	}
 	if err := lockNotificationRecipient(ctx, tx, userID, cmID); err != nil {
