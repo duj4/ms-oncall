@@ -10,4 +10,5 @@ EXPOSE 8081
 CMD ["/usr/bin/goalert"]
 
 COPY --from=build /build/bin/build/goalert-linux-amd64/goalert/bin/* /usr/bin/
+COPY --from=build /build/bin/build/goalert-linux-amd64/goalert/licenses/go-smtp/LICENSE /usr/share/licenses/goalert/go-smtp/LICENSE
 RUN /usr/bin/goalert self-test

@@ -230,8 +230,9 @@ func (db *DB) Shutdown(ctx context.Context) error {
 
 func (db *DB) loop() {
 	t := time.NewTicker(12 * time.Hour)
-	var shutdownCtx context.Context
 	defer close(db.shutdown)
+	defer t.Stop()
+	var shutdownCtx context.Context
 mainLoop:
 	for {
 		select {

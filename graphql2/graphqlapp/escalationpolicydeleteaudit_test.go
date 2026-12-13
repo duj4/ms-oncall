@@ -161,7 +161,7 @@ func TestEscalationPolicyDeleteFailureCapacity250(t *testing.T) {
 	require.Len(t, cm, 100)
 	require.Len(t, keys, 50)
 	require.Len(t, eps, 50)
-	persisted, released := recordDeleteAllFailureBatch(p.db, sv, cm, keys, eps)
+	persisted, released := recordDeleteAllFailureBatch(t.Context(), p.db, sv, cm, keys, eps)
 	require.True(t, persisted)
 	require.True(t, released)
 	require.Equal(t, 250, s.observations)
@@ -169,7 +169,7 @@ func TestEscalationPolicyDeleteFailureCapacity250(t *testing.T) {
 	for _, n := range [][4]int{{51, 100, 50, 50}, {50, 101, 50, 50}, {50, 100, 51, 50}, {50, 100, 50, 51}, {0, 0, 0, 251}, {0, 0, 0, 0}} {
 		require.False(t, deleteAllFailureCapacity(n[0], n[1], n[2], n[3]))
 	}
-	persisted, released = recordDeleteAllFailureBatch(p.db, sv, cm, keys, append(eps, eps[0]))
+	persisted, released = recordDeleteAllFailureBatch(t.Context(), p.db, sv, cm, keys, append(eps, eps[0]))
 	require.False(t, persisted)
 	require.True(t, released)
 	require.Equal(t, 250, s.observations)

@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"database/sql"
+	stderrors "errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -11,6 +12,7 @@ import (
 	"os"
 	"os/signal"
 	"runtime"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -29,6 +31,7 @@ import (
 	"github.com/target/goalert/migrate"
 	"github.com/target/goalert/permission"
 	"github.com/target/goalert/remotemonitor"
+	"github.com/target/goalert/smtpsrv"
 	"github.com/target/goalert/swo"
 	"github.com/target/goalert/user"
 	"github.com/target/goalert/util"
@@ -104,17 +107,17 @@ Available Flags:
 			return errors.Wrap(err, "read config")
 		}
 
+		ctx := cmd.Context()
+		cfg, err := getConfig(ctx)
+		if err != nil {
+			return err
+		}
+
 		err = initPromServer()
 		if err != nil {
 			return err
 		}
 		err = initPprofServer()
-		if err != nil {
-			return err
-		}
-
-		ctx := cmd.Context()
-		cfg, err := getConfig(ctx)
 		if err != nil {
 			return err
 		}
@@ -144,11 +147,13 @@ Available Flags:
 		}
 
 		var earlyShutdown sync.WaitGroup
+		var signaled bool
 		earlyShutdownCtx, sdCancel := context.WithCancel(ctx)
-		defer sdCancel()
+		defer func() { sdCancel(); earlyShutdown.Wait() }()
 		earlyShutdown.Go(func() {
 			select {
 			case <-shutdownSignalCh:
+				signaled = true
 				cfg.Logger.Warn("Received shutdown signal during startup.")
 				sdCancel()
 			case <-earlyShutdownCtx.Done():
@@ -221,40 +226,62 @@ Available Flags:
 		sdCancel()
 		earlyShutdown.Wait()
 
-		go handleShutdown(ctx, app.Shutdown)
+		// A signal consumed just after NewApp must not be lost during
+		// handoff. The prepared-resource owner can stop before Run.
+		if signaled {
+			cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), shutdownTimeout)
+			defer cancel()
+			return shutdownAndWait(cleanupCtx, app)
+		}
 
-		// trigger engine cycles by process signal
+		signals, stopSignals := context.WithCancel(ctx)
+		var handlers sync.WaitGroup
 		trigCh := make(chan os.Signal, 1)
 		signal.Notify(trigCh, triggerSignals...)
-		go func() {
-			for range trigCh {
-				app.Trigger()
+		defer func() { signal.Stop(trigCh); stopSignals(); handlers.Wait() }()
+		handlers.Go(func() { handleShutdown(signals, app.Shutdown) })
+		handlers.Go(func() {
+			if app.WaitForStartup(signals) != nil {
+				return
 			}
-		}()
+			for {
+				select {
+				case <-signals.Done():
+					return
+				case <-trigCh:
+					if app.Engine.TriggerContext(signals) != nil {
+						return
+					}
+				}
+			}
+		})
 
 		runErr := app.Run(ctx)
 		cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), shutdownTimeout)
 		defer cancel()
-		shutdownErr := app.Shutdown(cleanupCtx)
-		if runErr != nil {
-			return errors.Wrap(runErr, "run app")
-		}
-		return errors.Wrap(shutdownErr, "shut down app")
+		shutdownErr := shutdownAndWait(cleanupCtx, app)
+		return stderrors.Join(errors.Wrap(runErr, "run app"), errors.Wrap(shutdownErr, "shut down app"))
 	},
 }
 
 func handleShutdown(ctx context.Context, fn func(ctx context.Context) error) {
-	<-shutdownSignalCh
+	select {
+	case <-ctx.Done():
+		return
+	case <-shutdownSignalCh:
+	}
 	log.Logf(ctx, "Application attempting graceful shutdown.")
 	sCtx, cancel := context.WithTimeout(ctx, shutdownTimeout)
-	defer cancel()
-
-	go func() {
-		<-shutdownSignalCh
-		log.Logf(ctx, "Second signal received, terminating immediately")
-		cancel()
-	}()
-
+	var watcher sync.WaitGroup
+	defer func() { cancel(); watcher.Wait() }()
+	watcher.Go(func() {
+		select {
+		case <-sCtx.Done():
+		case <-shutdownSignalCh:
+			log.Logf(ctx, "Second signal received, canceling graceful shutdown.")
+			cancel()
+		}
+	})
 	err := fn(sCtx)
 	if err != nil {
 		log.Log(ctx, err)
@@ -329,6 +356,7 @@ Migration: %s (#%d)
 					return fmt.Errorf("open db: %w", err)
 				}
 
+				defer conn.Close()
 				ctx := cmd.Context()
 
 				storeCfg := config.StoreConfig{
@@ -340,7 +368,7 @@ Migration: %s (#%d)
 					return fmt.Errorf("read config: %w", err)
 				}
 				cfg = store.Config()
-				return store.Shutdown(ctx)
+				return stderrors.Join(store.Shutdown(context.WithoutCancel(ctx)), ctx.Err())
 			}
 			if cf.DBURL != "" && !offlineOnly {
 				result("DB", loadConfigDB())
@@ -716,6 +744,15 @@ Migration: %s (#%d)
 
 // getConfig will load the current configuration from viper
 func getConfig(ctx context.Context) (Config, error) {
+	// GetInt silently converts malformed configuration values to zero.
+	n, err := strconv.ParseInt(strings.TrimSpace(viper.GetString("smtp-max-recipients")), 0, 0)
+	if err != nil {
+		return Config{}, errors.New("smtp-max-recipients must be an integer")
+	}
+	limit, err := smtpsrv.NormalizeMaxRecipients(int(n))
+	if err != nil {
+		return Config{}, err
+	}
 	cfg := Config{
 		LegacyLogger: log.FromContext(ctx),
 
@@ -748,7 +785,7 @@ func getConfig(ctx context.Context) (Config, error) {
 		SMTPListenAddr:        viper.GetString("smtp-listen"),
 		SMTPListenAddrTLS:     viper.GetString("smtp-listen-tls"),
 		SMTPAdditionalDomains: viper.GetString("smtp-additional-domains"),
-		SMTPMaxRecipients:     viper.GetInt("smtp-max-recipients"),
+		SMTPMaxRecipients:     limit,
 
 		EmailIntegrationDomain: viper.GetString("email-integration-domain"),
 
@@ -825,7 +862,6 @@ func getConfig(ctx context.Context) (Config, error) {
 		return cfg, ErrDBRequired
 	}
 
-	var err error
 	cfg.TLSConfig, err = getTLSConfig("")
 	if err != nil {
 		return cfg, err
@@ -888,7 +924,7 @@ func init() {
 	RootCmd.Flags().String("smtp-tls-cert-data", "", "Specifies a PEM-encoded certificate.  Has no effect if --smtp-listen-tls is unset.")
 	RootCmd.Flags().String("smtp-tls-key-data", "", "Specifies a PEM-encoded private key.  Has no effect if --smtp-listen-tls is unset.")
 
-	RootCmd.Flags().Int("smtp-max-recipients", def.SMTPMaxRecipients, "Specifies the maximum number of recipients allowed per message.")
+	RootCmd.Flags().Int("smtp-max-recipients", def.SMTPMaxRecipients, "Maximum recipients per message. Zero selects one recipient. Negative values are invalid.")
 	RootCmd.Flags().String("smtp-additional-domains", "", "Specifies additional destination domains that are allowed for the SMTP server.  For multiple domains, separate them with a comma, e.g., \"domain1.com,domain2.org,domain3.net\".")
 
 	RootCmd.Flags().Duration("engine-cycle-time", def.EngineCycleTime, "Time between engine cycles.")

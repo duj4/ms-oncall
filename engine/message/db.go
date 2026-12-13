@@ -509,49 +509,40 @@ type StatusFunc func(ctx context.Context, providerID notification.ProviderMessag
 
 // SendMessages will send notifications using SendFunc.
 func (db *DB) SendMessages(ctx context.Context, send SendFunc, status StatusFunc) error {
-	err := db._SendMessages(ctx, send, status)
-	if db.pausable.IsPausing() {
-		return ErrAbort
-	}
-	return err
-}
-
-func (db *DB) _SendMessages(ctx context.Context, send SendFunc, status StatusFunc) error {
 	err := permission.LimitCheckAny(ctx, permission.System)
 	if err != nil {
 		return err
 	}
 	log.Debugf(ctx, "Sending outgoing messages.")
 
-	execCtx, execCancel := context.WithCancel(ctx)
-	execDone := make(chan struct{})
-	go func() {
-		select {
-		case <-ctx.Done():
-		case <-db.pausable.PauseWait():
-		case <-execDone:
-		}
-		execCancel()
-	}()
+	// pgx stdlib retains the BeginTx context for both COMMIT and
+	// ROLLBACK. Do not cancel it on a graceful pause. Stop admitting
+	// work at safe boundaries, leaving the engine's deadline in force.
+	if db.pausable.IsPausing() {
+		return ErrAbort
+	}
 
-	res, err := db.advLockCleanup.ExecContext(execCtx, lock.GlobalMessageSending)
+	res, err := db.advLockCleanup.ExecContext(ctx, lock.GlobalMessageSending)
 	if err != nil {
 		return errors.Wrap(err, "terminate stale backend locks")
 	}
 	rowsCount, _ := res.RowsAffected()
 	if rowsCount > 0 {
-		log.Log(execCtx, errors.Errorf("terminated %d stale backend instance(s) holding message sending lock", rowsCount))
+		log.Log(ctx, errors.Errorf("terminated %d stale backend instance(s) holding message sending lock", rowsCount))
 	}
 
-	cLock, err := db.lock.Conn(execCtx)
+	cLock, err := db.lock.Conn(ctx)
 	if err != nil {
 		return errors.Wrap(err, "get DB conn")
 	}
 	defer cLock.Close()
+	if db.pausable.IsPausing() {
+		return ErrAbort
+	}
 
 	var gotLock bool
-	err = cLock.WithTx(execCtx, func(tx *sql.Tx) error {
-		return tx.StmtContext(execCtx, db.advLock).QueryRowContext(execCtx, lock.GlobalMessageSending).Scan(&gotLock)
+	err = cLock.WithTx(ctx, func(tx *sql.Tx) error {
+		return tx.StmtContext(ctx, db.advLock).QueryRowContext(ctx, lock.GlobalMessageSending).Scan(&gotLock)
 	})
 	if err != nil {
 		return errors.Wrap(err, "acquire global sending advisory lock")
@@ -560,27 +551,33 @@ func (db *DB) _SendMessages(ctx context.Context, send SendFunc, status StatusFun
 		return processinglock.ErrNoLock
 	}
 	defer func() {
-		_, _ = cLock.ExecWithoutLock(log.FromContext(execCtx).BackgroundContext(), `select pg_advisory_unlock(4912)`)
+		_, _ = cLock.ExecWithoutLock(log.FromContext(ctx).BackgroundContext(), `select pg_advisory_unlock(4912)`)
 	}()
 
-	tx, err := cLock.BeginTx(execCtx, nil)
+	if db.pausable.IsPausing() {
+		return ErrAbort
+	}
+	tx, err := cLock.BeginTx(ctx, nil)
 	if err != nil {
 		return errors.Wrap(err, "begin transaction")
 	}
 	defer sqlutil.Rollback(ctx, "engine: message: send", tx)
 
-	_, err = tx.Stmt(db.lockStmt).ExecContext(execCtx)
+	_, err = tx.Stmt(db.lockStmt).ExecContext(ctx)
 	if err != nil {
 		return errors.Wrap(err, "acquire exclusive locks")
 	}
+	if db.pausable.IsPausing() {
+		return ErrAbort
+	}
 
 	var t time.Time
-	err = tx.Stmt(db.currentTime).QueryRowContext(execCtx).Scan(&t)
+	err = tx.Stmt(db.currentTime).QueryRowContext(ctx).Scan(&t)
 	if err != nil {
 		return errors.Wrap(err, "get current time")
 	}
 
-	_, err = tx.Stmt(db.cleanupStatusUpdateOptOut).ExecContext(execCtx)
+	_, err = tx.Stmt(db.cleanupStatusUpdateOptOut).ExecContext(ctx)
 	if err != nil {
 		return errors.Wrap(err, "clear disabled status updates")
 	}
@@ -597,7 +594,7 @@ func (db *DB) _SendMessages(ctx context.Context, send SendFunc, status StatusFun
 	// if twilio is disable, create an entry to notify the user
 	cfg := config.FromContext(ctx)
 	if !cfg.Twilio.Enable {
-		rows, err := tx.StmtContext(ctx, db.failSMSVoice).QueryContext(execCtx)
+		rows, err := tx.StmtContext(ctx, db.failSMSVoice).QueryContext(ctx)
 		if err != nil {
 			return errors.Wrap(err, "check for failed message")
 		}
@@ -616,10 +613,13 @@ func (db *DB) _SendMessages(ctx context.Context, send SendFunc, status StatusFun
 			msg.AlertID = int(alertID.Int64)
 			msgs = append(msgs, msg)
 		}
+		if err := rows.Err(); err != nil {
+			return errors.Wrap(err, "read failed messages")
+		}
 	}
 
 	// processes disabled CMs and writes to alert log if disabled
-	rows, err := tx.Stmt(db.failDisabledCM).QueryContext(execCtx)
+	rows, err := tx.Stmt(db.failDisabledCM).QueryContext(ctx)
 	if err != nil {
 		return errors.Wrap(err, "check for disabled CMs")
 	}
@@ -632,6 +632,9 @@ func (db *DB) _SendMessages(ctx context.Context, send SendFunc, status StatusFun
 			return errors.Wrap(err, "scan all disabled CM messages")
 		}
 		msgs = append(msgs, msg)
+	}
+	if err := rows.Err(); err != nil {
+		return errors.Wrap(err, "read disabled messages")
 	}
 
 	for _, m := range msgs {
@@ -656,11 +659,16 @@ func (db *DB) _SendMessages(ctx context.Context, send SendFunc, status StatusFun
 		return errors.Wrap(err, "clear max retries")
 	}
 
-	_, err = tx.Stmt(db.retryReset).ExecContext(execCtx)
+	_, err = tx.Stmt(db.retryReset).ExecContext(ctx)
 	if err != nil {
 		return errors.Wrap(err, "reset retry messages")
 	}
 
+	// Pause before advancing the in-memory queue cursor. Once admitted,
+	// preserve the existing commit and dispatch order.
+	if db.pausable.IsPausing() {
+		return ErrAbort
+	}
 	q, err := db.currentQueue(ctx, tx, t)
 	if err != nil {
 		return errors.Wrap(err, "get pending messages")
@@ -774,25 +782,23 @@ func (db *DB) sendMessagesByType(ctx context.Context, cLock *processinglock.Conn
 		}()
 	}
 
+	return waitForSenders(ctx, ch, count)
+}
+
+// Senders use the shared connection and log sink until they return their
+// results. Canceling their context does not relinquish that ownership.
+func waitForSenders(ctx context.Context, ch <-chan error, count int) error {
 	var failed bool
-	for i := 0; i < count; i++ {
-		select {
-		case err := <-ch:
-			if err != nil {
-				log.Log(ctx, fmt.Errorf("send message: %w", err))
-				failed = true
-				continue
-			}
-		case <-ctx.Done():
-			return ctx.Err()
+	for range count {
+		if err := <-ch; err != nil {
+			log.Log(ctx, fmt.Errorf("send message: %w", err))
+			failed = true
 		}
 	}
-
 	if failed {
 		return errors.New("one or more failures when sending")
 	}
-
-	return nil
+	return ctx.Err()
 }
 
 func (db *DB) sendMessage(ctx context.Context, cLock *processinglock.Conn, send SendFunc, m *Message) (bool, error) {

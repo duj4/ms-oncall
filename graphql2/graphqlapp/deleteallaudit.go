@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"github.com/target/goalert/internal/workgroup"
 	"sync/atomic"
 	"time"
 
@@ -509,15 +510,15 @@ func (a *deleteAllAttempt) failureEvents(outcome, reason string) ([]deleteaudit.
 // recordDeleteAllFailureBatch owns a separate bounded connection/transaction.
 // All typed adapters commit together. Even confirmed persistence does not authorize
 // retry until its own release barrier has completed.
-func recordDeleteAllFailureBatch(db *sql.DB, services []deleteaudit.Event, events []audit.Event, keys []keyaudit.Event, eps []epaudit.Event, srBatches ...[]sraudit.Event) (persisted, released bool) {
-	return recordDeleteAllFailureBatchWithUO(db, services, events, keys, eps, nil, srBatches...)
+func recordDeleteAllFailureBatch(parent context.Context, db *sql.DB, services []deleteaudit.Event, events []audit.Event, keys []keyaudit.Event, eps []epaudit.Event, srBatches ...[]sraudit.Event) (persisted, released bool) {
+	return recordDeleteAllFailureBatchWithUO(parent, db, services, events, keys, eps, nil, srBatches...)
 }
 
-func recordDeleteAllFailureBatchWithUO(db *sql.DB, services []deleteaudit.Event, events []audit.Event, keys []keyaudit.Event, eps []epaudit.Event, uo []uoaudit.Event, srBatches ...[]sraudit.Event) (persisted, released bool) {
-	return recordDeleteAllFailureBatchWithUser(db, services, events, keys, eps, uo, nil, srBatches...)
+func recordDeleteAllFailureBatchWithUO(parent context.Context, db *sql.DB, services []deleteaudit.Event, events []audit.Event, keys []keyaudit.Event, eps []epaudit.Event, uo []uoaudit.Event, srBatches ...[]sraudit.Event) (persisted, released bool) {
+	return recordDeleteAllFailureBatchWithUser(parent, db, services, events, keys, eps, uo, nil, srBatches...)
 }
 
-func recordDeleteAllFailureBatchWithUser(db *sql.DB, services []deleteaudit.Event, events []audit.Event, keys []keyaudit.Event, eps []epaudit.Event, uo []uoaudit.Event, users []useraudit.Event, srBatches ...[]sraudit.Event) (persisted, released bool) {
+func recordDeleteAllFailureBatchWithUser(parent context.Context, db *sql.DB, services []deleteaudit.Event, events []audit.Event, keys []keyaudit.Event, eps []epaudit.Event, uo []uoaudit.Event, users []useraudit.Event, srBatches ...[]sraudit.Event) (persisted, released bool) {
 	sr, ok := deleteAllSRFailureBatch(srBatches)
 	schedules, rotations := 0, 0
 	for _, e := range sr {
@@ -581,7 +582,7 @@ func recordDeleteAllFailureBatchWithUser(db *sql.DB, services []deleteaudit.Even
 	type result struct{ persisted, released bool }
 	done := make(chan result, 1)
 	var confirmed atomic.Bool
-	go func() {
+	workgroup.Go(parent, func() {
 		var persisted, released bool
 		if len(users) == 0 {
 			persisted, released = writeDeleteAllFailureBatch(ctx, db, services, events, keys, eps, uo, &confirmed, sr)
@@ -589,7 +590,7 @@ func recordDeleteAllFailureBatchWithUser(db *sql.DB, services []deleteaudit.Even
 			persisted, released = writeDeleteAllFailureBatchWithUser(ctx, db, services, events, keys, eps, uo, users, &confirmed, sr)
 		}
 		done <- result{persisted, released}
-	}()
+	})
 	select {
 	case r := <-done:
 		return r.persisted, r.released
@@ -714,10 +715,10 @@ func (a *deleteAllAttempt) finish(operationErr error) error {
 	persisted, failureReleased := true, true
 	legacyFamilies := a.plan.service != nil || a.plan.hasCM || a.plan.hasNR || a.plan.hasKey || a.plan.hasEP || a.plan.hasSchedule || a.plan.hasRotation || a.plan.hasUO || a.plan.hasUser
 	if legacyFamilies {
-		persisted, failureReleased = recordDeleteAllFailureBatchWithUser(a.plan.db, services, events, keys, eps, a.uoFailureEvents(outcome, reason), a.userFailureEvents(outcome, reason), a.srFailureEvents(outcome, reason))
+		persisted, failureReleased = recordDeleteAllFailureBatchWithUser(a.plan.ctx, a.plan.db, services, events, keys, eps, a.uoFailureEvents(outcome, reason), a.userFailureEvents(outcome, reason), a.srFailureEvents(outcome, reason))
 	}
 	if a.plan.hasSession && failureReleased {
-		sessionPersisted, sessionReleased := recordSessionObservation(a.plan.db, sessionObservation(a.sessionEvent, outcome, reason))
+		sessionPersisted, sessionReleased := recordSessionObservation(a.plan.ctx, a.plan.db, sessionObservation(a.sessionEvent, outcome, reason))
 		persisted, failureReleased = persisted && sessionPersisted, sessionReleased
 	}
 	if !persisted || !failureReleased {

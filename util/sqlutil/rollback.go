@@ -3,7 +3,6 @@ package sqlutil
 import (
 	"context"
 	"database/sql"
-	"errors"
 	"fmt"
 
 	"github.com/jackc/pgx/v5"
@@ -17,10 +16,8 @@ import (
 // ignores ALL errors.
 func Rollback(ctx context.Context, errMsg string, tx *sql.Tx) {
 	err := tx.Rollback()
-	switch {
-	case err == nil:
-	case errors.Is(err, sql.ErrTxDone):
-	case errors.Is(err, sql.ErrConnDone):
+	switch err {
+	case nil, sql.ErrTxDone, sql.ErrConnDone:
 	default:
 		log.Log(ctx, fmt.Errorf("%s: tx rollback: %w", errMsg, err))
 	}
@@ -33,10 +30,8 @@ type Tx interface {
 // RollbackContext provides the same functionality as Rollback, but for a pgx.Tx.
 func RollbackContext(ctx context.Context, errMsg string, tx Tx) {
 	err := tx.Rollback(ctx)
-	switch {
-	case err == nil:
-	case errors.Is(err, context.Canceled):
-	case errors.Is(err, pgx.ErrTxClosed):
+	switch err {
+	case nil, pgx.ErrTxClosed:
 	default:
 		log.Log(ctx, fmt.Errorf("%s: tx rollback: %w", errMsg, err))
 	}

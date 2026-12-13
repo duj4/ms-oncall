@@ -390,7 +390,7 @@ func TestDeleteAllAuditAtomicFailureBatchCapacity(t *testing.T) {
 	services, events, keys, eps := a.failureEvents("tx_failed", "write_failed")
 	require.Len(t, services, 50)
 	require.Len(t, events, 100)
-	persisted, released := recordDeleteAllFailureBatch(p.db, services, events, keys, eps)
+	persisted, released := recordDeleteAllFailureBatch(t.Context(), p.db, services, events, keys, eps)
 	require.True(t, persisted)
 	require.True(t, released)
 	require.Equal(t, 1, s.begins)

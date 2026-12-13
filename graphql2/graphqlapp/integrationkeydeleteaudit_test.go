@@ -193,7 +193,7 @@ func TestIntegrationKeyDeleteFailureCapacity(t *testing.T) {
 	services, cmnr, keys, eps := a.failureEvents("tx_failed", "write_failed")
 	require.Len(t, keys, 50)
 	require.Len(t, cmnr, 100)
-	persisted, released := recordDeleteAllFailureBatch(p.db, services, cmnr, keys, eps)
+	persisted, released := recordDeleteAllFailureBatch(t.Context(), p.db, services, cmnr, keys, eps)
 	require.True(t, persisted)
 	require.True(t, released)
 	require.Equal(t, 200, s.observations)
@@ -208,7 +208,7 @@ func TestIntegrationKeyDeleteFailureCapacity(t *testing.T) {
 		for len(ks) < sizes[2] {
 			ks = append(ks, keys[0])
 		}
-		persisted, released = recordDeleteAllFailureBatch(p.db, sv, cm, ks, nil)
+		persisted, released = recordDeleteAllFailureBatch(t.Context(), p.db, sv, cm, ks, nil)
 		require.False(t, persisted)
 		require.True(t, released)
 		require.Equal(t, 200, s.observations)

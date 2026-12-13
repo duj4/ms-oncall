@@ -262,6 +262,10 @@ func (m *Manager) RunWithStartupContext(ctx, startupCtx context.Context) error {
 	return err
 }
 
+// ShutdownDone closes after owned cleanup and the run callback finish.
+// A caller timing out while waiting for Shutdown does not signal completion.
+func (m *Manager) ShutdownDone() <-chan struct{} { return m.shutdownDone }
+
 // Shutdown starts one owned shutdown operation. Each caller can stop waiting
 // independently. Completion is published only after the operation finishes.
 func (m *Manager) Shutdown(ctx context.Context) error {

@@ -30,6 +30,7 @@ import (
 	"github.com/target/goalert/graphql2/graphqlapp"
 	"github.com/target/goalert/heartbeat"
 	"github.com/target/goalert/integrationkey"
+	"github.com/target/goalert/internal/workgroup"
 	"github.com/target/goalert/keyring"
 	"github.com/target/goalert/label"
 	"github.com/target/goalert/limit"
@@ -65,7 +66,9 @@ type App struct {
 
 	Logger *slog.Logger
 
-	mgr *lifecycle.Manager
+	mgr       *lifecycle.Manager
+	serveOnce sync.Once
+	serving   sync.WaitGroup
 
 	db     *sql.DB
 	pgx    *pgxpool.Pool
@@ -74,12 +77,15 @@ type App struct {
 
 	httpClient *http.Client
 
-	closeStatus func()
+	closeStatus  func()
+	swoCallbacks *swoCallbacks
 
 	sysAPIL   net.Listener
 	sysAPISrv *grpc.Server
 	hSrv      *health.Server
 
+	requests   workgroup.Group
+	riverLogs  workgroup.Group
 	srv        *http.Server
 	smtpsrv    *smtpsrv.Server
 	smtpsrvL   net.Listener
@@ -144,12 +150,19 @@ type App struct {
 	// This allows us to add jobs from transactions that are not using the pgx driver. This client is not used for any job or queue processing.
 	RiverDBSQL   *river.Client[*sql.Tx]
 	RiverUI      *riverui.Handler
+	ui           *uiServices
+	engineDone   chan struct{}
 	RiverWorkers *river.Workers
 }
 
 // NewApp constructs a new App and binds the listening socket.
 func NewApp(ctx context.Context, c Config, pool *pgxpool.Pool) (*App, error) {
 	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	var err error
+	c.SMTPMaxRecipients, err = smtpsrv.NormalizeMaxRecipients(c.SMTPMaxRecipients)
+	if err != nil {
 		return nil, err
 	}
 	// Reject SysAPI before opening the database or binding HTTP/status sockets.
@@ -164,7 +177,6 @@ func NewApp(ctx context.Context, c Config, pool *pgxpool.Pool) (*App, error) {
 	}
 	ready := false
 
-	var err error
 	httpClient, err := newHTTPClient()
 	if err != nil {
 		return nil, errors.Wrap(err, "init http client")
@@ -219,7 +231,7 @@ func NewApp(ctx context.Context, c Config, pool *pgxpool.Pool) (*App, error) {
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		l2, err := listenTLS(ctx, c.TLSListenAddr, c.TLSConfig)
+		l2, err := listenTLS(ctx, c.TLSListenAddr, c.TLSConfig, nil)
 		if err != nil {
 			return nil, errors.Wrapf(err, "listen %s", c.TLSListenAddr)
 		}

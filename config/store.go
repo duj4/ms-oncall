@@ -23,6 +23,7 @@ import (
 	"github.com/target/goalert/util/jsonutil"
 	"github.com/target/goalert/util/log"
 	"github.com/target/goalert/util/sqlutil"
+	"golang.org/x/sync/semaphore"
 )
 
 // Store handles saving and loading configuration from a postgres database.
@@ -33,13 +34,16 @@ type Store struct {
 	explicitURL        string
 	ingressEmailDomain string
 	mx                 sync.RWMutex
+	reloadGate         *semaphore.Weighted
 	db                 *sql.DB
 	keys               keyring.Keys
 	latestConfig       *sql.Stmt
 	setConfig          *sql.Stmt
 	lock               *sql.Stmt
 
-	closeCh chan struct{}
+	closeOnce sync.Once
+	closeCh   chan struct{}
+	stopped   chan struct{}
 }
 
 type StoreConfig struct {
@@ -63,6 +67,7 @@ func NewStore(ctx context.Context, cfg StoreConfig) (*Store, error) {
 
 	s := &Store{
 		db:                 cfg.DB,
+		reloadGate:         semaphore.NewWeighted(1),
 		fallbackURL:        cfg.FallbackURL,
 		explicitURL:        cfg.ExplicitURL,
 		ingressEmailDomain: cfg.IngressEmailDomain,
@@ -71,6 +76,7 @@ func NewStore(ctx context.Context, cfg StoreConfig) (*Store, error) {
 		lock:               p.P(`lock config in exclusive mode`),
 		keys:               cfg.Keys,
 		closeCh:            make(chan struct{}),
+		stopped:            make(chan struct{}),
 	}
 
 	if p.Err != nil {
@@ -103,6 +109,8 @@ func NewStore(ctx context.Context, cfg StoreConfig) (*Store, error) {
 			return 30*time.Second + time.Duration(src.Int63n(int64(30*time.Second)))
 		}
 		t := time.NewTimer(randDelay())
+		defer close(s.stopped)
+		defer t.Stop()
 		for {
 			select {
 			case <-t.C:
@@ -113,8 +121,7 @@ func NewStore(ctx context.Context, cfg StoreConfig) (*Store, error) {
 						log.Log(ctx, errors.Wrap(err, "config auto-reload"))
 					}
 				})
-			case s.closeCh <- struct{}{}:
-				close(s.closeCh)
+			case <-s.closeCh:
 				return
 			}
 		}
@@ -125,10 +132,11 @@ func NewStore(ctx context.Context, cfg StoreConfig) (*Store, error) {
 
 // Shutdown stops the config reloader.
 func (s *Store) Shutdown(ctx context.Context) error {
+	s.closeOnce.Do(func() { close(s.closeCh) })
 	select {
 	case <-ctx.Done():
 		return ctx.Err()
-	case <-s.closeCh:
+	case <-s.stopped:
 	}
 	return nil
 }
@@ -143,6 +151,26 @@ func wrapTx(ctx context.Context, tx *sql.Tx, stmt *sql.Stmt) *sql.Stmt {
 
 // Reload will re-read and update the current config state from the DB.
 func (s *Store) Reload(ctx context.Context) error {
+	_, err := s.ReloadIfActive(ctx)
+	return err
+}
+
+// ReloadIfActive serializes reads and publication. A false result is
+// evidence that no database operation was started. Once admitted, even
+// an unwrapped cancellation can come from an in-flight operation.
+func (s *Store) ReloadIfActive(ctx context.Context) (started bool, err error) {
+	if err := s.reloadGate.Acquire(ctx, 1); err != nil {
+		return false, err
+	}
+	defer s.reloadGate.Release(1)
+	if err := ctx.Err(); err != nil {
+		return false, err
+	}
+	return true, s.reload(ctx)
+}
+
+// Keep the config snapshot lock available while waiting on SQL.
+func (s *Store) reload(ctx context.Context) error {
 	cfg, id, err := s.reloadTx(ctx, nil)
 	if err != nil {
 		return err

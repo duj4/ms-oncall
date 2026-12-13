@@ -28,7 +28,11 @@ type personalExpiryFixture struct {
 
 func newPersonalExpiryFixture(t *testing.T, before ...beforeEnginePause) personalExpiryFixture {
 	t.Helper()
-	f := newPersonalFixture(t, before...)
+	return personalWithExpiry(t, newPersonalFixture(t, before...))
+}
+
+func personalWithExpiry(t *testing.T, f personalFixture) personalExpiryFixture {
+	t.Helper()
 	a := f.h.App()
 	ctx := permission.SystemContext(t.Context(), "PersonalKeyExpiryTest")
 	require.NoError(t, a.Engine.Pause(ctx))

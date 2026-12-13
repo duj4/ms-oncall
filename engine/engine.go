@@ -3,6 +3,7 @@ package engine
 import (
 	"context"
 	"database/sql"
+	stderrors "errors"
 	"fmt"
 	"log/slog"
 	"strings"
@@ -23,6 +24,7 @@ import (
 	"github.com/target/goalert/engine/statusmgr"
 	"github.com/target/goalert/engine/verifymanager"
 	"github.com/target/goalert/gadb"
+	"github.com/target/goalert/internal/riverlife"
 	"github.com/target/goalert/notification"
 	"github.com/target/goalert/notification/twilio"
 	"github.com/target/goalert/permission"
@@ -53,9 +55,11 @@ type Engine struct {
 
 	// The startup callback creates the first generation. The Manager
 	// serializes subsequent pause, resume, and shutdown callbacks.
-	runCtx        context.Context
-	riverCancel   context.CancelFunc
-	riverStopping bool
+	runCtx            context.Context
+	riverCancel       context.CancelFunc
+	riverGeneration   context.Context
+	riverStopping     bool
+	markRiverStopping func()
 
 	triggerPauseCh chan *pauseReq
 }
@@ -203,7 +207,8 @@ func (p *Engine) processMessages(ctx context.Context) {
 	if errors.Is(err, processinglock.ErrNoLock) {
 		return
 	}
-	if errors.Is(err, message.ErrAbort) {
+	if err == message.ErrAbort {
+		log.Logf(ctx, "Message processing paused before dispatch.")
 		return
 	}
 	if err != nil {
@@ -329,6 +334,9 @@ func (p *Engine) WaitForStartup(ctx context.Context) error {
 	return p.mgr.WaitForStartup(ctx)
 }
 
+// ShutdownDone signals completion even when the graceful wait expired.
+func (p *Engine) ShutdownDone() <-chan struct{} { return p.mgr.ShutdownDone() }
+
 // Shutdown will gracefully shutdown the processor, finishing any ongoing tasks.
 func (p *Engine) Shutdown(ctx context.Context) error {
 	if p == nil {
@@ -348,9 +356,16 @@ func (p *Engine) _shutdown(ctx context.Context) error {
 	case <-p.runCtx.Done():
 		// Startup can fail before the run loop is entered.
 	case <-ctx.Done():
-		return ctx.Err()
+		// The manager also cancels Run at the end of the graceful budget.
 	}
-	return p.stopRiver(ctx)
+	err := p.stopRiver(ctx)
+	if err != nil && p.riverCancel != nil {
+		// Stop may have canceled fetch without joining workers and the
+		// completer. Escalate cancellation but retain ownership until exit.
+		p.riverCancel()
+		return stderrors.Join(err, p.stopRiver(context.WithoutCancel(ctx)))
+	}
+	return stderrors.Join(err, ctx.Err())
 }
 
 // SetSendResult will update the status of a message.
@@ -415,10 +430,11 @@ func (p *Engine) processAll(ctx context.Context) bool {
 	return false
 }
 
-func monitorCycle(ctx context.Context, start time.Time) (cancel func()) {
-	ctx, cancel = context.WithCancel(ctx)
-
+func monitorCycle(ctx context.Context, start time.Time) func() {
+	ctx, cancel := context.WithCancel(ctx)
+	done := make(chan struct{})
 	go func() {
+		defer close(done)
 		watch := time.NewTicker(5 * time.Second)
 		defer watch.Stop()
 		watchErr := time.NewTicker(time.Minute)
@@ -444,7 +460,10 @@ func monitorCycle(ctx context.Context, start time.Time) (cancel func()) {
 		log.Log(log.WithField(ctx, "elapsedSec", dur.Seconds()), fmt.Errorf("slow cycle finished"))
 	}()
 
-	return cancel
+	return func() {
+		cancel()
+		<-done // A slow cycle can still be reporting its final error.
+	}
 }
 
 func (p *Engine) cycle(ctx context.Context) {
@@ -487,11 +506,15 @@ func (p *Engine) stopRiver(ctx context.Context) error {
 		return nil
 	}
 	p.riverStopping = true
+	p.markRiverStopping()
 	if err := p.cfg.River.Stop(ctx); err != nil {
 		return err
 	}
 	p.riverCancel()
+	riverlife.Retire(p.riverGeneration)
+	p.riverGeneration = nil
 	p.riverCancel = nil
+	p.markRiverStopping = nil
 	p.riverStopping = false
 	return nil
 }
@@ -504,17 +527,17 @@ func (p *Engine) startRiver(ctx context.Context) error {
 	// deadline only until Start returns, then leave lifetime with Run.
 	riverCtx, cancel := context.WithCancel(p.runCtx)
 	stop := context.AfterFunc(ctx, cancel)
+	riverCtx, markStopping := riverlife.EngineRun(riverCtx)
 	err := p.cfg.River.Start(riverCtx)
 	stop()
 	if err != nil {
 		cancel()
-		if ctx.Err() != nil {
-			return ctx.Err()
-		}
-		return err
+		return stderrors.Join(err, ctx.Err())
 	}
 
+	p.riverGeneration = riverCtx
 	p.riverCancel = cancel
+	p.markRiverStopping = markStopping
 	if err := ctx.Err(); err != nil {
 		p.riverStopping = true
 		cancel()
