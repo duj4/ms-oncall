@@ -145,11 +145,13 @@ Available Flags:
 		}
 
 		var earlyShutdown sync.WaitGroup
+		var signaled bool
 		earlyShutdownCtx, sdCancel := context.WithCancel(ctx)
-		defer sdCancel()
+		defer func() { sdCancel(); earlyShutdown.Wait() }()
 		earlyShutdown.Go(func() {
 			select {
 			case <-shutdownSignalCh:
+				signaled = true
 				cfg.Logger.Warn("Received shutdown signal during startup.")
 				sdCancel()
 			case <-earlyShutdownCtx.Done():
@@ -222,16 +224,35 @@ Available Flags:
 		sdCancel()
 		earlyShutdown.Wait()
 
-		go handleShutdown(ctx, app.Shutdown)
+		// A signal consumed just after NewApp must not be lost during
+		// handoff. The prepared-resource owner can stop before Run.
+		if signaled {
+			cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), shutdownTimeout)
+			defer cancel()
+			return shutdownAndWait(cleanupCtx, app)
+		}
 
-		// trigger engine cycles by process signal
+		signals, stopSignals := context.WithCancel(ctx)
+		var handlers sync.WaitGroup
 		trigCh := make(chan os.Signal, 1)
 		signal.Notify(trigCh, triggerSignals...)
-		go func() {
-			for range trigCh {
-				app.Trigger()
+		defer func() { signal.Stop(trigCh); stopSignals(); handlers.Wait() }()
+		handlers.Go(func() { handleShutdown(signals, app.Shutdown) })
+		handlers.Go(func() {
+			if app.WaitForStartup(signals) != nil {
+				return
 			}
-		}()
+			for {
+				select {
+				case <-signals.Done():
+					return
+				case <-trigCh:
+					if app.Engine.TriggerContext(signals) != nil {
+						return
+					}
+				}
+			}
+		})
 
 		runErr := app.Run(ctx)
 		cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), shutdownTimeout)
@@ -242,17 +263,23 @@ Available Flags:
 }
 
 func handleShutdown(ctx context.Context, fn func(ctx context.Context) error) {
-	<-shutdownSignalCh
+	select {
+	case <-ctx.Done():
+		return
+	case <-shutdownSignalCh:
+	}
 	log.Logf(ctx, "Application attempting graceful shutdown.")
 	sCtx, cancel := context.WithTimeout(ctx, shutdownTimeout)
-	defer cancel()
-
-	go func() {
-		<-shutdownSignalCh
-		log.Logf(ctx, "Second signal received, terminating immediately")
-		cancel()
-	}()
-
+	var watcher sync.WaitGroup
+	defer func() { cancel(); watcher.Wait() }()
+	watcher.Go(func() {
+		select {
+		case <-sCtx.Done():
+		case <-shutdownSignalCh:
+			log.Logf(ctx, "Second signal received, canceling graceful shutdown.")
+			cancel()
+		}
+	})
 	err := fn(sCtx)
 	if err != nil {
 		log.Log(ctx, err)
@@ -327,6 +354,7 @@ Migration: %s (#%d)
 					return fmt.Errorf("open db: %w", err)
 				}
 
+				defer conn.Close()
 				ctx := cmd.Context()
 
 				storeCfg := config.StoreConfig{
@@ -338,7 +366,7 @@ Migration: %s (#%d)
 					return fmt.Errorf("read config: %w", err)
 				}
 				cfg = store.Config()
-				return store.Shutdown(ctx)
+				return stderrors.Join(store.Shutdown(context.WithoutCancel(ctx)), ctx.Err())
 			}
 			if cf.DBURL != "" && !offlineOnly {
 				result("DB", loadConfigDB())

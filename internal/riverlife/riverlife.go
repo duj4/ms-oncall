@@ -5,6 +5,7 @@ package riverlife
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"reflect"
 	"sync"
@@ -14,6 +15,7 @@ import (
 	"github.com/riverqueue/river/riverdriver"
 	"github.com/riverqueue/river/rivershared/startstop"
 	"github.com/riverqueue/river/rivertype"
+	"github.com/target/goalert/internal/workgroup"
 	"github.com/target/goalert/util/sqlutil"
 )
 
@@ -23,6 +25,8 @@ type generation struct {
 	run      context.Context
 	ui       bool
 	stopping atomic.Bool
+	retired  atomic.Bool
+	read     atomic.Pointer[canceledRead]
 	pending  sync.Map // exact operation context -> observation
 }
 
@@ -44,7 +48,7 @@ func owner(ctx context.Context) *generation {
 }
 
 func (g *generation) canceled(ctx context.Context) bool {
-	if ctx.Err() != context.Canceled || g.run.Err() == context.DeadlineExceeded {
+	if g.retired.Load() || ctx.Err() != context.Canceled || g.run.Err() == context.DeadlineExceeded {
 		return false
 	}
 	switch context.Cause(ctx) {
@@ -61,12 +65,34 @@ const (
 	commit = "maintenance.PeriodicJobEnqueuer: Error committing transaction"
 )
 
+// Retire invalidates even observations that never reached a logger.
+// Called after the corresponding services have joined.
+func Retire(ctx context.Context) {
+	if g := owner(ctx); g != nil {
+		g.retired.Store(true)
+		g.read.Store(nil)
+		g.pending.Clear()
+	}
+}
+
+func (g *generation) discard(ctx context.Context) {
+	if g == nil {
+		return
+	}
+	if g.ui {
+		g.read.Store(nil)
+	} else if reflect.TypeOf(ctx).Kind() == reflect.Pointer {
+		g.pending.Delete(ctx)
+	}
+}
+
 type observation struct {
 	message string
 	err     error
 }
 
 func (g *generation) observe(ctx context.Context, message string, err error) {
+	g.discard(ctx)
 	// Done may be Go's shared, already-closed channel. Key by the
 	// specific operation instead. The pinned enqueuer uses a timer context.
 	if !g.canceled(ctx) || reflect.TypeOf(ctx).Kind() != reflect.Pointer {
@@ -99,8 +125,9 @@ func (d Driver) UnwrapExecutor(tx pgx.Tx) riverdriver.ExecutorTx {
 }
 
 func (e executor) Begin(ctx context.Context) (riverdriver.ExecutorTx, error) {
-	tx, err := e.Executor.Begin(ctx)
 	g := owner(ctx)
+	g.discard(ctx)
+	tx, err := e.Executor.Begin(ctx)
 	if g == nil {
 		return tx, err
 	}
@@ -115,11 +142,13 @@ func (e executor) Begin(ctx context.Context) (riverdriver.ExecutorTx, error) {
 }
 
 func (t transaction) JobCountByAllStates(ctx context.Context, p *riverdriver.JobCountByAllStatesParams) (map[rivertype.JobState]int, error) {
+	owner(ctx).discard(ctx)
 	result, err := t.ExecutorTx.JobCountByAllStates(ctx, p)
 	return result, readError(ctx, err, readCount)
 }
 
 func (t transaction) Commit(ctx context.Context) error {
+	owner(ctx).discard(ctx)
 	err := t.ExecutorTx.Commit(ctx)
 	if g := owner(ctx); err != nil && g != nil {
 		if g.ui {
@@ -151,61 +180,116 @@ func (e *canceledRead) Unwrap() error { return e.error }
 func readError(ctx context.Context, err error, stage readStage) error {
 	if g := owner(ctx); err != nil && g != nil && g.ui && g.canceled(ctx) &&
 		((stage != readCommit && err == context.Canceled) || sqlutil.CanceledBeforeSend(err)) {
-		return &canceledRead{g, stage, err}
+		read := &canceledRead{g, stage, err}
+		g.read.Store(read)
+		return read
 	}
 	return err
 }
 
-// Handler accepts only a single, unbound error attribute. WithAttrs and
-// WithGroup deliberately return the underlying handler: inherited fields
-// or a different record shape require preserving the original severity.
-type Handler struct{ slog.Handler }
+// The pinned UI has one synchronous QueryCacher per service. It queries
+// with a child timeout context and logs with the parent service context.
+const queryFailed = "querycacher.QueryCacher[rivertype.JobState]int]: Error running query"
+
+var fmtWrap = reflect.TypeOf(fmt.Errorf("%w", context.Canceled))
+
+// Handler retains the observation boundary even for bound or grouped records.
+// Calls also protects the application sink from detached River job watchers.
+type Handler struct {
+	slog.Handler
+	Calls *workgroup.Group
+	bound bool
+}
+
+func (h Handler) enter() bool { return h.Calls == nil || h.Calls.Begin() }
+func (h Handler) leave() {
+	if h.Calls != nil {
+		h.Calls.Done()
+	}
+}
+
+func (h Handler) WithAttrs(attrs []slog.Attr) slog.Handler {
+	if !h.enter() {
+		return slog.DiscardHandler
+	}
+	defer h.leave()
+	h.bound = true
+	h.Handler = h.Handler.WithAttrs(attrs)
+	return h
+}
+
+func (h Handler) WithGroup(name string) slog.Handler {
+	if !h.enter() {
+		return slog.DiscardHandler
+	}
+	defer h.leave()
+	h.bound = true
+	h.Handler = h.Handler.WithGroup(name)
+	return h
+}
+
+func (h Handler) Enabled(ctx context.Context, level slog.Level) bool {
+	if !h.enter() {
+		return false
+	}
+	defer h.leave()
+	if !h.Handler.Enabled(ctx, level) {
+		owner(ctx).discard(ctx)
+		return false
+	}
+	return true
+}
 
 func (h Handler) Handle(ctx context.Context, r slog.Record) error {
-	if g := owner(ctx); g != nil && r.Level == slog.LevelError && r.NumAttrs() == 1 && g.canceled(ctx) {
-		r.Attrs(func(a slog.Attr) bool {
-			if g.matches(ctx, r.Message, a) && h.Enabled(ctx, slog.LevelInfo) {
-				r.Level = slog.LevelInfo
-			}
-			return false
-		})
+	if !h.enter() {
+		return nil
+	}
+	defer h.leave()
+	if g := owner(ctx); g != nil {
+		// Consume before checking the shape. A mismatch, even a bound
+		// field or a wrong level, cannot authorize the next log call.
+		var o observation
+		var read *canceledRead
+		if g.ui {
+			read = g.read.Swap(nil)
+		} else if reflect.TypeOf(ctx).Kind() == reflect.Pointer {
+			value, _ := g.pending.LoadAndDelete(ctx)
+			o, _ = value.(observation)
+		}
+		if !h.bound && r.Level == slog.LevelError && r.NumAttrs() == 1 && g.canceled(ctx) {
+			r.Attrs(func(a slog.Attr) bool {
+				if (o.matches(r.Message, a) || read.matches(g, r.Message, a)) && h.Handler.Enabled(ctx, slog.LevelInfo) {
+					r.Level = slog.LevelInfo
+				}
+				return false
+			})
+		}
 	}
 	return h.Handler.Handle(ctx, r)
 }
 
-func (g *generation) matches(ctx context.Context, message string, attr slog.Attr) bool {
-	if g.ui {
-		if attr.Key != "err" {
-			return false
-		}
-		err, _ := attr.Value.Any().(error)
-		// dbutil.WithTxV wraps BEGIN and COMMIT once. Count errors pass through.
-		if read, ok := err.(*canceledRead); ok {
-			return read.g == g && read.stage == readCount
-		}
-		read, ok := errors.Unwrap(err).(*canceledRead)
-		if !ok || read.g != g {
-			return false
-		}
-		switch read.stage {
-		case readBegin:
-			return err.Error() == "error beginning transaction: "+read.Error()
-		case readCommit:
-			return err.Error() == "error committing transaction: "+read.Error()
-		}
+func (o observation) matches(message string, attr slog.Attr) bool {
+	return o.err != nil && message == o.message && attr.Key == "error" && attr.Value.Kind() == slog.KindString && attr.Value.String() == o.err.Error()
+}
+
+func (read *canceledRead) matches(g *generation, message string, attr slog.Attr) bool {
+	if read == nil || read.g != g || message != queryFailed || attr.Key != "err" {
 		return false
 	}
-	// River 0.39 insertBatch logs synchronously with the very same
-	// timeout context it gave Begin/Commit. Consume at most one matching
-	// observation. Text alone, a sibling operation or another generation
-	// cannot authorize a downgrade.
-	if attr.Key != "error" || attr.Value.Kind() != slog.KindString || reflect.TypeOf(ctx).Kind() != reflect.Pointer {
+	err, _ := attr.Value.Any().(error)
+	if read.stage == readCount {
+		return err == read
+	}
+	// dbutil.WithTxV wraps BEGIN and COMMIT exactly once. A foreign
+	// wrapper can present identical text and still carry a SQLSTATE.
+	if reflect.TypeOf(err) != fmtWrap || errors.Unwrap(err) != read {
 		return false
 	}
-	value, ok := g.pending.LoadAndDelete(ctx)
-	if !ok {
-		return false
+	switch read.stage {
+	case readBegin:
+		return err.Error() == "error beginning transaction: "+read.Error()
+	case readCommit:
+		return err.Error() == "error committing transaction: "+read.Error()
 	}
-	o := value.(observation)
-	return message == o.message && attr.Value.String() == o.err.Error()
+	return false
 }

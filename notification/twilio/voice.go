@@ -16,6 +16,7 @@ import (
 	"github.com/pkg/errors"
 	"github.com/target/goalert/config"
 	"github.com/target/goalert/gadb"
+	"github.com/target/goalert/internal/workgroup"
 	"github.com/target/goalert/notification"
 	"github.com/target/goalert/notification/nfydest"
 	"github.com/target/goalert/notification/nfymsg"
@@ -269,7 +270,7 @@ type call struct {
 func doDeadline(ctx context.Context, fn func() error) error {
 	errCh := make(chan error, 1)
 	timeoutCh := make(chan struct{})
-	go func() {
+	workgroup.Go(ctx, func() {
 		err := fn()
 		errCh <- err
 		select {
@@ -277,11 +278,11 @@ func doDeadline(ctx context.Context, fn func() error) error {
 			// error consumed, nothing to do
 		case <-timeoutCh:
 			// log if error (other than context canceled)
-			if err != nil && !errors.Is(err, context.Canceled) {
+			if err != nil && (err != context.Canceled || context.Cause(ctx) != context.Canceled) {
 				log.Log(ctx, err)
 			}
 		}
-	}()
+	})
 	t := time.NewTimer(5 * time.Second)
 	defer t.Stop()
 	select {

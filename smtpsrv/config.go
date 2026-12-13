@@ -15,6 +15,7 @@ type Config struct {
 	TLSConfig      *tls.Config
 	MaxRecipients  int
 
+	ShuttingDown      func() bool
 	BackgroundContext func() context.Context
 	Logger            *slog.Logger
 

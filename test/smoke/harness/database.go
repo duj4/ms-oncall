@@ -112,3 +112,20 @@ func openDatabase(raw, database string) (*sql.DB, error) {
 	}
 	return stdlib.OpenDB(*cfg.ConnConfig), nil
 }
+
+// LifecyclePool creates a separate application pool in this fixture. Tests
+// exercising an expired shutdown own it through ShutdownDone and Run exit.
+func (h *Harness) LifecyclePool(tracer pgx.QueryTracer) *pgxpool.Pool {
+	h.t.Helper()
+	cfg, err := h.poolConfig()
+	requireDBNoError(h.t, err, "load lifecycle connection policy")
+	if cfg.ConnConfig.Tracer != nil {
+		h.t.Fatal("unexpected existing application tracer")
+	}
+	cfg.ConnConfig.Tracer = tracer
+	cfg.ConnConfig.ConnectTimeout = testConnectBudget
+	cfg.MaxConns = 5
+	pool, err := pgxpool.NewWithConfig(h.workContext(), cfg)
+	requireDBNoError(h.t, err, "open lifecycle pool")
+	return pool
+}

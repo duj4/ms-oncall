@@ -123,7 +123,8 @@ func (app *App) startup(ctx, runCtx context.Context) error {
 	}
 
 	if app.cfg.SWO != nil {
-		app.cfg.SWO.SetPauseResumer(app)
+		app.swoCallbacks = &swoCallbacks{app: app}
+		app.cfg.SWO.SetPauseResumer(app.swoCallbacks)
 		app.Logger.InfoContext(ctx, "SWO Enabled.")
 	}
 

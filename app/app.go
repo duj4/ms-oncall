@@ -30,6 +30,7 @@ import (
 	"github.com/target/goalert/graphql2/graphqlapp"
 	"github.com/target/goalert/heartbeat"
 	"github.com/target/goalert/integrationkey"
+	"github.com/target/goalert/internal/workgroup"
 	"github.com/target/goalert/keyring"
 	"github.com/target/goalert/label"
 	"github.com/target/goalert/limit"
@@ -76,12 +77,15 @@ type App struct {
 
 	httpClient *http.Client
 
-	closeStatus func()
+	closeStatus  func()
+	swoCallbacks *swoCallbacks
 
 	sysAPIL   net.Listener
 	sysAPISrv *grpc.Server
 	hSrv      *health.Server
 
+	requests   workgroup.Group
+	riverLogs  workgroup.Group
 	srv        *http.Server
 	smtpsrv    *smtpsrv.Server
 	smtpsrvL   net.Listener
@@ -223,7 +227,7 @@ func NewApp(ctx context.Context, c Config, pool *pgxpool.Pool) (*App, error) {
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		l2, err := listenTLS(ctx, c.TLSListenAddr, c.TLSConfig)
+		l2, err := listenTLS(ctx, c.TLSListenAddr, c.TLSConfig, nil)
 		if err != nil {
 			return nil, errors.Wrapf(err, "listen %s", c.TLSListenAddr)
 		}

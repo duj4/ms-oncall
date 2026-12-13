@@ -24,6 +24,14 @@ func cloneDefaultHTTPTransport() (*http.Transport, error) {
 	return nil, errors.New("http.DefaultTransport is not an *http.Transport")
 }
 
+// The middleware chain does not forward CloseIdleConnections.
+type clientTransport struct {
+	http.RoundTripper
+	base *http.Transport
+}
+
+func (c clientTransport) CloseIdleConnections() { c.base.CloseIdleConnections() }
+
 func newHTTPClient() (*http.Client, error) {
 	base, err := cloneDefaultHTTPTransport()
 	if err != nil {
@@ -37,5 +45,5 @@ func newHTTPClient() (*http.Client, error) {
 	}
 	transport = calllimiter.RoundTripper(transport)
 
-	return &http.Client{Transport: transport}, nil
+	return &http.Client{Transport: clientTransport{transport, base}}, nil
 }

@@ -1,35 +1,38 @@
 package smtpsrv
 
 import (
-	"context"
 	"fmt"
+	"log"
 	"log/slog"
-	"net"
 	"strings"
 	"time"
 
 	"github.com/emersion/go-smtp"
+	"github.com/target/goalert/internal/workgroup"
 )
 
 // SMTPLogger implements the smtp.Logger interface using the main app Logger.
 type SMTPLogger struct {
 	logger *slog.Logger
+	calls  *workgroup.Group
 }
 
 // Printf adheres to smtp.Server's Logger interface.
 func (l *SMTPLogger) Printf(format string, v ...interface{}) {
-	s := fmt.Sprintf(format, v...)
-	// TODO: Uses string compare to filter out errors caused by TCP health checks,
-	// remove once https://github.com/emersion/go-smtp/issues/236 has been fixed.
-	if strings.Contains(s, "read: connection reset by peer") {
-		return
-	}
-	l.logger.Error("SMTP error.", slog.String("error", s))
+	l.report(fmt.Sprintf(format, v...))
 }
 
 // Print adheres to smtp.Server's Logger interface.
 func (l *SMTPLogger) Println(v ...interface{}) {
-	s := fmt.Sprint(v...)
+	l.report(fmt.Sprint(v...))
+}
+
+func (l *SMTPLogger) report(s string) {
+	if !l.calls.Begin() {
+		log.Print("SMTP library reported an error after shutdown")
+		return
+	}
+	defer l.calls.Done()
 	// TODO: Uses string compare to filter out errors caused by TCP health checks,
 	// remove once https://github.com/emersion/go-smtp/issues/236 has been fixed.
 	if strings.Contains(s, "read: connection reset by peer") {
@@ -40,16 +43,20 @@ func (l *SMTPLogger) Println(v ...interface{}) {
 
 // Server implements an SMTP server that creates alerts.
 type Server struct {
+	lifetime
 	cfg Config
 	srv *smtp.Server
 }
 
 // NewServer creates a new Server.
 func NewServer(cfg Config) *Server {
+	if cfg.Logger == nil {
+		cfg.Logger = slog.Default()
+	}
 	s := &Server{cfg: cfg}
 
 	srv := smtp.NewServer(s)
-	srv.ErrorLog = &SMTPLogger{logger: cfg.Logger}
+	srv.ErrorLog = &SMTPLogger{logger: cfg.Logger, calls: &s.logs}
 	srv.Domain = cfg.Domain
 	srv.ReadTimeout = 10 * time.Second
 	srv.WriteTimeout = 10 * time.Second
@@ -72,13 +79,7 @@ func NewServer(cfg Config) *Server {
 	return s
 }
 
-var _ smtp.Backend = &Server{}
-
-// ServeSMTP starts the SMTP server on the given listener.
-func (s *Server) ServeSMTP(l net.Listener) error { return s.srv.Serve(l) }
-
 // NewSession implements the smtp.Backend interface.
-func (s *Server) NewSession(_ *smtp.Conn) (smtp.Session, error) { return &Session{cfg: s.cfg}, nil }
-
-// Shutdown gracefully shuts down the SMTP server.
-func (s *Server) Shutdown(ctx context.Context) error { return s.srv.Shutdown(ctx) }
+func (s *Server) NewSession(_ *smtp.Conn) (smtp.Session, error) {
+	return &Session{cfg: s.cfg, data: &s.data}, nil
+}

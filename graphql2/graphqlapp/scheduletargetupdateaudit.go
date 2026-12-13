@@ -137,7 +137,7 @@ func finishScheduleTargetUpdateAudit(ctx context.Context, db *sql.DB, conn *sql.
 	}
 	// Existing bounded failure writer, after the business connection's release
 	// barrier. A timeout never starts another writer or replays the Update.
-	persisted, failureReleased := recordDeleteAllFailureBatch(db, nil, nil, nil, nil, []sraudit.Event{e})
+	persisted, failureReleased := recordDeleteAllFailureBatch(ctx, db, nil, nil, nil, nil, []sraudit.Event{e})
 	if !persisted || !failureReleased {
 		scheduleTargetUpdateAuditFault(ctx, e, "persistence_unavailable", e.Outcome)
 		return fmt.Errorf("%w; schedule target update audit persistence unavailable", safe)

@@ -57,6 +57,7 @@ type Engine struct {
 	// serializes subsequent pause, resume, and shutdown callbacks.
 	runCtx            context.Context
 	riverCancel       context.CancelFunc
+	riverGeneration   context.Context
 	riverStopping     bool
 	markRiverStopping func()
 
@@ -510,6 +511,8 @@ func (p *Engine) stopRiver(ctx context.Context) error {
 		return err
 	}
 	p.riverCancel()
+	riverlife.Retire(p.riverGeneration)
+	p.riverGeneration = nil
 	p.riverCancel = nil
 	p.markRiverStopping = nil
 	p.riverStopping = false
@@ -532,6 +535,7 @@ func (p *Engine) startRiver(ctx context.Context) error {
 		return stderrors.Join(err, ctx.Err())
 	}
 
+	p.riverGeneration = riverCtx
 	p.riverCancel = cancel
 	p.markRiverStopping = markStopping
 	if err := ctx.Err(); err != nil {

@@ -59,8 +59,13 @@ func (app *App) _Run(ctx context.Context) error {
 	)
 	// Serve blocks independently of Run's context. On a canceled run or
 	// expired graceful shutdown, close this app's own HTTP connections.
-	stopHTTP := context.AfterFunc(ctx, func() { _ = app.srv.Close() })
-	defer stopHTTP()
+	closed := make(chan struct{})
+	stopHTTP := context.AfterFunc(ctx, func() { defer close(closed); _ = app.srv.Close() })
+	defer func() {
+		if !stopHTTP() {
+			<-closed
+		}
+	}()
 	err := app.srv.Serve(app.l)
 	switch {
 	case err == nil, errors.Is(err, http.ErrServerClosed):

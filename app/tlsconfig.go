@@ -55,7 +55,7 @@ func getTLSConfig(t tlsFlagPrefix) (*tls.Config, error) {
 }
 
 // listenTLS prepares the socket within the startup context.
-func listenTLS(ctx context.Context, addr string, cfg *tls.Config) (net.Listener, error) {
+func listenTLS(ctx context.Context, addr string, cfg *tls.Config, beforeTLS func(net.Listener) net.Listener) (net.Listener, error) {
 	if cfg == nil || (len(cfg.Certificates) == 0 && cfg.GetCertificate == nil && cfg.GetConfigForClient == nil) {
 		return nil, fmt.Errorf("TLS listener requires a certificate or configuration callback")
 	}
@@ -63,6 +63,9 @@ func listenTLS(ctx context.Context, addr string, cfg *tls.Config) (net.Listener,
 	l, err := lc.Listen(ctx, "tcp", addr)
 	if err != nil {
 		return nil, err
+	}
+	if beforeTLS != nil {
+		l = beforeTLS(l)
 	}
 	return tls.NewListener(l, cfg), nil
 }

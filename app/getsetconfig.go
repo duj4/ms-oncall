@@ -36,12 +36,6 @@ func getSetConfig(ctx context.Context, setCfg bool, data []byte) error {
 	}
 	defer db.Close()
 	ctx = permission.SystemContext(ctx, "SetConfig")
-	tx, err := db.BeginTx(ctx, nil)
-	if err != nil {
-		return errors.Wrap(err, "start transaction")
-	}
-	defer sqlutil.Rollback(ctx, "app: get/set config", tx)
-
 	storeCfg := config.StoreConfig{
 		DB:   db,
 		Keys: c.EncryptionKeys,
@@ -50,6 +44,13 @@ func getSetConfig(ctx context.Context, setCfg bool, data []byte) error {
 	if err != nil {
 		return errors.Wrap(err, "init config store")
 	}
+	defer func() { _ = s.Shutdown(context.WithoutCancel(ctx)) }()
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		return errors.Wrap(err, "start transaction")
+	}
+	defer sqlutil.Rollback(ctx, "app: get/set config", tx)
+
 	if setCfg {
 		id, err := s.SetConfigData(ctx, tx, data)
 		if err != nil {

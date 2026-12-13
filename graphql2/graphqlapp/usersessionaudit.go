@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"github.com/target/goalert/internal/workgroup"
 	"time"
 
 	"github.com/google/uuid"
@@ -92,7 +93,7 @@ func sessionObservation(e audit.Event, outcome, reason string) audit.Event {
 
 // The original business connection must have crossed its release barrier first.
 // One bounded worker retains its own observation connection through finalization.
-func recordSessionObservation(db *sql.DB, e audit.Event) (persisted, released bool) {
+func recordSessionObservation(parent context.Context, db *sql.DB, e audit.Event) (persisted, released bool) {
 	if db == nil || e.Validate() != nil {
 		return false, true
 	}
@@ -100,7 +101,7 @@ func recordSessionObservation(db *sql.DB, e audit.Event) (persisted, released bo
 	done := make(chan result, 1)
 	ctx, cancel := context.WithTimeout(context.Background(), serviceUpdateFinishTimeout)
 	defer cancel()
-	go func() {
+	workgroup.Go(parent, func() {
 		var conn *sql.Conn
 		var tx *sql.Tx
 		finalized := false
@@ -120,7 +121,7 @@ func recordSessionObservation(db *sql.DB, e audit.Event) (persisted, released bo
 		}
 		err, finalized = commitServiceUpdate(ctx, tx)
 		ok = err == nil
-	}()
+	})
 	select {
 	case r := <-done:
 		return r.persisted, r.released
@@ -161,7 +162,7 @@ func (a *Mutation) endOtherSessionsAudited(ctx context.Context) (ok bool, return
 			sessionAuditFault(ctx, e, "resource_release_unconfirmed")
 			return
 		}
-		if persisted, writerReleased := recordSessionObservation(a.DB, sessionObservation(e, outcome, reason)); !persisted || !writerReleased {
+		if persisted, writerReleased := recordSessionObservation(ctx, a.DB, sessionObservation(e, outcome, reason)); !persisted || !writerReleased {
 			sessionAuditFault(ctx, e, "observation_persistence_unconfirmed")
 		}
 	}()

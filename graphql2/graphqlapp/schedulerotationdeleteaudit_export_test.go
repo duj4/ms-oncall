@@ -49,7 +49,7 @@ func SD6FailureBatchForTest(db *sql.DB, schedules, rotations int) (bool, bool) {
 	}
 	a.groupsStarted = true
 	sv, cm, keys, eps := a.failureEvents("tx_failed", "write_failed")
-	return recordDeleteAllFailureBatch(db, sv, cm, keys, eps, a.srFailureEvents("tx_failed", "write_failed"))
+	return recordDeleteAllFailureBatch(a.plan.ctx, db, sv, cm, keys, eps, a.srFailureEvents("tx_failed", "write_failed"))
 }
 
 // SD6AggregateBudgetForTest stages two individually valid roots whose combined

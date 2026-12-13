@@ -4,7 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"reflect"
 	"sync"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -27,8 +29,13 @@ type Listener struct {
 	shutdown  bool
 	ready     bool
 	remaining int
+	reconcile bool
+	cleanup   <-chan struct{}
 	done      chan struct{}
 }
+
+var errConnectStopped = errors.New("listener stopped before connecting")
+var singleWrap = reflect.TypeOf(fmt.Errorf("%w", context.Canceled))
 
 // NewListener will create and initialize a Listener which will automatically reconnect and listen to the provided channels when running.
 func NewListener(p *pgxpool.Pool) *Listener {
@@ -39,15 +46,34 @@ func NewListener(p *pgxpool.Pool) *Listener {
 	}
 	l.l = &pgxlisten.Listener{
 		Connect: func(ctx context.Context) (*pgx.Conn, error) {
+			// pgxlisten closed the previous connection before retrying.
+			l.waitCleanup()
 			l.mx.Lock()
+			if ctx.Err() != nil || l.shutdown || l.paused {
+				l.mx.Unlock()
+				return nil, errConnectStopped
+			}
 			l.remaining = len(l.handlers)
 			l.mx.Unlock()
-			// The listener connection is exclusive and is never returned to the pool.
-			return pgx.ConnectConfig(ctx, p.Config().ConnConfig)
+			// Do not manufacture a multi-branch ConnectError by canceling
+			// a dial already admitted by this generation. Pause still joins it.
+			cfg := p.Config().ConnConfig
+			budget := cfg.ConnectTimeout
+			if budget <= 0 || budget > 10*time.Second {
+				budget = 10 * time.Second
+			}
+			dial, cancel := context.WithTimeout(context.WithoutCancel(ctx), budget)
+			defer cancel()
+			conn, err := pgx.ConnectConfig(dial, cfg)
+			if err == nil {
+				l.cleanup = conn.PgConn().CleanupDone()
+			}
+			return conn, err
 		},
 		LogError: func(ctx context.Context, err error) {
 			l.mx.Lock()
 			l.ready = false
+			l.reconcile = true
 			l.signalLocked()
 			current := l.listenCtx == ctx
 			l.mx.Unlock()
@@ -64,11 +90,26 @@ func NewListener(p *pgxpool.Pool) *Listener {
 	return l
 }
 
+// Only the Run goroutine touches cleanup. Close may return before pgx
+// completes asynchronous socket cleanup after an interrupted operation.
+func (l *Listener) waitCleanup() {
+	if l.cleanup != nil {
+		<-l.cleanup
+		l.cleanup = nil
+	}
+}
+
 func (l *Listener) canceledListen(ctx context.Context, err error) bool {
 	if ctx.Err() != context.Canceled || context.Cause(ctx) != context.Canceled {
 		return false
 	}
+	if reflect.TypeOf(err) != singleWrap {
+		return false
+	}
 	inner := errors.Unwrap(err)
+	if inner == errConnectStopped && err.Error() == "connect: "+inner.Error() {
+		return true
+	}
 	if inner == nil || (inner != context.Canceled && !CanceledBeforeSend(inner)) {
 		return false
 	}
@@ -104,6 +145,12 @@ func (h listenerHandler) HandleBacklog(ctx context.Context, _ string, _ *pgx.Con
 
 // Handle registers a channel before Run.
 func (l *Listener) Handle(channel string, fn func(context.Context, string) error) {
+	l.HandleWithBacklog(channel, fn, nil)
+}
+
+// HandleWithBacklog runs recoverMissed after LISTEN on resume or reconnect.
+// The initial configuration is read during startup, before Run.
+func (l *Listener) HandleWithBacklog(channel string, fn func(context.Context, string) error, recoverMissed func(context.Context) error) {
 	l.handlers[channel] = struct{}{}
 	l.l.Handle(channel, listenerHandler{
 		notify: func(ctx context.Context, n *pgconn.Notification, _ *pgx.Conn) error {
@@ -114,9 +161,29 @@ func (l *Listener) Handle(channel string, fn func(context.Context, string) error
 		},
 		registered: func(ctx context.Context) {
 			l.mx.Lock()
+			reconcile := l.reconcile
+			l.mx.Unlock()
+			if reconcile && recoverMissed != nil {
+				// Returning a backlog error to pgxlisten only logs it.
+				// Retry here so Start cannot publish stale readiness.
+				for ctx.Err() == nil {
+					err := recoverMissed(ctx)
+					if err == nil {
+						break
+					}
+					log.Log(ctx, fmt.Errorf("recover %s notifications: %w", channel, err))
+					select {
+					case <-ctx.Done():
+						return
+					case <-time.After(time.Second):
+					}
+				}
+			}
+			l.mx.Lock()
 			defer l.mx.Unlock()
 			l.remaining--
 			if l.remaining == 0 && ctx.Err() == nil && !l.paused {
+				l.reconcile = false
 				l.ready = true
 				l.signalLocked()
 			}
@@ -161,6 +228,7 @@ func (l *Listener) Run(ctx context.Context) {
 		l.mx.Unlock()
 
 		err := l.l.Listen(listenCtx)
+		l.waitCleanup()
 
 		l.mx.Lock()
 		l.listening = false
@@ -225,6 +293,7 @@ func (l *Listener) Stop(ctx context.Context) error {
 		return err
 	}
 	l.paused = true
+	l.reconcile = true
 	l.ready = false
 	l.cancel(nil)
 	for l.listening {

@@ -53,13 +53,15 @@ func (u *uiServices) MountEndpoints(a *baseservice.Archetype, l *slog.Logger, mu
 // Capture Started before Stop can reset the underlying service's channels.
 type uiService struct {
 	startstop.Service
+	run   context.Context
 	ready <-chan struct{}
 	done  chan struct{}
 	once  sync.Once
 }
 
 func (s *uiService) Start(ctx context.Context) error {
-	if err := s.Service.Start(ctx); err != nil {
+	s.run = riverlife.UIRun(ctx)
+	if err := s.Service.Start(s.run); err != nil {
 		s.Stop()
 		return err
 	}
@@ -72,6 +74,9 @@ func (s *uiService) Started() <-chan struct{} { return s.ready }
 func (s *uiService) Stop() {
 	s.once.Do(func() {
 		s.Service.Stop()
+		if s.run != nil {
+			riverlife.Retire(s.run)
+		}
 		close(s.done)
 	})
 }
@@ -87,7 +92,7 @@ func (u *uiServices) start(startup, run context.Context, start func(context.Cont
 	u.cancel = cancel
 	stop := context.AfterFunc(startup, cancel)
 	defer stop()
-	if err := start(riverlife.UIRun(ctx)); err != nil {
+	if err := start(ctx); err != nil {
 		// StartAll synchronously stops previously started services.
 		u.stop()
 		return err

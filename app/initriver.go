@@ -81,7 +81,7 @@ func (app *App) initRiver(ctx context.Context) error {
 
 	var err error
 	app.River, err = river.NewClient(riverlife.Driver{Driver: riverpgxv5.New(app.pgx)}, &river.Config{
-		Logger:  slog.New(riverlife.Handler{Handler: app.Logger.With("module", "river").Handler()}),
+		Logger:  slog.New(riverlife.Handler{Calls: &app.riverLogs, Handler: app.Logger.With("module", "river").Handler()}),
 		Workers: app.RiverWorkers,
 		Queues: map[string]river.QueueConfig{
 			river.QueueDefault: {MaxWorkers: 100},
@@ -115,7 +115,7 @@ func (app *App) initRiver(ctx context.Context) error {
 	opts := &riverui.HandlerOpts{
 		Prefix:    "/admin/riverui",
 		Endpoints: app.ui,
-		Logger:    slog.New(riverlife.Handler{Handler: app.Logger.With("module", "riverui").Handler()}),
+		Logger:    slog.New(riverlife.Handler{Calls: &app.riverLogs, Handler: app.Logger.With("module", "riverui").Handler()}),
 	}
 	app.RiverUI, err = riverui.NewHandler(opts)
 	if err != nil {

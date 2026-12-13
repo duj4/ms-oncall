@@ -237,6 +237,7 @@ func (a *App) Handler() http.Handler {
 	})
 	h.Use(apikey.Middleware{})
 	h.AroundOperations(func(ctx context.Context, next graphql.OperationHandler) graphql.ResponseHandler {
+		synchronousSelections(graphql.GetOperationContext(ctx))
 		if _, overBudget := directoryOperation(ctx); overBudget {
 			return graphql.OneShot(graphql.ErrorResponse(ctx, "on-call directory query exceeds the request budget"))
 		}
