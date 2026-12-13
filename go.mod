@@ -3,7 +3,7 @@ module github.com/target/goalert
 go 1.26.0
 
 // See third_party/go-smtp/README.md for the BDAT fixes on this release.
-replace github.com/emersion/go-smtp v0.24.0 => ./third_party/go-smtp
+replace github.com/emersion/go-smtp v0.25.1 => ./third_party/go-smtp
 
 replace github.com/imdario/mergo => github.com/imdario/mergo v0.3.16
 
@@ -13,7 +13,7 @@ require (
 	github.com/coreos/go-oidc/v3 v3.19.0
 	github.com/creack/pty/v2 v2.0.1
 	github.com/deckarep/golang-set/v2 v2.9.0
-	github.com/emersion/go-smtp v0.24.0
+	github.com/emersion/go-smtp v0.25.1
 	github.com/fatih/color v1.19.0
 	github.com/felixge/httpsnoop v1.1.0
 	github.com/golang-jwt/jwt/v5 v5.3.1

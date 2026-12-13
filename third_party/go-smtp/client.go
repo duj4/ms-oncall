@@ -34,7 +34,7 @@ type Client struct {
 	greetError error             // the error from the greeting
 	didHello   bool              // whether we've said HELO/EHLO/LHLO
 	helloError error             // the error from the hello
-	rcpts      []string          // recipients accumulated for the current session
+	rcpts      []string          // recipients accumulated for the current transaction
 
 	// Time to wait for command responses (this includes 3xx reply to DATA).
 	CommandTimeout time.Duration
@@ -380,7 +380,7 @@ func (c *Client) Auth(a sasl.Client) error {
 	} else if resp != nil {
 		resp64 = []byte{'='}
 	}
-	code, msg64, err := c.cmd(0, strings.TrimSpace(fmt.Sprintf("AUTH %s %s", mech, resp64)))
+	code, msg64, err := c.cmd(0, "%s", strings.TrimSpace(fmt.Sprintf("AUTH %s %s", mech, resp64)))
 	for err == nil {
 		var msg []byte
 		switch code {
@@ -409,7 +409,7 @@ func (c *Client) Auth(a sasl.Client) error {
 		}
 		resp64 = make([]byte, encoding.EncodedLen(len(resp)))
 		encoding.Encode(resp64, resp)
-		code, msg64, err = c.cmd(0, string(resp64))
+		code, msg64, err = c.cmd(0, "%s", string(resp64))
 	}
 	return err
 }
@@ -477,8 +477,14 @@ func (c *Client) Mail(from string, opts *MailOptions) error {
 		}
 		// We can safely discard parameter if server does not support AUTH.
 	}
-	_, _, err := c.cmd(250, "%s", sb.String())
-	return err
+	if _, _, err := c.cmd(250, "%s", sb.String()); err != nil {
+		return err
+	}
+
+	// A new transaction has started, forget the previous recipients.
+	c.rcpts = nil
+
+	return nil
 }
 
 // Rcpt issues a RCPT command to the server using the provided email address.
@@ -722,7 +728,11 @@ func (c *Client) Data() (*DataCommand, error) {
 func (c *Client) SendMail(from string, to []string, r io.Reader) error {
 	var err error
 
-	if err = c.Mail(from, nil); err != nil {
+	var opts *MailOptions
+	if !isASCII(from) || !allASCII(to) {
+		opts = &MailOptions{UTF8: true}
+	}
+	if err = c.Mail(from, opts); err != nil {
 		return err
 	}
 	for _, addr := range to {
@@ -958,4 +968,22 @@ func validateLine(line string) error {
 		return errors.New("smtp: a line must not contain CR or LF")
 	}
 	return nil
+}
+
+func isASCII(s string) bool {
+	for i := 0; i < len(s); i++ {
+		if s[i] > 127 {
+			return false
+		}
+	}
+	return true
+}
+
+func allASCII(ss []string) bool {
+	for _, s := range ss {
+		if !isASCII(s) {
+			return false
+		}
+	}
+	return true
 }

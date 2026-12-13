@@ -1,6 +1,7 @@
 package smoke
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -69,9 +70,11 @@ func checkSMTPDrain(t *testing.T, mode string) {
 	f := newKeyLifecycleFixture(t)
 	k := f.issue(t, "shutdown", "email", ",lifetimeDays:1")
 	p := &smtpProbe{requestBarrier: newRequestBarrier(), mode: mode}
+	var logs bytes.Buffer
 	o := newRequestOwner(t, f.h, p, func(c *app.Config, o *requestOwner) {
 		c.LegacyLogger.Logrus().AddHook(p)
 		if mode == "fault" {
+			c.LegacyLogger.SetOutput(io.MultiWriter(o, &logs))
 			o.expected = func(e *logrus.Entry) bool {
 				fault := p.fault.Load()
 				err, _ := e.Data["error"].(error)
@@ -133,6 +136,12 @@ func checkSMTPDrain(t *testing.T, mode string) {
 		o.joined(t, wait)
 		require.Zero(t, count())
 		require.False(t, p.elapsed.Load())
+		// Inspect the serialized error without echoing the log or the envelope.
+		if !bytes.Contains(logs.Bytes(), []byte("55P03")) ||
+			bytes.Contains(logs.Bytes(), []byte(k.Credential)) ||
+			bytes.Contains(logs.Bytes(), []byte("sender@example.test")) {
+			t.Fatal("expected a database error log without SMTP credentials or sender")
+		}
 		t.Log("RCPT 550 then real SQLSTATE 55P03 at ERROR, 451, persisted=0, logger and connection joined")
 		return
 	}
@@ -157,10 +166,12 @@ func checkSMTPDrain(t *testing.T, mode string) {
 	}
 	deadline := mode == "before" || mode == "after" || mode == "partial"
 	wait := o.stop(t, addr, deadline)
+	status := "client closed"
 	switch mode {
 	case "grace":
 		o.held(t)
 		require.NoError(t, w.Close())
+		status = "250"
 		require.NoError(t, client.Quit())
 	case "disconnect":
 		o.held(t)
@@ -171,9 +182,14 @@ func checkSMTPDrain(t *testing.T, mode string) {
 		require.NoError(t, c.SetReadDeadline(time.Now().Add(3*time.Second)))
 		_, err := client.Text.ReadLine()
 		require.ErrorIs(t, err, io.EOF)
-	default:
+		status = err.Error()
+	case "before", "after":
 		o.held(t)
-		require.Error(t, receiveBackground(t, final, 4*time.Second))
+		// net/smtp reads the final DATA response in Close. A timeout or
+		// an SMTP rejection does not prove the server closed the socket.
+		err := receiveBackground(t, final, 4*time.Second)
+		require.ErrorIs(t, err, io.EOF)
+		status = err.Error()
 		unblock()
 	}
 	o.joined(t, wait)
@@ -184,10 +200,6 @@ func checkSMTPDrain(t *testing.T, mode string) {
 	}
 	require.Equal(t, expected, count())
 	require.Equal(t, int32(expected), p.created.Load())
-	status := "disconnected without acknowledgment"
-	if mode == "grace" {
-		status = "250"
-	}
 	t.Logf("DATA mode=%s status=%s persisted=%d, connection and callback joined before release", mode, status, expected)
 }
 
