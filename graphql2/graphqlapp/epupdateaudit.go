@@ -137,7 +137,7 @@ func finishEPUpdateAudit(ctx context.Context, db *sql.DB, conn *sql.Conn, tx *sq
 	}
 	// Existing bounded failure writer, after the business connection's release
 	// barrier. A timeout never starts another writer or replays the Update.
-	persisted, failureReleased := recordDeleteAllFailureBatch(db, nil, nil, nil, []epaudit.Event{e})
+	persisted, failureReleased := recordDeleteAllFailureBatch(ctx, db, nil, nil, nil, []epaudit.Event{e})
 	if !persisted || !failureReleased {
 		epUpdateAuditFault(ctx, e, "persistence_unavailable", e.Outcome)
 		return fmt.Errorf("%w; escalation policy update audit persistence unavailable", safe)

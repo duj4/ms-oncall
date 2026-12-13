@@ -167,7 +167,7 @@ func TestSRFailureCapacity350(t *testing.T) {
 	a.groupsStarted = true
 	sv, cm, keys, eps := a.failureEvents("tx_failed", "write_failed")
 	sr := a.srFailureEvents("tx_failed", "write_failed")
-	persisted, released := recordDeleteAllFailureBatch(p.db, sv, cm, keys, eps, sr)
+	persisted, released := recordDeleteAllFailureBatch(t.Context(), p.db, sv, cm, keys, eps, sr)
 	require.True(t, persisted)
 	require.True(t, released)
 	require.Equal(t, 350, s.observations)
@@ -175,7 +175,7 @@ func TestSRFailureCapacity350(t *testing.T) {
 	for _, sizes := range [][6]int{{50, 100, 50, 50, 50, 51}, {50, 100, 50, 50, 51, 50}, {51, 100, 50, 50, 50, 49}, {0, 0, 0, 0, 0, 0}, {0, 0, 0, 0, -1, 1}} {
 		require.False(t, deleteAllFailureCapacity(sizes[0], sizes[1], sizes[2], sizes[3], sizes[4], sizes[5]))
 	}
-	persisted, released = recordDeleteAllFailureBatch(p.db, sv, cm, keys, eps, append(sr, sr[0]))
+	persisted, released = recordDeleteAllFailureBatch(t.Context(), p.db, sv, cm, keys, eps, append(sr, sr[0]))
 	require.False(t, persisted)
 	require.True(t, released)
 	require.Equal(t, 1, s.begins)

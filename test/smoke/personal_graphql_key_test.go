@@ -45,7 +45,12 @@ type personalResult struct {
 func newPersonalFixture(t *testing.T) personalFixture {
 	t.Helper()
 	harness.RequireDatabase(t)
-	f := personalFixture{globalOrganizationFixture(t), time.Now().UTC().Truncate(time.Minute)}
+	return personalWithClock(t, globalOrganizationFixture(t))
+}
+
+func personalWithClock(t *testing.T, fixture *s2Fixture) personalFixture {
+	t.Helper()
+	f := personalFixture{fixture, time.Now().UTC().Truncate(time.Minute)}
 	s2Exec(t, f.s2Fixture, `CREATE TABLE personal_key_test_clock (decision_at timestamptz NOT NULL)`)
 	s2Exec(t, f.s2Fixture, `INSERT INTO personal_key_test_clock VALUES ($1)`, f.now)
 	s2Exec(t, f.s2Fixture, `CREATE OR REPLACE FUNCTION public.personal_key_clock() RETURNS timestamptz

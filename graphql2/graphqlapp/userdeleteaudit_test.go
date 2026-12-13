@@ -126,7 +126,7 @@ func TestUserDeleteAuditFailurePreconnectAndFallback(t *testing.T) {
 			}
 		}
 		require.Len(t, events, 51)
-		persisted, released := recordDeleteAllFailureBatchWithUser(db, nil, events, nil, nil, nil, nil)
+		persisted, released := recordDeleteAllFailureBatchWithUser(t.Context(), db, nil, events, nil, nil, nil, nil)
 		require.False(t, persisted)
 		require.True(t, released)
 	}

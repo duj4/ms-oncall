@@ -2,6 +2,7 @@
 .PHONY:{{range $.ContainerArch}} container-goalert-{{.}} container-demo-{{.}}{{end}} container-goalert container-demo container-goalert-manifest container-demo-manifest
 
 BIN_DIR=bin
+GO_SMTP_LICENSE := third_party/go-smtp/LICENSE
 GO_DEPS := Makefile.binaries.mk $(shell find . -path ./web/src -prune -o -path ./vendor -prune -o -path ./.git -prune -o -type f -name "*.go" -print) go.sum
 GO_DEPS += migrate/history.json migrate/migrations/ migrate/migrations/*.sql web/index.html swo/*/*.sql
 GO_DEPS += graphql2/mapconfig.go graphql2/maplimit.go graphql2/generated.go graphql2/models_gen.go
@@ -106,9 +107,10 @@ $(BIN_DIR)/goalert-smoketest: $(GO_DEPS)
 
 {{range $bundle := $.Bundles}}
 {{range $build := $.Builds}}
-$(BIN_DIR)/build/{{$bundle.Name}}-{{$build.Name}}:{{range $name := $bundle.Binaries}} $(BIN_DIR)/{{$build.Name}}/{{$name}}{{$build.Ext}}{{end}}{{range $bundle.CopyDir}} {{.}}{{end}}
+$(BIN_DIR)/build/{{$bundle.Name}}-{{$build.Name}}:{{range $name := $bundle.Binaries}} $(BIN_DIR)/{{$build.Name}}/{{$name}}{{$build.Ext}}{{end}}{{range $bundle.CopyDir}} {{.}}{{end}} $(GO_SMTP_LICENSE)
 	rm -rf $@
-	mkdir -p $@/{{$bundle.DirName}}/bin/
+	mkdir -p $@/{{$bundle.DirName}}/bin/ $@/{{$bundle.DirName}}/licenses/go-smtp/
+	cp $(GO_SMTP_LICENSE) $@/{{$bundle.DirName}}/licenses/go-smtp/
 	cp {{range $name := $bundle.Binaries}} $(BIN_DIR)/{{$build.Name}}/{{$name}}{{$build.Ext}}{{end}} $@/{{$bundle.DirName}}/bin/
 	{{- if $bundle.CopyDir}}
 	cp -r {{range $bundle.CopyDir}} {{.}}/.{{end}} $@/{{$bundle.DirName}}/

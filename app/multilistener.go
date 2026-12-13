@@ -70,7 +70,7 @@ func (ml *multiListener) Accept() (net.Conn, error) {
 	case err := <-ml.errCh:
 		return nil, err
 	case <-ml.closeCh:
-		return nil, errors.New("listener is closed")
+		return nil, net.ErrClosed
 	}
 }
 

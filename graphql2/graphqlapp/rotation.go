@@ -200,17 +200,20 @@ func (r *Rotation) Users(ctx context.Context, rot *rotation.Rotation) ([]user.Us
 		}(i)
 	}
 
+	// A sibling may still register a loader batch after an early error.
+	// Join them all before the request starts closing the loaders.
+	var first error
 	for range userIDs {
-		select {
-		case <-ctx.Done():
-			return nil, ctx.Err()
-		case err := <-errCh:
-			if err != nil {
-				return nil, err
-			}
+		if err := <-errCh; first == nil {
+			first = err
 		}
 	}
-
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if first != nil {
+		return nil, first
+	}
 	return users, nil
 }
 

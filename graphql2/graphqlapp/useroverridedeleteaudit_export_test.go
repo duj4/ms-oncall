@@ -69,5 +69,5 @@ func SD8FailureBatchForTest(db *sql.DB, schedules, rotations, overrides, users i
 	}
 	a.groupsStarted = true
 	sv, cm, keys, eps := a.failureEvents("tx_failed", "write_failed")
-	return recordDeleteAllFailureBatchWithUser(db, sv, cm, keys, eps, a.uoFailureEvents("tx_failed", "write_failed"), a.userFailureEvents("tx_failed", "write_failed"), a.srFailureEvents("tx_failed", "write_failed"))
+	return recordDeleteAllFailureBatchWithUser(a.plan.ctx, db, sv, cm, keys, eps, a.uoFailureEvents("tx_failed", "write_failed"), a.userFailureEvents("tx_failed", "write_failed"), a.srFailureEvents("tx_failed", "write_failed"))
 }

@@ -4,6 +4,7 @@
 .PHONY: container-goalert-amd64 container-demo-amd64 container-goalert-arm container-demo-arm container-goalert-arm64 container-demo-arm64 container-goalert container-demo container-goalert-manifest container-demo-manifest
 
 BIN_DIR=bin
+GO_SMTP_LICENSE := third_party/go-smtp/LICENSE
 GO_DEPS := Makefile.binaries.mk $(shell find . -path ./web/src -prune -o -path ./vendor -prune -o -path ./.git -prune -o -type f -name "*.go" -print) go.sum
 GO_DEPS += migrate/history.json migrate/migrations/ migrate/migrations/*.sql web/index.html swo/*/*.sql
 GO_DEPS += graphql2/mapconfig.go graphql2/maplimit.go graphql2/generated.go graphql2/models_gen.go
@@ -164,9 +165,10 @@ $(BIN_DIR)/goalert-smoketest: $(GO_DEPS)
 
 
 
-$(BIN_DIR)/build/goalert-darwin-amd64: $(BIN_DIR)/darwin-amd64/goalert
+$(BIN_DIR)/build/goalert-darwin-amd64: $(BIN_DIR)/darwin-amd64/goalert $(GO_SMTP_LICENSE)
 	rm -rf $@
-	mkdir -p $@/goalert/bin/
+	mkdir -p $@/goalert/bin/ $@/goalert/licenses/go-smtp/
+	cp $(GO_SMTP_LICENSE) $@/goalert/licenses/go-smtp/
 	cp  $(BIN_DIR)/darwin-amd64/goalert $@/goalert/bin/
 	touch $@
 
@@ -177,9 +179,10 @@ $(BIN_DIR)/goalert-darwin-amd64.zip: $(BIN_DIR)/build/goalert-darwin-amd64
 	rm -f $@
 	cd $(BIN_DIR)/build/goalert-darwin-amd64 && zip -r $(abspath $@) .
 
-$(BIN_DIR)/build/goalert-linux-amd64: $(BIN_DIR)/linux-amd64/goalert
+$(BIN_DIR)/build/goalert-linux-amd64: $(BIN_DIR)/linux-amd64/goalert $(GO_SMTP_LICENSE)
 	rm -rf $@
-	mkdir -p $@/goalert/bin/
+	mkdir -p $@/goalert/bin/ $@/goalert/licenses/go-smtp/
+	cp $(GO_SMTP_LICENSE) $@/goalert/licenses/go-smtp/
 	cp  $(BIN_DIR)/linux-amd64/goalert $@/goalert/bin/
 	touch $@
 
@@ -190,9 +193,10 @@ $(BIN_DIR)/goalert-linux-amd64.zip: $(BIN_DIR)/build/goalert-linux-amd64
 	rm -f $@
 	cd $(BIN_DIR)/build/goalert-linux-amd64 && zip -r $(abspath $@) .
 
-$(BIN_DIR)/build/goalert-linux-arm: $(BIN_DIR)/linux-arm/goalert
+$(BIN_DIR)/build/goalert-linux-arm: $(BIN_DIR)/linux-arm/goalert $(GO_SMTP_LICENSE)
 	rm -rf $@
-	mkdir -p $@/goalert/bin/
+	mkdir -p $@/goalert/bin/ $@/goalert/licenses/go-smtp/
+	cp $(GO_SMTP_LICENSE) $@/goalert/licenses/go-smtp/
 	cp  $(BIN_DIR)/linux-arm/goalert $@/goalert/bin/
 	touch $@
 
@@ -203,9 +207,10 @@ $(BIN_DIR)/goalert-linux-arm.zip: $(BIN_DIR)/build/goalert-linux-arm
 	rm -f $@
 	cd $(BIN_DIR)/build/goalert-linux-arm && zip -r $(abspath $@) .
 
-$(BIN_DIR)/build/goalert-linux-arm64: $(BIN_DIR)/linux-arm64/goalert
+$(BIN_DIR)/build/goalert-linux-arm64: $(BIN_DIR)/linux-arm64/goalert $(GO_SMTP_LICENSE)
 	rm -rf $@
-	mkdir -p $@/goalert/bin/
+	mkdir -p $@/goalert/bin/ $@/goalert/licenses/go-smtp/
+	cp $(GO_SMTP_LICENSE) $@/goalert/licenses/go-smtp/
 	cp  $(BIN_DIR)/linux-arm64/goalert $@/goalert/bin/
 	touch $@
 
@@ -216,9 +221,10 @@ $(BIN_DIR)/goalert-linux-arm64.zip: $(BIN_DIR)/build/goalert-linux-arm64
 	rm -f $@
 	cd $(BIN_DIR)/build/goalert-linux-arm64 && zip -r $(abspath $@) .
 
-$(BIN_DIR)/build/goalert-windows-amd64: $(BIN_DIR)/windows-amd64/goalert.exe
+$(BIN_DIR)/build/goalert-windows-amd64: $(BIN_DIR)/windows-amd64/goalert.exe $(GO_SMTP_LICENSE)
 	rm -rf $@
-	mkdir -p $@/goalert/bin/
+	mkdir -p $@/goalert/bin/ $@/goalert/licenses/go-smtp/
+	cp $(GO_SMTP_LICENSE) $@/goalert/licenses/go-smtp/
 	cp  $(BIN_DIR)/windows-amd64/goalert.exe $@/goalert/bin/
 	touch $@
 

@@ -29,6 +29,11 @@ func TestSession_Mail(t *testing.T) {
 
 	err = sess.Mail("test@localhost", nil)
 	assert.NoError(t, err)
+	assert.ErrorContains(t, sess.Mail("next@localhost", nil), "503")
+	assert.Equal(t, "<test@localhost>", sess.from)
+	sess.Reset()
+	assert.NoError(t, sess.Mail("next@localhost", nil))
+	assert.Equal(t, "<next@localhost>", sess.from)
 }
 
 func TestSession_Rcpt(t *testing.T) {
@@ -59,15 +64,14 @@ func TestSession_Rcpt(t *testing.T) {
 
 	err = sess.Rcpt("00000000-0000-0000-0000-000000000000+dedup-value@localhost", nil)
 	assert.NoError(t, err)
-	assert.Contains(t, sess.authCtx, authCtx)
-	assert.Equal(t, "dedup-value", sess.dedup)
+	assert.Equal(t, []acceptedRecipient{{authCtx: authCtx, dedup: "dedup-value"}}, sess.recipients)
 
 	errFailed := errors.New("failed")
 	sess.cfg.AuthorizeFunc = func(ctx context.Context, id string) (context.Context, error) {
 		return sess.cfg.BackgroundContext(), errFailed
 	}
 
-	sess.authCtx = nil
+	sess.Reset()
 	err = sess.Rcpt("00000000-0000-0000-0000-000000000000+dedup-value@localhost", nil)
 	assert.ErrorContains(t, err, "local error")
 }
@@ -77,9 +81,8 @@ func TestSession_Data(t *testing.T) {
 	err := sess.Data(bytes.NewReader(nil))
 	assert.ErrorContains(t, err, "RCPT TO")
 
-	sess.authCtx = []context.Context{permission.ServiceContext(context.Background(), "svc")}
+	sess.recipients = []acceptedRecipient{{authCtx: permission.ServiceContext(context.Background(), "svc"), dedup: "dedup-value"}}
 	sess.from = "test@localhost"
-	sess.dedup = "dedup-value"
 
 	var createdAlert bool
 	sess.cfg.CreateAlertFunc = func(ctx context.Context, a *alert.Alert) error {

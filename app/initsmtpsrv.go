@@ -18,6 +18,7 @@ func (app *App) initSMTPServer(ctx context.Context) error {
 	}
 
 	cfg := smtpsrv.Config{
+		ShuttingDown:      app.requests.Stopped,
 		Domain:            app.cfg.EmailIntegrationDomain,
 		AllowedDomains:    parseAllowedDomains(app.cfg.SMTPAdditionalDomains, app.cfg.EmailIntegrationDomain),
 		TLSConfig:         app.cfg.TLSConfigSMTP,
@@ -54,7 +55,7 @@ func (app *App) initSMTPServer(ctx context.Context) error {
 	}
 
 	if app.cfg.SMTPListenAddrTLS != "" {
-		l, err := listenTLS(ctx, app.cfg.SMTPListenAddrTLS, cfg.TLSConfig)
+		l, err := listenTLS(ctx, app.cfg.SMTPListenAddrTLS, cfg.TLSConfig, app.smtpsrv.BeforeTLS)
 		if err != nil {
 			return err
 		}

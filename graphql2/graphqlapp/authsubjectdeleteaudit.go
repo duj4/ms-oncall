@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"github.com/target/goalert/internal/workgroup"
 	"sync/atomic"
 	"time"
 
@@ -167,7 +168,7 @@ func authSubjectDeleteFault(ctx context.Context, e audit.Event, fault, outcome s
 
 // The single writer retains ownership after a bounded caller timeout. No
 // second writer is started; release is independently observed after Commit.
-func recordAuthSubjectFailure(db *sql.DB, e audit.Event) (persisted, released bool) {
+func recordAuthSubjectFailure(parent context.Context, db *sql.DB, e audit.Event) (persisted, released bool) {
 	if db == nil {
 		return false, true
 	}
@@ -175,7 +176,7 @@ func recordAuthSubjectFailure(db *sql.DB, e audit.Event) (persisted, released bo
 	done := make(chan result, 1)
 	ctx, cancel := context.WithTimeout(context.Background(), serviceUpdateFinishTimeout)
 	defer cancel()
-	go func() {
+	workgroup.Go(parent, func() {
 		var conn *sql.Conn
 		var tx *sql.Tx
 		finalized := false
@@ -195,7 +196,7 @@ func recordAuthSubjectFailure(db *sql.DB, e audit.Event) (persisted, released bo
 		}
 		err, finalized = commitServiceUpdate(ctx, tx)
 		ok = err == nil
-	}()
+	})
 	select {
 	case r := <-done:
 		return r.persisted, r.released
@@ -253,7 +254,7 @@ func (a *Mutation) deleteAuthSubjectAudited(ctx context.Context, input user.Auth
 		e.Reason = reason
 		e.OccurredAt = time.Now().UTC().Truncate(time.Microsecond)
 		e.RecordedAt = e.OccurredAt
-		persisted, writerReleased := recordAuthSubjectFailure(a.DB, e)
+		persisted, writerReleased := recordAuthSubjectFailure(ctx, a.DB, e)
 		if !persisted || !writerReleased {
 			authSubjectDeleteFault(ctx, e, "failure_audit_persistence_unavailable", outcome)
 		}

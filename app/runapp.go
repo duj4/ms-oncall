@@ -25,33 +25,33 @@ func (app *App) RunWithStartupContext(ctx, startupCtx context.Context) error {
 }
 
 func (app *App) _Run(ctx context.Context) error {
-	err := app.RiverUI.Start(ctx)
-	if err != nil {
-		app.Logger.ErrorContext(ctx, "Failed to start River UI.", slog.Any("error", err))
-	}
+	defer app.ui.stop()
 
-	go app.events.Run(ctx)
+	// Shutdown may win immediately after the Manager publishes startup.
+	app.serveOnce.Do(func() {
+		app.serving.Go(func() { app.events.Run(ctx) })
 
-	if app.sysAPISrv != nil {
-		app.Logger.InfoContext(ctx, "System API server started.",
-			slog.String("address", app.sysAPIL.Addr().String()))
+		if app.sysAPISrv != nil {
+			app.Logger.InfoContext(ctx, "System API server started.",
+				slog.String("address", app.sysAPIL.Addr().String()))
 
-		go func() {
-			if err := app.sysAPISrv.Serve(app.sysAPIL); err != nil {
-				app.Logger.ErrorContext(ctx, "Failed to serve system API.", slog.Any("error", err))
-			}
-		}()
-	}
+			app.serving.Go(func() {
+				if err := app.sysAPISrv.Serve(app.sysAPIL); err != nil {
+					app.Logger.ErrorContext(ctx, "Failed to serve system API.", slog.Any("error", err))
+				}
+			})
+		}
 
-	if app.smtpsrv != nil {
-		app.Logger.InfoContext(ctx, "SMTP server started.",
-			slog.String("address", app.smtpsrvL.Addr().String()))
-		go func() {
-			if err := app.smtpsrv.ServeSMTP(app.smtpsrvL); err != nil {
-				app.Logger.ErrorContext(ctx, "Failed to serve SMTP.", slog.Any("error", err))
-			}
-		}()
-	}
+		if app.smtpsrv != nil {
+			app.Logger.InfoContext(ctx, "SMTP server started.",
+				slog.String("address", app.smtpsrvL.Addr().String()))
+			app.serving.Go(func() {
+				if err := app.smtpsrv.ServeSMTP(app.smtpsrvL); err != nil {
+					app.Logger.ErrorContext(ctx, "Failed to serve SMTP.", slog.Any("error", err))
+				}
+			})
+		}
+	})
 
 	app.Logger.InfoContext(ctx, "Listening.",
 		slog.String("address", app.l.Addr().String()),
@@ -59,9 +59,14 @@ func (app *App) _Run(ctx context.Context) error {
 	)
 	// Serve blocks independently of Run's context. On a canceled run or
 	// expired graceful shutdown, close this app's own HTTP connections.
-	stopHTTP := context.AfterFunc(ctx, func() { _ = app.srv.Close() })
-	defer stopHTTP()
-	err = app.srv.Serve(app.l)
+	closed := make(chan struct{})
+	stopHTTP := context.AfterFunc(ctx, func() { defer close(closed); _ = app.srv.Close() })
+	defer func() {
+		if !stopHTTP() {
+			<-closed
+		}
+	}()
+	err := app.srv.Serve(app.l)
 	switch {
 	case err == nil, errors.Is(err, http.ErrServerClosed):
 	case errors.Is(err, net.ErrClosed) && app.mgr.Status() == lifecycle.StatusShutdown:
