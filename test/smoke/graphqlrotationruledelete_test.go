@@ -373,11 +373,11 @@ func TestRotationRuleDeleteConcurrentFences(t *testing.T) {
 	// Independent signed sessions reach the real DB instead of a session limiter.
 	second := serviceDeleteF1SecondRequest(t, ctx, h, &requests, lc1Delete(h, "rotation-a"))
 	var secondPID int
-	require.Eventually(t, func() bool {
+	requireLockObservation(t, ctx, "second signed-session DeleteAll must actually wait on the first transaction", func(ctx context.Context) (bool, error) {
 		err := observer.QueryRow(ctx, `SELECT coalesce(max(pid),0) FROM pg_stat_activity
 			WHERE datname=current_database() AND $1=ANY(pg_blocking_pids(pid)) AND pid<>$2`, deletePID, int(inserter.PgConn().PID())).Scan(&secondPID)
-		return err == nil && secondPID != 0
-	}, 5*time.Second, 10*time.Millisecond, "second signed-session DeleteAll must actually wait on the first transaction")
+		return secondPID != 0, err
+	})
 	require.NoError(t, gate.Rollback(ctx))
 	result := <-request
 	rotationRuleDeleteResult(t, result, false)

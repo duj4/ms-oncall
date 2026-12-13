@@ -37,9 +37,9 @@ type keyLifecycleFixture struct {
 	start time.Time
 }
 
-func newKeyLifecycleFixture(t *testing.T) keyLifecycleFixture {
+func newKeyLifecycleFixture(t *testing.T, before ...beforeEnginePause) keyLifecycleFixture {
 	t.Helper()
-	h := integrationKeyOrganizationHarness(t)
+	h := integrationKeyOrganizationHarness(t, before...)
 	ikSetAuthority(t, h, "ORG_ADMIN", false)
 	f := keyLifecycleFixture{h: h, start: time.Now().UTC().Truncate(time.Minute)}
 	db := h.App().DB()
@@ -112,7 +112,7 @@ func (f keyLifecycleFixture) expectAlert(t *testing.T, summary string, count int
 }
 
 func TestServiceIntegrationKeyLifecycleHTTP(t *testing.T) {
-	f := newKeyLifecycleFixture(t)
+	f := newKeyLifecycleFixture(t, waitForInitialScan)
 	const generic = "/api/v2/generic/incoming"
 	a := f.issue(t, "Lifecycle original", "generic", "")
 	b := f.issue(t, "Lifecycle replacement", "generic", ",lifetimeDays:180")
@@ -239,6 +239,10 @@ func TestServiceIntegrationKeyLifecycleHTTP(t *testing.T) {
 	ikSetAuthority(t, f.h, "ORG_MEMBER", false)
 	ikRequireDenied(t, f.h, fmt.Sprintf(`{integrationKey(id:%q){lifecycle{%s}}}`, a.ID, keyLifecycleFields))
 	ikRequireDenied(t, f.h, fmt.Sprintf(`mutation {revokeIntegrationKey(id:%q)}`, b.ID))
+	t.Run("audit_after_denial", func(t *testing.T) {
+		require.Equal(t, int64(1), sd8Scalar(t, f.h, "SELECT count(*) FROM product_audit_events WHERE operation='integration_key.revoke' AND outcome='committed' AND target_id=$1", old.ID))
+		require.Zero(t, sd8Scalar(t, f.h, "SELECT count(*) FROM product_audit_events WHERE operation='integration_key.revoke' AND outcome='committed' AND target_id=$1", b.ID))
+	})
 }
 
 func TestServiceIntegrationKeyLifecycleSMTP(t *testing.T) {

@@ -305,3 +305,11 @@ func (s *Server) RegisterVoiceCallback(number, url string) error {
 	s.callbacks["VOICE:"+number] = url
 	return nil
 }
+
+// Recorded returns the total number of accepted messages and calls, even
+// when shutdown prevented handoff to a receiver on the unbuffered channel.
+func (s *Server) Recorded() (messages, calls int) {
+	s.mx.RLock()
+	defer s.mx.RUnlock()
+	return len(s.messages), len(s.calls)
+}

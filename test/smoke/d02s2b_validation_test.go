@@ -10,9 +10,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"net"
 	"net/http"
-	"net/url"
 	"os"
 	"strings"
 	"testing"
@@ -85,35 +83,29 @@ func s2New(t *testing.T) *s2Fixture {
 	return s2NewWithFlags(t, nil)
 }
 
-func s2NewWithFlags(t *testing.T, flags expflag.FlagSet) *s2Fixture {
+func s2NewWithFlags(t *testing.T, flags expflag.FlagSet, before ...beforeEnginePause) *s2Fixture {
 	t.Helper()
-	return s2WithStart(t, flags, (*harness.Harness).StartWithAppCfgHook)
+	return s2WithStart(t, flags, (*harness.Harness).StartWithAppCfgHook, before...)
 }
 
-func s2WithStart(t *testing.T, flags expflag.FlagSet, start func(*harness.Harness, func(*app.Config))) *s2Fixture {
+func s2WithStart(t *testing.T, flags expflag.FlagSet, start func(*harness.Harness, func(*app.Config)), before ...beforeEnginePause) *s2Fixture {
 	t.Helper()
-	var endpoint string
-	t.Cleanup(func() {
-		if endpoint == "" {
-			return
-		}
-		u, e := url.Parse(endpoint)
-		require.NoError(t, e)
-		c, dialErr := net.DialTimeout("tcp", u.Host, 500*time.Millisecond)
-		if c != nil {
-			c.Close()
-		}
-		s2Save(t, "HTTP-cleanup", map[string]any{"test_pid": os.Getpid(), "url": endpoint, "listener_closed_after_harness_cleanup": dialErr != nil})
-		assert.Error(t, dialErr, "task HTTP listener must be closed before PG cleanup")
-	})
 	h := harness.NewStoppedHarnessWithFlags(t, "", nil, "", flags)
 	testKey := make([]byte, 32)
 	_, e := rand.Read(testKey)
 	require.NoError(t, e)
 	start(h, func(c *app.Config) { c.EncryptionKeys = keyring.Keys{testKey, nil} })
-	endpoint = h.URL()
+	shutdowns := h.TrackHTTPShutdown()
+	t.Cleanup(func() {
+		results := shutdowns()
+		assert.NotEmpty(t, results)
+		for i, result := range results {
+			s2Save(t, "HTTP-cleanup", map[string]any{"test_pid": os.Getpid(), "url": result.URL, "generation": i + 1, "listener_closed_after_harness_cleanup": result.Closed})
+			assert.True(t, result.Closed, "task HTTP listener must be closed before PG cleanup")
+		}
+	})
 	t.Cleanup(h.Close)
-	pauseStepOrganizationEngine(t, h)
+	pauseStepOrganizationEngine(t, h, before...)
 	h.IgnoreErrorsWith("sql: no rows in result set")
 	f := &s2Fixture{h: h, tokens: map[string]string{}, sessions: map[string]string{}}
 	for _, org := range []string{"a", "b"} {

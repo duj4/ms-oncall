@@ -150,7 +150,16 @@ func (tw *twilioAssertionAPI) WaitAndAssert(t *testing.T) {
 		// don't wait if test has already failed
 		return
 	}
-	ctx, finish := context.WithTimeout(context.Background(), 2*twilioActionTimeout)
+	tw.waitAndAssert(t, nil)
+}
+
+func (tw *twilioAssertionAPI) waitAndAssert(t *testing.T, refresh <-chan struct{}) {
+	t.Helper()
+	budget := 2 * twilioActionTimeout
+	if refresh != nil {
+		budget += 15 * time.Second
+	}
+	ctx, finish := context.WithTimeout(context.Background(), budget)
 	defer finish()
 	tw.mx.Lock()
 	defer tw.mx.Unlock()
@@ -171,6 +180,8 @@ func (tw *twilioAssertionAPI) WaitAndAssert(t *testing.T) {
 
 	trigger := tw.triggerTimeout(ctx)
 	defer tw.stopTrigger(t, trigger)
+	triggerDone := trigger.done
+	var refreshed <-chan struct{}
 waitLoop:
 	for {
 		if ctx.Err() != nil {
@@ -192,8 +203,16 @@ waitLoop:
 				continue
 			}
 			t.Fatal("got unexpected voice call (details withheld)")
-		case <-trigger.done:
+		case <-triggerDone:
 			requireDBNoError(t, trigger.err, "advance Twilio notification cycle")
+			if refresh != nil {
+				triggerDone = nil
+				refreshed = refresh
+				continue
+			}
+			break waitLoop
+		case <-refreshed:
+			t.Log("RiverUI refresh completed after notification cycles")
 			break waitLoop
 		}
 	}

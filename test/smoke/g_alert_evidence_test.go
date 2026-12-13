@@ -3,20 +3,25 @@ package smoke
 import (
 	"bytes"
 	"context"
+	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
+	"github.com/target/goalert/app"
 	"github.com/target/goalert/auth"
 	"github.com/target/goalert/graphql2"
 	"github.com/target/goalert/notification"
 	"github.com/target/goalert/notification/twilio"
 	"github.com/target/goalert/test/smoke/harness"
+	"github.com/target/goalert/util/log"
 	"golang.org/x/sync/errgroup"
 )
 
@@ -465,7 +470,16 @@ func TestGAlertBusinessBrowser(t *testing.T) {
 	}
 	cfg := f.h.Config()
 	cfg.Maintenance.AlertCleanupDays = 1
-	f.h.RestartGoAlertWithConfig(cfg)
+	var projectedDenials atomic.Int32
+	f.h.RestartGoAlertWithAppCfgHook(func(c *app.Config) {
+		c.InitialConfig = &cfg
+		c.LegacyLogger.AddErrorMapper(func(ctx context.Context, err error) context.Context {
+			if errors.Is(err, sql.ErrNoRows) && log.ContextFields(ctx)["DiagnosticPolicy"] == "graphql_closed_projection" {
+				projectedDenials.Add(1)
+			}
+			return ctx
+		})
+	})
 	require.Eventually(t, func() bool {
 		return s2Scalar(t, f.s2Fixture, `SELECT count(*)::text FROM alerts WHERE id = $1`, fixture.Removed) == "0"
 	}, 15*time.Second, 100*time.Millisecond)
@@ -484,7 +498,12 @@ func TestGAlertBusinessBrowser(t *testing.T) {
 	require.NoError(t, err)
 	cmd := exec.CommandContext(t.Context(), "node", "testdata/g-alert-browser.ts")
 	cmd.Stdin = bytes.NewReader(input)
+	// The member deliberately submits a foreign alert in the batch feedback
+	// mutation. Expect exactly one projected rejection in this generation.
+	rejected := f.h.ExpectBackendError(sql.ErrNoRows.Error())
 	output, err := cmd.CombinedOutput()
 	t.Log(string(output))
 	require.NoError(t, err)
+	rejected()
+	require.EqualValues(t, 1, projectedDenials.Load())
 }

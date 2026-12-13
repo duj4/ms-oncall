@@ -32,7 +32,7 @@ func TestWatchBackendLogsExpectedStringAndStructuredErrors(t *testing.T) {
 			default:
 				t.Fatal("log watcher did not signal completion")
 			}
-			if h.shouldIgnoreBackendError(substring) {
+			if h.shouldIgnoreBackendError(backendEvent{phase: h.eventPhase(), level: "error", id: h.sequence.Add(1)}, substring) {
 				t.Fatal("stream expectation was not single-use")
 			}
 		})
@@ -43,12 +43,12 @@ func TestExpectBackendErrorIsSingleUse(t *testing.T) {
 	h := &Harness{t: t}
 	wait := h.ExpectBackendError("sql: no rows in result set")
 
-	if !h.shouldIgnoreBackendError("query failed: sql: no rows in result set") {
+	if !h.shouldIgnoreBackendError(backendEvent{phase: h.eventPhase(), level: "error", id: h.sequence.Add(1)}, "query failed: sql: no rows in result set") {
 		t.Fatal("expected first matching backend error to be ignored")
 	}
 	wait()
 
-	if h.shouldIgnoreBackendError("later failure: sql: no rows in result set") {
+	if h.shouldIgnoreBackendError(backendEvent{phase: h.eventPhase(), level: "error", id: h.sequence.Add(1)}, "later failure: sql: no rows in result set") {
 		t.Fatal("expected later matching backend error to retain normal error sensitivity")
 	}
 }

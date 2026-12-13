@@ -35,8 +35,35 @@ the existing suites and their required subtests. Use `-suite harness` for
 synthetic Harness coverage and `-suite rotation-temporary-schedule` for those
 business cases. The additional suites `legacy-app`, `executioncontext`,
 `organization`, `rotation-manager`, `status-manager`, `graphql-audit`, and
-`schedule-target-native` name the admitted historical fixture tests. Their
-variable-name subtests must report a successful terminal result.
+`schedule-target-native` name the admitted historical fixture tests. Variable subtests outside
+Smoke and Migration must finish successfully. This check cannot establish
+completeness of unnamed branches in those other packages.
+
+Use `-suite usersessioncompat -run all` for the signed session compatibility
+package, or select a single case such as `-run TestUserSessionCompatUIContract`.
+Both this suite and `harness` own their entire package. The Runner compares
+the complete top-level listing to the manifest even for a single selection.
+Other suites compare the selected top-level names. Discovery uses the same
+race setting as execution and runs without PostgreSQL settings. The exact
+subtests of fixed suites are checked during execution, including when the
+same test is selected through package discovery. The finite matrices in
+`scenarios.go`, `cases_smoke.go`, `cases_migration.go` and `witnesses.go` cover signed authority, organization and contact ownership,
+key and session lifecycles, deletion and transaction outcomes, notification
+response, and concurrency. Each dimension describes a real subtest level.
+A literal slash in a label introduces no implicit parent. Extend the manifest
+alongside changes to these test tables. Keep required assertions inside
+the named cases. A terminal event alone cannot prove the internal contents
+of an assertion. Smoke and Migration reject unregistered descendants,
+including under newly discovered roots. The migration campaign requires
+Down and Up for every embedded migration after `om-history`. Private
+execution removes `SKIP_TO`. The enabled-mode Calendar and Labels fixtures
+remain disabled. Their skips are recorded as failures of private coverage.
+
+The privacy, pagination, delete-header and final expiry checks emit
+`pgtest.checked` attributes after specific assertions. Missing, duplicated
+or inconsistent observations invalidate a passing event stream. Review the
+expected values with changes to the underlying fixtures. This provides
+evidence for the named checks only.
 
 Use `legacy-migration` for older tests in `./migrate` and `legacy-smoke` for
 additional tests in `./test/smoke`. Both require exact top-level names or an
@@ -55,7 +82,115 @@ command fail. Go JSON events and diagnostics are forwarded to standard output
 and error respectively after the command is reaped, with a bounded
 forwarding window.
 
+### Interpreting results
+
+`test_events` records selected cases and admitted descendants. A case with no
+start event is `NOT RUN`, including a required child blocked by parent setup.
+A started case without a terminal event is `INCOMPLETE`. The Go `skip` event
+alone produces `SKIP`. All three fail the private run. `top_level` and
+`subtests` count these results separately. Unexpected names are reported
+separately and fail the run. Check the original events to distinguish a
+failed assertion from a parent propagating a child failure.
+
+`execution` covers the selection, process result and Go events. `cleanup`
+covers Runner resources, including the database inventory. Application and
+fixture cleanup failures are Go test failures even when the Runner successfully
+removes the private cluster. Require a zero Runner exit **and** a new receipt
+with `status: PASS`. Keep failed attempts separate from reruns.
+
+### Full package comparison
+
+Ordinary Go can pass a parent while every database subtest skips. The
+comparison covers the complete `legacy-smoke` and `legacy-migration`
+inventories together. Smaller runs still use the individual receipt gate.
+Build one Runner with the command above. Use a new private directory outside
+the checkout. Keep the checkout, embeds, Go toolchain and executable frozen
+through comparison. Run this from the Core root.
+
+```sh
+runner="$task_root/pgtest"
+dir="$task_root/comparison"
+mkdir -m 700 "$dir"
+capture_run() {
+  name=$1
+  shift
+  code=0
+  "$@" >"$dir/$name.log" 2>"$task_root/$name.stderr" || code=$?
+  printf '%s\n' "$code" >"$dir/$name.exit"
+  return "$code"
+}
+capture_run ordinary "$runner" -ordinary -timeout 20m -coverage "$dir"
+```
+
+The ordinary command discovers both packages and runs
+`go test -json -count=1 ./...` without private database settings.
+Require success and preserve the new `plan.json` and its digest. Partition
+each sorted list in `.Tests` into disjoint batches. Use a unique simple
+filename stem per batch. For example, for one such batch:
+
+```sh
+capture_run "$batch" "$runner" -coverage "$dir" -suite "$suite" \
+  -run "$selection" -timeout 20m -receipt "$dir/$batch.json" \
+  -pg-bin "$pg_bin" -mailpit "$mailpit"
+```
+
+Preserve failures and continue the other planned batches. Keep retries
+separate. Store only the plan, paired logs and exit files, private
+receipts and their pre-execution `.instance` admission records in this directory. Protect the original process evidence. Use
+approved output redaction when capturing logs. Preserve every event and
+its Time, Package, Test, Action, Key and Value exactly. The comparison ignores Output
+payloads and elapsed durations. Never merge stderr into these JSON streams.
+
+```sh
+"$runner" -compare -coverage "$dir" >"$task_root/comparison.json" &&
+  jq -sr -f devtools/pgtest/coverage.jq "$task_root/comparison.json"
+```
+
+The Go command repeats package discovery and rebuilds the Runner. It checks
+the original Git HEAD and tree, tracked and new files, local Go inputs
+including recursive embeds, run identity, versions, expected commands, exit
+codes, full selection, event digests, lifecycle replay, receipt consistency
+and cleanup. An identical checkout with a single clean commit on top of the
+recorded parent is also eligible for replay. Clusters, markers, work paths
+and socket paths must be distinct across batches. Independent batches can
+overlap. Keep the actual outer command, live instance checks, timestamps
+and exit records separately. The verifier checks the recorded time windows
+and rejects duplicate, extra or missing batches. The trust
+boundary is a locally controlled run and unmodified evidence. Digests
+detect mismatches and do not authenticate an author. Verify the reviewed
+patch and built Runner separately. A successful comparison may include
+failed or skipped tests. Inspect every result column and the original
+receipts. Only the Go verifier produces a checked comparison. The jq
+formatter displays one such document and has no execution authority.
+`PASS_WITH_SKIPS` counts all ordinary skipped descendants once.
+
+The Harness captures an event number, lifecycle phase, compiled call site,
+context status and bounded error category at emission. It projects the
+original slog source before conversion. A text-only upstream error cannot
+establish typed cancellation. The existing pipe consumer writes diagnostics.
+The reader consumes each error ID once, checking the generation, level,
+phase and serialized record. Expectations apply to later emissions in the
+same generation and phase. A malformed stream, an undelivered error or
+a missing expectation at drain fails validation. The two
+key fixtures explicitly keep notification checks active through a successful
+RiverUI job count refresh after the normal quiet period. This signal depends
+on the pinned RiverUI debug event. A missing event times out the check.
+Both fixtures wait for the first startup scan before pausing. The expiry
+test checks each resumed generation and reconciles every delivery job,
+including the two reminders removed by deletion and retention. After the
+last producer exits it checks the original jobs and reminder identities in
+one snapshot, all consumed mail and any remaining mock provider activity.
+
 ## Connection and cleanup
+
+Harness shutdown budgets report failures while retaining ownership until
+the actual callbacks exit. `StopProducers` completes the live checks, joins
+trigger requests, application shutdown and Run, closes mock HTTP and
+workers, and drains the log. `Close` then releases the observation resources,
+pools and database. Both the package timeout and the Runner process group
+limit unrecoverable stalls. Unverified process exit or inherited pipe
+ownership prevents the Runner from taking a final inventory or stopping
+the private server. Treat retained resources as requiring investigation.
 
 The runner creates a unique directory under the configured `TMPDIR` and starts
 one PostgreSQL cluster using a mode-0700 socket directory and peer

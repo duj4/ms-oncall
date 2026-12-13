@@ -9,6 +9,8 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"strings"
+	"syscall"
 	"time"
 
 	"github.com/target/goalert/devtools/pgtest"
@@ -29,11 +31,6 @@ var defaultCleanupBudget = cleanupBudget{
 type cleanupStep struct {
 	name string
 	run  func(context.Context) error
-}
-
-type pendingCleanup struct {
-	name   string
-	result <-chan error
 }
 
 var (
@@ -88,33 +85,15 @@ func (h *Harness) cleanupPhase(budget time.Duration, steps ...cleanupStep) bool 
 	return ok
 }
 
+// A budget limits success, not ownership. A stuck producer is ultimately
+// bounded by the package timeout and the Runner's supervised process group.
+// Never let a late callback race the next phase or a database drop.
 func (h *Harness) cleanupTimedOut(name string, result <-chan error) {
 	h.t.Helper()
-	h.pendingCleanup = append(h.pendingCleanup, pendingCleanup{name, result})
 	h.t.Errorf("%s: TIMED OUT / STILL ACTIVE / NOT VERIFIED", name)
-}
-
-// Observe outstanding work again before returning. A late return is useful
-// evidence, but cannot change the original failed timeout into success.
-func (h *Harness) reportPendingCleanup() {
-	h.t.Helper()
-	for _, pending := range h.pendingCleanup {
-		select {
-		case err := <-pending.result:
-			h.t.Logf("%s: returned after its cleanup deadline", pending.name)
-			h.reportCleanup(pending.name, err)
-		default:
-			h.t.Logf("%s: STILL ACTIVE / NOT VERIFIED at cleanup return", pending.name)
-		}
-	}
-	if h.logDrainPending {
-		select {
-		case <-h.logsDone:
-			h.t.Log("drain backend logs: returned after its cleanup deadline")
-		default:
-			h.t.Log("drain backend logs: STILL ACTIVE / NOT VERIFIED at cleanup return")
-		}
-	}
+	err := <-result
+	h.t.Logf("%s: returned after its cleanup deadline", name)
+	h.reportCleanup(name, err)
 }
 
 func awaitCleanup(ctx context.Context, result <-chan error) (error, bool) {
@@ -159,43 +138,95 @@ func (h *Harness) reportCleanup(name string, err error) bool {
 	return false
 }
 
-func (h *Harness) closeResources() {
-	h.t.Helper()
-	h.closeOnce.Do(func() {
-		h.started = false
-		budget := h.closeBudget
-		if budget == (cleanupBudget{}) {
-			budget = defaultCleanupBudget
-		}
-		defer h.endBackendDiagnostics()
-		defer h.reportPendingCleanup()
-		// DROP gets a fresh independent budget after every applicable phase.
-		drop := h.dropDatabase
-		if h.keepDatabase {
-			drop = nil
-		}
-		defer h.cleanupPhase(budget.drop, cleanupStep{"drop database", drop})
+func (h *Harness) budget() cleanupBudget {
+	if h.closeBudget == (cleanupBudget{}) {
+		return defaultCleanupBudget
+	}
+	return h.closeBudget
+}
 
+// StopProducers runs the live notification checks once, then joins every
+// producer. Mailpit, the recorded mock results and the fixture database
+// remain available for read-only assertions until Close.
+func (h *Harness) StopProducers() {
+	h.t.Helper()
+	defer h.stopProducers()
+	h.checkNotifications()
+}
+
+func (h *Harness) stopProducers() {
+	h.stopOnce.Do(func() {
+		budget := h.budget()
+		h.cleanupPhase(budget.resources, cleanupStep{"join engine trigger requests", h.triggerCloser()})
 		h.stopBackend(budget.application)
-		if h.cancelWork != nil {
-			h.cancelWork()
-		}
+		h.started = false
+		h.phase.Store(releasing)
 		if h.cancelTwilioHTTP != nil {
 			h.cancelTwilioHTTP()
 		}
 		h.cleanupPhase(budget.resources,
 			cleanupStep{"close Twilio HTTP server", serverCloser(h.twS)},
 			cleanupStep{"stop Twilio workers", h.twilioCloser()},
-			cleanupStep{"stop Mailpit", h.mailpitCloser()},
-			cleanupStep{"close pgmocktime pool", h.pgTimeCloser()},
-			cleanupStep{"close application pool", h.poolCloser()},
-			cleanupStep{"join engine trigger requests", h.triggerCloser()},
 		)
 		h.closeBackendLogs(budget.logs)
+		h.endBackendDiagnostics()
 	})
 }
 
+func (h *Harness) closeResources() {
+	h.t.Helper()
+	h.closeOnce.Do(func() {
+		h.stopProducers()
+		budget := h.budget()
+		if h.cancelWork != nil {
+			h.cancelWork()
+		}
+		h.cleanupPhase(budget.resources,
+			cleanupStep{"stop Mailpit", h.mailpitCloser()},
+			cleanupStep{"close pgmocktime pool", h.pgTimeCloser()},
+			cleanupStep{"close application pool", h.poolCloser()},
+		)
+		drop := h.dropDatabase
+		if h.keepDatabase {
+			drop = nil
+		}
+		h.cleanupPhase(budget.drop, cleanupStep{"drop database", drop})
+	})
+}
+
+// HTTPShutdown records the loopback probe for one stopped generation.
+type HTTPShutdown struct {
+	URL    string
+	Closed bool
+}
+
+// TrackHTTPShutdown enables a probe after each Run exits, before a restart
+// can reuse the port. Call once on first startup and read after Close.
+func (h *Harness) TrackHTTPShutdown() func() []HTTPShutdown {
+	h.httpShutdown = []HTTPShutdown{}
+	return func() []HTTPShutdown {
+		if uint64(len(h.httpShutdown)) != h.generation.Load() {
+			h.t.Error("missing HTTP shutdown observation")
+		}
+		return h.httpShutdown
+	}
+}
+
+func httpListenerClosed(endpoint string) bool {
+	address, ok := strings.CutPrefix(endpoint, "http://")
+	host, _, err := net.SplitHostPort(address)
+	if !ok || err != nil || !net.ParseIP(host).IsLoopback() {
+		return false
+	}
+	c, err := net.DialTimeout("tcp", address, 500*time.Millisecond)
+	if c != nil {
+		_ = c.Close()
+	}
+	return errors.Is(err, syscall.ECONNREFUSED)
+}
+
 func (h *Harness) stopBackend(budget time.Duration) bool {
+	h.phase.Store(stopping)
 	h.t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), budget)
 	defer cancel()
@@ -222,16 +253,53 @@ func (h *Harness) stopBackend(budget time.Duration) bool {
 	if h.cancelBackend != nil {
 		h.cancelBackend()
 	}
+	// A caller can time out or Run can return on cancellation before
+	// application shutdown is complete. Neither transfers ownership.
+	if h.backend != nil {
+		select {
+		case <-h.backend.ShutdownDone():
+		case <-ctx.Done():
+			stopped = false
+			h.t.Error("application shutdown still active at deadline")
+			<-h.backend.ShutdownDone()
+		}
+		if !stopped {
+			h.reportCleanup("final backend shutdown result", h.backend.Shutdown(context.Background()))
+		}
+	}
 	if h.backendDone == nil {
 		h.t.Log("wait for backend to exit: NOT APPLICABLE")
 		return stopped
 	}
 	h.t.Log("wait for backend to exit: ATTEMPTED")
 	if err, returned := awaitCleanup(ctx, h.backendDone); returned {
-		return h.reportCleanup("wait for backend to exit", err) && stopped
+		stopped = h.reportCleanup("wait for backend to exit", err) && stopped
+	} else {
+		h.cleanupTimedOut("wait for backend to exit", h.backendDone)
+		stopped = false
 	}
-	h.cleanupTimedOut("wait for backend to exit", h.backendDone)
-	return false
+	// An error may have been sent just before the Run wrapper exited.
+	<-h.backendDone
+	if h.httpShutdown != nil && h.backend != nil {
+		endpoint := h.backend.URL()
+		closed := httpListenerClosed(endpoint)
+		h.httpShutdown = append(h.httpShutdown, HTTPShutdown{URL: endpoint, Closed: closed})
+		if !closed {
+			h.t.Error("task HTTP listener closure not verified before PG cleanup")
+			stopped = false
+		}
+	}
+	if h.checkThroughRefresh && h.started && h.backend != nil {
+		select {
+		case <-h.backend.River.Stopped():
+		case <-ctx.Done():
+			h.t.Error("River workers still running after backend exit")
+			stopped = false
+			<-h.backend.River.Stopped()
+		}
+		h.t.Log("final River generation stopped")
+	}
+	return stopped
 }
 
 func (h *Harness) closeBackendLogs(budget time.Duration) {
@@ -250,8 +318,8 @@ func (h *Harness) closeBackendLogs(budget time.Duration) {
 			return nil
 		}
 	}
-	// Give the writer and reader one shared budget. The reader end of the
-	// real pipe is closed on a timeout to unblock a stuck producer.
+	// Give the writer and reader one shared budget. Keep the reader
+	// alive until the last write and the final evidence check have returned.
 	if closeWriter == nil {
 		h.t.Log("close backend log writer: NOT APPLICABLE")
 	} else {
@@ -274,13 +342,19 @@ func (h *Harness) closeBackendLogs(budget time.Duration) {
 	h.t.Log("drain backend logs: ATTEMPTED")
 	select {
 	case <-h.logsDone:
-		h.t.Log("drain backend logs: COMPLETED")
 	case <-ctx.Done():
-		if h.backendLogReader != nil {
-			_ = h.backendLogReader.Close()
-		}
-		h.logDrainPending = true
 		h.t.Error("timed out draining backend logs; TIMED OUT / STILL ACTIVE / NOT VERIFIED")
+		<-h.logsDone
+	}
+	h.t.Log("drain backend logs: COMPLETED")
+	h.backendEvents.Range(func(_, _ any) bool {
+		h.t.Error("undelivered backend error at log drain")
+		return false
+	})
+	h.mx.Lock()
+	defer h.mx.Unlock()
+	if len(h.expectedBackendErrors) != 0 {
+		h.t.Error("expected backend error missing at log drain")
 	}
 }
 

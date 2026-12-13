@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"regexp"
 	"slices"
 	"strings"
@@ -17,9 +18,15 @@ import (
 
 type suiteSpec struct {
 	target           string
+	parents          map[string]string
 	tests            map[string][]string
 	variableSubtests bool
 	listTests        bool
+	wholePackage     bool
+}
+
+func (s suiteSpec) allowsDynamicChildren(_ string) bool {
+	return s.variableSubtests && !s.listTests
 }
 
 // Each entry specifies a reviewed top-level test and its exact subtests.
@@ -28,14 +35,14 @@ var suites = map[string]suiteSpec{
 	"personal-key-expiry": {target: "./test/smoke", tests: map[string][]string{
 		"TestPersonalKeyExpiryMigration":        nil,
 		"TestPersonalKeyExpiryDelivery":         nil,
-		"TestPersonalKeyExpiryAdmissionChanges": nil,
+		"TestPersonalKeyExpiryAdmissionChanges": {"delivery_ledger", "final_delivery"},
 		"TestPersonalKeyExpiryRetries":          nil,
 	}},
 	"personal-graphql-api-key": {target: "./test/smoke", tests: map[string][]string{
 		"TestPersonalGraphQLKeyMigration":   nil,
-		"TestPersonalGraphQLKeyLifecycle":   nil,
-		"TestPersonalGraphQLKeyAuthority":   nil,
-		"TestPersonalGraphQLKeyCompetition": nil,
+		"TestPersonalGraphQLKeyLifecycle":   {"credential_boundary"},
+		"TestPersonalGraphQLKeyAuthority":   {"revoke_audit"},
+		"TestPersonalGraphQLKeyCompetition": {"concurrent_revoke"},
 	}},
 	"smoke": {target: "./test/smoke", tests: map[string][]string{
 		"TestAlertMetadata":                          nil,
@@ -127,7 +134,7 @@ var suites = map[string]suiteSpec{
 	}},
 	"service-integration-key-lifecycle": {target: "./test/smoke", tests: map[string][]string{
 		"TestServiceIntegrationKeyMigration":                   nil,
-		"TestServiceIntegrationKeyLifecycleHTTP":               nil,
+		"TestServiceIntegrationKeyLifecycleHTTP":               {"audit_after_denial"},
 		"TestServiceIntegrationKeyLifecycleSMTP":               nil,
 		"TestIntegrationKeyDeleteAuditHTTPIdentity":            {"org_admin", "platform_admin", "multiple_orgs", "default_pa"},
 		"TestUniversalIntegrationKeyRetired":                   nil,
@@ -139,11 +146,29 @@ var suites = map[string]suiteSpec{
 		"TestServiceIntegrationKeyExpiryMigration":  nil,
 		"TestServiceIntegrationKeyExpiryDelivery":   nil,
 		"TestSMTPLifecycleOrdinaryACK":              nil,
-		"TestServiceIntegrationKeyLifecycleHTTP":    nil,
+		"TestServiceIntegrationKeyLifecycleHTTP":    {"audit_after_denial"},
 		"TestIntegrationKeyDeleteAuditHTTPIdentity": {"org_admin", "platform_admin", "multiple_orgs", "default_pa"},
 	}},
-	"harness": {target: "./test/smoke/harness", tests: map[string][]string{
+	"usersessioncompat": {target: "./test/usersessioncompat", wholePackage: true, tests: map[string][]string{
+		"TestUserSessionCompatAuditFailureAtomicity": {"header", "detail", "commit", "end_other"},
+		"TestUserSessionCompatAuthorityFailClosed":   nil,
+		"TestUserSessionCompatMixedAndMalformed": {
+			"user", "service", "escalationPolicy", "schedule", "rotation", "contactMethod",
+			"notificationRule", "integrationKey", "userOverride", "calendarSubscription", "heartbeatMonitor",
+			"malformed-id", "empty-id", "null-id", "missing-variable", "null-selector", "missing-type",
+			"unsupported", "unknown-mixed",
+		},
+		"TestUserSessionCompatNonCredentialIdentityAndDiagnostics": nil,
+		"TestUserSessionCompatSignedAuthorityMatrix": {
+			"om_om", "oa_oa", "pam_b", "paa_om", "pd0_b", "pd0_pd0", "om_b", "oa_b", "ba_om", "od_b",
+			"om_batch_duplicates_missing", "pam_batch_duplicates_missing",
+		},
+		"TestUserSessionCompatUIContract": nil,
+	}},
+	"harness": {target: "./test/smoke/harness", wholePackage: true, tests: map[string][]string{
 		"TestBackendLogDrainAfterMalformedInput": nil,
+		"TestBackendObserver":                    {"producer", "slog", "concurrent"},
+		"TestObserverReconciliation":             {"matched", "reordered", "duplicate", "missing", "unknown", "missing-id", "unregistered", "level", "association", "phase", "generation", "queued", "late", "undelivered", "later-hook", "single", "joined", "wrapped-join", "multi-wrap", "ignore-join", "slog-join", "graphql-single", "graphql-multi", "pg-pair", "pg-extra", "pg-code", "pg-text", "pg-operation", "pg-ordinary"},
 		"TestDBCredentialDiagnostics": {
 			"PostgreSQL_SQLSTATE",
 			"URL_without_credentials",
@@ -207,6 +232,7 @@ var suites = map[string]suiteSpec{
 			"watch-invalid-code",
 			"watch-invalid-entry",
 			"watch-invalid-json",
+			"watch-observer",
 			"watch-sql",
 			"watch-structured",
 			"watch-unknown",
@@ -259,6 +285,7 @@ var suites = map[string]suiteSpec{
 			"graphql-transport",
 			"mailpit-no-headers",
 			"mailpit-stalled-body",
+			"sink-evidence",
 			"smtp-error",
 			"twilio-sms",
 			"twilio-sms-error",
@@ -293,6 +320,21 @@ var suites = map[string]suiteSpec{
 }
 
 var exactTestName = regexp.MustCompile("^Test[A-Za-z0-9_]+$")
+
+// A suite owning a package must also detect new, unregistered top-level
+// tests. Other manifests intentionally select only a subset of a package.
+func (spec suiteSpec) listing(pattern string, expected []string) (string, []string) {
+	if spec.wholePackage {
+		return "^Test", slices.Sorted(maps.Keys(spec.tests))
+	}
+	var names []string
+	for _, name := range expected {
+		if !strings.Contains(name, "/") {
+			names = append(names, name)
+		}
+	}
+	return pattern, names
+}
 
 func resolveSelection(suite, selection string) (target, pattern string, expected []string, err error) {
 	spec, ok := suites[suite]
@@ -339,9 +381,12 @@ func resolveSelection(suite, selection string) (target, pattern string, expected
 }
 
 type testEvent struct {
+	Time    string
 	Action  string
 	Package string
 	Test    string
+	Key     string `json:",omitempty"`
+	Value   string `json:",omitempty"`
 }
 
 // Decode the fields that affect the result before acting on any of them.
@@ -354,7 +399,7 @@ func decodeTestEvent(raw []byte) (testEvent, bool) {
 		return testEvent{}, false
 	}
 
-	var action, pkg, test *string
+	var action, pkg, test, timestamp, attrKey, value *string
 	for decoder.More() {
 		token, err := decoder.Token()
 		key, ok := token.(string)
@@ -366,10 +411,16 @@ func decodeTestEvent(raw []byte) (testEvent, bool) {
 		// including Unicode characters that fold to ASCII.
 		var field **string
 		switch {
+		case strings.EqualFold(key, "Time"):
+			field = &timestamp
 		case strings.EqualFold(key, "Action"):
 			field = &action
 		case strings.EqualFold(key, "Package"):
 			field = &pkg
+		case strings.EqualFold(key, "Key"):
+			field = &attrKey
+		case strings.EqualFold(key, "Value"):
+			field = &value
 		case strings.EqualFold(key, "Test"):
 			field = &test
 		default:
@@ -394,8 +445,19 @@ func decodeTestEvent(raw []byte) (testEvent, bool) {
 		return testEvent{}, false
 	}
 	event := testEvent{Action: *action, Package: *pkg}
+	if timestamp != nil {
+		event.Time = *timestamp
+	}
 	if test != nil {
 		event.Test = *test
+	}
+	if event.Action == "attr" {
+		if attrKey == nil || value == nil {
+			return testEvent{}, false
+		}
+		event.Key, event.Value = *attrKey, *value
+	} else if attrKey != nil || value != nil {
+		return testEvent{}, false
 	}
 	return event, true
 }
@@ -410,9 +472,35 @@ const (
 	testCompleted
 )
 
+func (s suiteSpec) parent(name string) string {
+	if parent := s.parents[name]; parent != "" {
+		return parent
+	}
+	top, _, child := strings.Cut(name, "/")
+	if child {
+		return top
+	}
+	return ""
+}
+
 func parseTestResults(raw []byte, packageName string, report *receipt) error {
+	return parsePackage(raw, packageName, report, false)
+}
+
+// Ordinary Go has no database grant. It may skip whole subtrees. Share
+// the event state machine but never claim private coverage from that run.
+func parsePackage(raw []byte, packageName string, report *receipt, ordinary bool) error {
+	spec := suites[report.Suite]
 	states := make(map[string]testState, len(report.ExpectedTests))
+	// A parent may pause once all of its parallel children have paused.
+	// It must resume before they do and outlive even its paused children.
+	active, unfinished := make(map[string]int), make(map[string]int)
+	// First CONT proves the parent returned from its test function. The
+	// parent can no longer call Run or Parallel. Already paused siblings
+	// may still resume in any order.
+	released := make(map[string]bool)
 	extra := make(map[string]bool)
+	seenAttr := make(map[string]bool)
 	started := false
 	var failures []string
 	add := func(problem string) {
@@ -432,6 +520,9 @@ func parseTestResults(raw []byte, packageName string, report *receipt) error {
 			add(fmt.Sprintf("event after package result at line %d", line))
 			continue
 		}
+		if !started && event.Action != "start" {
+			add(fmt.Sprintf("event before package start at line %d", line))
+		}
 		if event.Test == "" {
 			switch event.Action {
 			case "start":
@@ -447,14 +538,13 @@ func parseTestResults(raw []byte, packageName string, report *receipt) error {
 			}
 			continue
 		}
-		if !started {
-			add(fmt.Sprintf("test event before package start at line %d", line))
-		}
+
 		_, expected := report.TestEvents[event.Test]
-		if !expected && suites[report.Suite].variableSubtests && event.Action == "run" {
+		if !expected && event.Action == "run" {
 			top, _, descendant := strings.Cut(event.Test, "/")
 			_, selected := report.TestEvents[top]
-			if descendant && selected && (states[top] == testRunning || states[top] == testResumed) {
+			if ordinary && (report.Suite == "" || !descendant || spec.parents[event.Test] != "" || slices.Contains(spec.tests[top], strings.TrimPrefix(event.Test, top+"/"))) || descendant && selected && spec.allowsDynamicChildren(top) &&
+				(states[top] == testRunning || states[top] == testResumed) {
 				report.TestEvents[event.Test] = "NOT RUN"
 				expected = true
 			}
@@ -476,31 +566,67 @@ func parseTestResults(raw []byte, packageName string, report *receipt) error {
 			continue
 		}
 		state := states[event.Test]
+		parent := spec.parent(event.Test)
+		if event.Action != "output" && parent != "" && states[parent] != testRunning && states[parent] != testResumed {
+			add(fmt.Sprintf("subtest outside active selection at line %d", line))
+		}
 		switch event.Action {
 		case "run":
+			if released[parent] {
+				add(fmt.Sprintf("test started after parent returned at line %d", line))
+			}
 			if state != testNotStarted {
 				add(fmt.Sprintf("duplicate test start at line %d", line))
 				continue
 			}
+			if top, child, nested := strings.Cut(event.Test, "/"); nested && (top == "" || child == "") {
+				add(fmt.Sprintf("malformed subtest at line %d", line))
+			}
+			active[parent]++
+			unfinished[parent]++
 			states[event.Test] = testRunning
+			report.TestEvents[event.Test] = "INCOMPLETE"
+		case "attr":
+			if state != testRunning && state != testResumed || seenAttr[event.Test] || event.Key != "pgtest.checked" || event.Value == "" || event.Value != expectedObservation(event.Test) {
+				add(fmt.Sprintf("unexpected test observation at line %d", line))
+			}
+			seenAttr[event.Test] = true
 		case "pause":
-			if state != testRunning {
+			if state != testRunning || active[event.Test] != 0 || released[event.Test] {
 				add(fmt.Sprintf("unexpected test pause at line %d", line))
 				continue
 			}
+			active[parent]--
 			states[event.Test] = testPaused
 		case "cont":
 			if state != testPaused {
 				add(fmt.Sprintf("unexpected test resume at line %d", line))
 				continue
 			}
+			// Outside registered suites ordinary Go only identifies the
+			// top-level ancestor, not necessarily the immediate parent.
+			if parent == "" || report.Suite != "" {
+				if !released[parent] && active[parent] != 0 {
+					add(fmt.Sprintf("parallel child resumed before siblings paused or finished at line %d", line))
+				}
+				released[parent] = true
+			}
 			// Go permits a single t.Parallel call for each test.
+			active[parent]++
 			states[event.Test] = testResumed
 		case "pass", "fail", "skip":
 			if state != testRunning && state != testResumed {
 				add(fmt.Sprintf("unexpected test completion at line %d", line))
 				continue
 			}
+			if unfinished[event.Test] != 0 {
+				add(fmt.Sprintf("test completed before its children at line %d", line))
+			}
+			if event.Action == "pass" && expectedObservation(event.Test) != "" && !seenAttr[event.Test] {
+				add("missing test observation: " + event.Test)
+			}
+			active[parent]--
+			unfinished[parent]--
 			states[event.Test] = testCompleted
 			report.TestEvents[event.Test] = strings.ToUpper(event.Action)
 		case "output":
@@ -511,6 +637,31 @@ func parseTestResults(raw []byte, packageName string, report *receipt) error {
 	}
 	if scanner.Err() != nil || len(raw) == 0 || raw[len(raw)-1] != '\n' {
 		add("incomplete test output")
+	}
+	if !started || report.PackageResult == "NOT RUN" {
+		add("missing package boundary")
+	}
+	for name, result := range report.TestEvents {
+		parent := spec.parent(name)
+		if result == "INCOMPLETE" || (result == "NOT RUN" && (parent == "" || report.TestEvents[parent] == "PASS")) ||
+			(result == "FAIL" && (report.PackageResult != "FAIL" || parent != "" && report.TestEvents[parent] != "FAIL")) {
+			report.invalidStream = true
+		}
+	}
+	report.invalidStream = report.invalidStream || len(failures) != 0
+	if ordinary {
+		for top, children := range spec.tests {
+			for _, child := range children {
+				name := top + "/" + child
+				if report.TestEvents[spec.parent(name)] == "PASS" && report.TestEvents[name] == "" {
+					return errors.New("ordinary test omitted a required branch")
+				}
+			}
+		}
+		if report.invalidStream || report.PackageResult == "FAIL" || report.PackageResult == "SKIP" && len(report.TestEvents) > 0 {
+			return errors.New("invalid or failed ordinary package")
+		}
+		return nil
 	}
 	if !started || report.PackageResult != "PASS" {
 		add("package did not report PASS")

@@ -42,10 +42,10 @@ type personalResult struct {
 	cacheControl   string
 }
 
-func newPersonalFixture(t *testing.T) personalFixture {
+func newPersonalFixture(t *testing.T, before ...beforeEnginePause) personalFixture {
 	t.Helper()
 	harness.RequireDatabase(t)
-	return personalWithClock(t, globalOrganizationFixture(t))
+	return personalWithClock(t, globalOrganizationFixtureWithFlags(t, nil, before...))
 }
 
 func personalWithClock(t *testing.T, fixture *s2Fixture) personalFixture {
@@ -198,9 +198,13 @@ func TestPersonalGraphQLKeyLifecycle(t *testing.T) {
 	personalCall(t, f, "/api/graphql", original.Token, `{user{id}}`, nil, func(req *http.Request) {
 		req.AddCookie(&http.Cookie{Name: "ui_preferences", Value: "synthetic"})
 	}).requireOK(t, "user")
-	require.Equal(t, http.StatusUnauthorized, personalCall(t, f, "/api/v2/identity/session/rotate", original.Token, `{user{id}}`, nil, nil).status)
-	require.Equal(t, http.StatusUnauthorized, f.gql(t, replacement.Key.ID, `{user{id}}`).status)
-	require.Equal(t, http.StatusUnauthorized, f.gql(t, "eyJhbGciOiJIUzI1NiJ9.e30.c3ludGhldGlj", `{user{id}}`).status)
+	if !t.Run("credential_boundary", func(t *testing.T) {
+		require.Equal(t, http.StatusUnauthorized, personalCall(t, f, "/api/v2/identity/session/rotate", original.Token, `{user{id}}`, nil, nil).status)
+		require.Equal(t, http.StatusUnauthorized, f.gql(t, replacement.Key.ID, `{user{id}}`).status)
+		require.Equal(t, http.StatusUnauthorized, f.gql(t, "eyJhbGciOiJIUzI1NiJ9.e30.c3ludGhldGlj", `{user{id}}`).status)
+	}) {
+		return
+	}
 
 	s2Exec(t, f.s2Fixture, `UPDATE personal_key_test_clock SET decision_at=$1`, original.Key.ExpiresAt.Add(-14*24*time.Hour))
 	r = f.human(t, "om", fmt.Sprintf(`{personalKey(id:%q){status}}`, original.Key.ID))
@@ -401,11 +405,13 @@ func TestPersonalGraphQLKeyAuthority(t *testing.T) {
 
 	memberKey := f.issue(t, "om", nil)
 	revoked := f.gql(t, admin.Token, fmt.Sprintf(`mutation {revokePersonalKey(id:%q,userID:%q)}`, memberKey.Key.ID, f.h.UUID("om")))
-	revoked.requireOK(t, "revokePersonalKey")
-	require.Equal(t, http.StatusUnauthorized, f.gql(t, memberKey.Token, q).status)
-	require.Equal(t, "1", s2Scalar(t, f.s2Fixture, `SELECT count(*)::text FROM product_audit_events
+	t.Run("revoke_audit", func(t *testing.T) {
+		revoked.requireOK(t, "revokePersonalKey")
+		require.Equal(t, http.StatusUnauthorized, f.gql(t, memberKey.Token, q).status)
+		require.Equal(t, "1", s2Scalar(t, f.s2Fixture, `SELECT count(*)::text FROM product_audit_events
 		WHERE operation='personal_key.revoke' AND actor_kind='machine' AND actor_id=$1
 		AND represented_human_id=$2 AND target_id=$3`, admin.Key.ID, f.h.UUID("oa"), memberKey.Key.ID))
+	})
 }
 
 func personalUserDeletion(t *testing.T, f personalFixture) {
@@ -510,19 +516,23 @@ func TestPersonalGraphQLKeyCompetition(t *testing.T) {
 			done <- lifecycleHTTP(t.Context(), endpoint, http.MethodPost, "/api/graphql", f.tokens["om"], revoke, false)
 		}()
 	}
-	for range 2 {
-		reply := (<-done).requireCode(t, http.StatusOK)
-		var checked struct {
-			Data   struct{ RevokePersonalKey bool }
-			Errors []json.RawMessage
+	if !t.Run("concurrent_revoke", func(t *testing.T) {
+		for range 2 {
+			reply := (<-done).requireCode(t, http.StatusOK)
+			var checked struct {
+				Data   struct{ RevokePersonalKey bool }
+				Errors []json.RawMessage
+			}
+			require.NoError(t, json.Unmarshal(reply.body, &checked))
+			require.Empty(t, checked.Errors)
+			require.True(t, checked.Data.RevokePersonalKey)
 		}
-		require.NoError(t, json.Unmarshal(reply.body, &checked))
-		require.Empty(t, checked.Errors)
-		require.True(t, checked.Data.RevokePersonalKey)
-	}
-	require.Equal(t, http.StatusUnauthorized, f.gql(t, after.Token, `{user{id}}`).status)
-	require.Equal(t, "1", s2Scalar(t, f.s2Fixture, `SELECT count(*)::text FROM product_audit_events
+		require.Equal(t, http.StatusUnauthorized, f.gql(t, after.Token, `{user{id}}`).status)
+		require.Equal(t, "1", s2Scalar(t, f.s2Fixture, `SELECT count(*)::text FROM product_audit_events
 		WHERE operation='personal_key.revoke' AND target_id=$1 AND outcome='committed'`, after.Key.ID))
+	}) {
+		return
+	}
 	personalUserDeletion(t, f)
 }
 

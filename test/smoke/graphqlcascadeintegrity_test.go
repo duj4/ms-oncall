@@ -219,7 +219,7 @@ func lc1Connection(t *testing.T, ctx context.Context, h *harness.Harness) *pgx.C
 	require.NoError(t, err)
 	conn, err := pgx.ConnectConfig(ctx, config)
 	require.NoError(t, err)
-	t.Cleanup(func() { _ = conn.Close(context.Background()) })
+	t.Cleanup(func() { closeLockConnection(t, conn) })
 	return conn
 }
 
@@ -254,16 +254,56 @@ func lc1Request(t *testing.T, ctx context.Context, h *harness.Harness, wg *sync.
 	return done
 }
 
+// A pgx connection has a single owner. An asynchronous assertion could
+// return on timeout while its last query is still using the connection.
+func requireLockObservation(t *testing.T, parent context.Context, reason string, observe func(context.Context) (bool, error)) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(parent, 5*time.Second)
+	defer cancel()
+	tick := time.NewTicker(10 * time.Millisecond)
+	defer tick.Stop()
+	for ctx.Err() == nil {
+		ready, err := observe(ctx)
+		if ctx.Err() != nil {
+			break
+		}
+		require.True(t, err == nil, "PostgreSQL lock observation failed (details withheld)")
+		if ready {
+			return
+		}
+		select {
+		case <-ctx.Done():
+		case <-tick.C:
+		}
+	}
+	require.FailNow(t, "Condition never satisfied", reason)
+}
+
+func closeLockConnection(t *testing.T, conn *pgx.Conn) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if err := conn.Close(ctx); err != nil {
+		t.Error("closing lock connection failed (details withheld)")
+	}
+	// A canceled query can leave pgx doing asynchronous network cleanup.
+	done := conn.PgConn().CleanupDone()
+	select {
+	case <-done:
+	case <-ctx.Done():
+		t.Error("lock connection cleanup exceeded its budget")
+		<-done
+	}
+}
+
 func lc1BlockedBy(t *testing.T, ctx context.Context, observer *pgx.Conn, blocker int) int {
 	t.Helper()
 	var pid int
-	var queryErr error
-	require.Eventually(t, func() bool {
-		queryErr = observer.QueryRow(ctx, `SELECT coalesce(max(pid),0) FROM pg_stat_activity
+	requireLockObservation(t, ctx, "expected a real PostgreSQL lock wait", func(ctx context.Context) (bool, error) {
+		queryErr := observer.QueryRow(ctx, `SELECT coalesce(max(pid),0) FROM pg_stat_activity
 			WHERE datname=current_database() AND $1=ANY(pg_blocking_pids(pid))`, blocker).Scan(&pid)
-		return queryErr == nil && pid != 0
-	}, 5*time.Second, 10*time.Millisecond, "expected a real PostgreSQL lock wait")
-	require.NoError(t, queryErr)
+		return pid != 0, queryErr
+	})
 	return pid
 }
 

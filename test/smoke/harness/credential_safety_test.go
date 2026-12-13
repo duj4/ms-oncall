@@ -1,6 +1,7 @@
 package harness
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"database/sql/driver"
@@ -18,6 +19,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgconn"
 	pkgerrors "github.com/pkg/errors"
+	"github.com/sirupsen/logrus"
 	"github.com/target/goalert/devtools/pgtest"
 )
 
@@ -228,6 +230,20 @@ func TestHarnessCredentialOutput(t *testing.T) {
 				entry = `{"level":"error","SQL":"r02_child_sql_secret","error":"` + dsn + `"}`
 			}
 			h.watchBackendLogs(strings.NewReader(entry))
+		case "watch-observer":
+			var pipe bytes.Buffer
+			logger := logrus.New()
+			logger.SetOutput(&pipe)
+			h.observe(logger)
+			h.phase.Store(stopping)
+			logger.WithFields(logrus.Fields{
+				"Source": dsn, "RequestID": "r02_child_session", "HarnessEvent": "r02_child_token",
+				"APIKey": "r02_child_key", "URL": "r02_child_webhook", "Destination": "r02_child_contact",
+			}).WithError(fmt.Errorf("%s: %w", dsn, &pgconn.PgError{
+				Code: "40P01", Message: "r02_child_message", Detail: "r02_child_parameters",
+			})).Error("r02_child_message")
+			h.phase.Store(releasing)
+			h.watchBackendLogs(&pipe)
 		case "watch-unknown-fields":
 			h.watchBackendLogs(strings.NewReader(`{"level":"error","error":{"Code":"28P01","Message":"` + dsn + `"},"unrecognized_table":{"integration_key":"r02_child_integration_key","session":"r02_child_session","token":"r02_child_token"},"unrecognized_column":"r02_child_unknown_column"}`))
 		case "watch-structured":
@@ -268,12 +284,13 @@ func TestHarnessCredentialOutput(t *testing.T) {
 		{"watch-fatal", "Backend: FATAL:", true},
 		{"watch-info", "Backend: INFO:", false},
 		{"watch-ignored", "Backend: IGNORE[ERROR]:", false},
-		{"watch-unknown", "Backend: UNKNOWN:", false},
-		{"watch-sql", "PASS", false},
+		{"watch-unknown", "Backend: UNKNOWN:", true},
+		{"watch-sql", "Backend: ERROR:", true},
+		{"watch-observer", "Backend event=1 phase=shutdown", true},
 		{"watch-structured", "SQLSTATE 28P01", true},
 		{"watch-unknown-fields", "Backend: ERROR: PostgreSQL error (SQLSTATE 28P01)", true},
 		{"watch-invalid-code", "SQLSTATE unavailable", true},
-		{"watch-invalid-entry", "failed to parse log entry", false},
+		{"watch-invalid-entry", "failed to parse log entry", true},
 		{"watch-invalid-json", "failed to read JSON logs", true},
 		{"watch-unmatched", "expected backend error was not observed", true},
 	}
@@ -312,11 +329,20 @@ func TestHarnessCredentialOutput(t *testing.T) {
 			if !strings.Contains(string(output), tc.want) {
 				t.Fatalf("expected diagnostic %q", tc.want)
 			}
+			if tc.mode == "watch-observer" && (!bytes.Contains(output, []byte("SQLSTATE 40P01")) ||
+				!bytes.Contains(output, []byte("Backend: ERROR: log details withheld (event=1)"))) {
+				t.Fatal("lost error class or correlation with failing log event")
+			}
 		})
 	}
 }
 
 func TestBackendLogDrainAfterMalformedInput(t *testing.T) {
+	const marker = "HARNESS_MALFORMED_CHILD"
+	if os.Getenv(marker) != "drain" {
+		runSafeChild(t, marker, "drain", "^TestBackendLogDrainAfterMalformedInput$", 1, []string{"r02_drain_synthetic_secret"}, []string{"failed to read JSON logs", "drained malformed input"})
+		return
+	}
 	h := &Harness{t: t, closing: true, logsDone: make(chan struct{})}
 	r, w := io.Pipe()
 	t.Cleanup(func() { r.Close(); w.Close() })
@@ -340,4 +366,5 @@ func TestBackendLogDrainAfterMalformedInput(t *testing.T) {
 	case <-time.After(3 * time.Second):
 		t.Fatal("watcher did not signal completion")
 	}
+	t.Log("drained malformed input")
 }

@@ -15,6 +15,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"text/template"
 	"time"
@@ -162,6 +163,12 @@ type Harness struct {
 	phoneCCG, uuidG, emailG *DataGen
 	t                       *testing.T
 	closing                 bool
+	phase                   atomic.Uint32
+	observed                bool
+	sequence, generation    atomic.Uint64
+	backendEvents           sync.Map // emission ID to backendEvent, consumed by watchBackendLogs
+	cacheTick               chan struct{}
+	checkThroughRefresh     bool
 
 	appPool *pgxpool.Pool
 
@@ -182,30 +189,28 @@ type Harness struct {
 
 	pgTime *pgmocktime.Mocker
 
-	ignoreErrors          []string
+	ignoreErrors          []errorScope
 	expectedBackendErrors []*expectedBackendError
 
-	backend            *app.App
-	backendLogs        io.Closer
-	backendEvidence    io.Writer
-	logsDone           chan struct{}
-	backendDone        <-chan error
-	cancelBackend      context.CancelFunc
-	backendLogReader   *io.PipeReader
-	backendDiagnostics sync.Mutex
-	diagnosticsEnded   bool
-	started            bool
-	shutdownBackend    func(context.Context) error
-	dropDatabase       func(context.Context) error
-	keepDatabase       bool
-	closeBudget        cleanupBudget
-	pendingCleanup     []pendingCleanup
-	logDrainPending    bool
-	work               context.Context
-	cancelWork         context.CancelFunc
-	cancelTwilioHTTP   context.CancelFunc
-	sessionMu          sync.Mutex
-	closeOnce          sync.Once
+	backend                        *app.App
+	httpShutdown                   []HTTPShutdown
+	backendLogs                    io.Closer
+	backendEvidence                io.Writer
+	logsDone                       chan struct{}
+	backendDone                    <-chan error
+	cancelBackend                  context.CancelFunc
+	backendDiagnostics             sync.Mutex
+	diagnosticsEnded               bool
+	started                        bool
+	shutdownBackend                func(context.Context) error
+	dropDatabase                   func(context.Context) error
+	keepDatabase                   bool
+	closeBudget                    cleanupBudget
+	work                           context.Context
+	cancelWork                     context.CancelFunc
+	cancelTwilioHTTP               context.CancelFunc
+	sessionMu                      sync.Mutex
+	quietOnce, stopOnce, closeOnce sync.Once
 
 	dbURL             string
 	dbName            string
@@ -376,6 +381,8 @@ func newStoppedHarness(t *testing.T, parent context.Context, initSQL string, sql
 	h.ensureSmokeUserOrganizationAssignments(ctx)
 	requireDBNoError(t, ctx.Err(), "allocate harness resources")
 
+	// Run before the provider fallbacks registered during construction.
+	t.Cleanup(h.Close)
 	ready = true
 	return h
 }
@@ -432,9 +439,10 @@ func (h *Harness) StartWithQueryTracer(tracer pgx.QueryTracer, fn func(*app.Conf
 	appCfg.ForceRiverDBTime = true
 	appCfg.ExpFlags = h.expFlags
 	appCfg.LegacyLogger = log.NewLogger()
-	appCfg.Logger = slog.New(sloglogrus.Option{
+	h.cacheTick = make(chan struct{})
+	appCfg.Logger = slog.New(&backendHandler{cacheTick: h.cacheTick, Handler: sloglogrus.Option{
 		Logger: appCfg.LegacyLogger.Logrus(),
-	}.NewLogrusHandler())
+	}.NewLogrusHandler()})
 	appCfg.ListenAddr = "localhost:0"
 	appCfg.Verbose = true
 	appCfg.JSON = true
@@ -446,10 +454,10 @@ func (h *Harness) StartWithQueryTracer(tracer pgx.QueryTracer, fn func(*app.Conf
 	appCfg.InitialConfig = &h.cfg
 	r, w := io.Pipe()
 	h.backendLogs = w
-	h.backendLogReader = r
+
 	h.logsDone = make(chan struct{})
 
-	appCfg.LegacyLogger.EnableJSON()
+	h.observe(appCfg.LegacyLogger.Logrus())
 	appCfg.LegacyLogger.SetOutput(w)
 
 	go h.watchBackendLogs(r)
@@ -483,6 +491,8 @@ func (h *Harness) startBackend(ctx context.Context, cfg app.Config, pool *pgxpoo
 	if privateDB != nil && (cfg.DBURL != h.dbURL || cfg.DBURLNext != "") {
 		requireDBNoError(h.t, pgtest.ErrTarget, "admit application database")
 	}
+	h.phase.Store(starting)
+	h.generation.Add(1)
 	backend, err := app.NewApp(ctx, cfg, pool)
 	requireDBNoError(h.t, err, "construct backend")
 	h.backend = backend
@@ -503,6 +513,7 @@ func (h *Harness) startBackend(ctx context.Context, cfg app.Config, pool *pgxpoo
 	if addr := backend.SMTPAddr(); addr != "" {
 		h.t.Logf("harness loopback application SMTP %s", addr)
 	}
+	h.phase.Store(running)
 	h.started = true
 }
 
@@ -525,7 +536,8 @@ func (h *Harness) RestartGoAlertWithAppCfgHook(reconfig func(*app.Config)) {
 			h.closeResources()
 		}
 	}()
-	stopped := h.stopBackend(defaultCleanupBudget.application)
+	triggers := h.cleanupPhase(h.budget().resources, cleanupStep{"join engine trigger requests", h.triggerCloser()})
+	stopped := h.stopBackend(h.budget().application) && triggers
 	h.backend, h.backendDone, h.shutdownBackend, h.cancelBackend = nil, nil, nil, nil
 	if !stopped {
 		h.t.FailNow()
@@ -578,7 +590,12 @@ func (h *Harness) migrate(parent context.Context, name string) {
 func (h *Harness) IgnoreErrorsWith(substr string) {
 	h.mx.Lock()
 	defer h.mx.Unlock()
-	h.ignoreErrors = append(h.ignoreErrors, substr)
+	scope := h.scope(substr)
+	if scope.generation == 0 {
+		scope.generation = 1
+	}
+	scope.phase = "business"
+	h.ignoreErrors = append(h.ignoreErrors, scope)
 }
 
 const clockSQLTimeout = 15 * time.Second
@@ -808,6 +825,11 @@ func (h *Harness) isClosing() bool {
 	return h.closing
 }
 
+// CheckThroughRiverUIRefresh keeps SMS, voice and email checks active
+// through a completed background refresh after the normal quiet window.
+// Use only when the fixture runs RiverUI. Earlier errors still fail the test.
+func (h *Harness) CheckThroughRiverUIRefresh() { h.checkThroughRefresh = true }
+
 // Close checks for unexpected notifications and releases the Harness resources.
 // Use defer h.Close() to release them during test failure or panic as well.
 func (h *Harness) Close() {
@@ -818,10 +840,25 @@ func (h *Harness) Close() {
 	}
 	defer h.closeResources()
 
-	if primaryPanic == nil && h.started && !h.t.Failed() {
-		h.tw.WaitAndAssert(h.t)
-		h.email.WaitAndAssert()
+	if primaryPanic == nil {
+		h.checkNotifications()
 	}
+}
+func (h *Harness) checkNotifications() {
+	h.quietOnce.Do(func() {
+		if h.started && h.checkThroughRefresh {
+			h.phase.Store(checking)
+			defer func() {
+				h.email.WaitAndAssert()
+				h.t.Log("final email check executed")
+			}()
+			h.tw.waitAndAssert(h.t, h.cacheTick)
+		} else if h.started && !h.t.Failed() {
+			h.phase.Store(checking)
+			h.tw.WaitAndAssert(h.t)
+			h.email.WaitAndAssert()
+		}
+	})
 }
 
 // SetCarrierName will set the carrier name for the given phone number.

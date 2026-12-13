@@ -13,6 +13,7 @@ import (
 	"github.com/target/goalert/assignment"
 	ds "github.com/target/goalert/deletionsafety"
 	"github.com/target/goalert/graphql2/graphqlapp"
+	"github.com/target/goalert/migrate"
 	"github.com/target/goalert/permission"
 )
 
@@ -36,9 +37,11 @@ func TestUserSessionCompatUIContract(t *testing.T) {
 	var version string
 	require.NoError(t, h.App().DB().QueryRow(`SHOW server_version`).Scan(&version))
 	require.Equal(t, "17.11", version)
-	require.EqualValues(t, 309, countSQL(t, h, `SELECT max(canonical_position) FROM ms_oncall_migration_provenance`))
-	require.EqualValues(t, 309, countSQL(t, h, `SELECT count(*) FROM gorp_migrations`))
-	t.Log("PostgreSQL 17.11; fresh migration 0 -> 309; provenance tail 309")
+	tail := len(migrate.Names())
+	require.EqualValues(t, tail, countSQL(t, h, `SELECT max(canonical_position) FROM ms_oncall_migration_provenance`))
+	require.EqualValues(t, tail, countSQL(t, h, `SELECT count(*) FROM gorp_migrations`))
+	require.EqualValues(t, 1, countSQL(t, h, `SELECT count(*) FROM gorp_migrations WHERE id=$1`, migrate.LatestID()))
+	t.Logf("PostgreSQL 17.11, fresh migration and provenance through %d", tail)
 	id, safe := createSession(t, h, h.UUID("om"))
 	profile := request(t, h, f.tokens["om"], `{user{sessions{id current}}}`, nil)
 	require.Empty(t, profile["errors"])

@@ -314,13 +314,17 @@ func probeTwilioJoin(t *testing.T) {
 	awaitTestSignal(t, started, "Twilio trigger did not enter")
 	tw.stopTrigger(t, trigger)
 	awaitTestSignal(t, canceled, "Twilio trigger did not receive cancellation")
-	h.closeResources()
+	returned := make(chan struct{})
+	go func() { h.closeResources(); close(returned) }()
 	select {
 	case <-trigger.done:
 		t.Fatal("Twilio reported completion while callback remained blocked")
-	default:
+	case <-returned:
+		t.Fatal("released database before late trigger")
+	case <-time.After(300 * time.Millisecond):
 	}
 	close(release)
+	awaitTestSignal(t, returned, "cleanup did not finish")
 	awaitTestSignal(t, trigger.done, "Twilio trigger did not exit after release")
 	if trigger.err == nil {
 		t.Fatal("late Twilio trigger failure was lost")

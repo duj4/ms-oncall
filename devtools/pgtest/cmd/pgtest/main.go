@@ -35,12 +35,16 @@ const (
 )
 
 type options struct {
-	pgBin, mailpit, selection, suite, receipt string
-	race, extra                               bool
-	timeout                                   time.Duration
+	pgBin, mailpit, selection, suite, receipt, coverage string
+	race, extra                                         bool
+	timeout                                             time.Duration
 }
 
 type receipt struct {
+	runTimes
+	Socket            string                    `json:"socket,omitempty"`
+	Plan              string                    `json:"plan,omitempty"`
+	EventsDigest      string                    `json:"events_digest,omitempty"`
 	Selection         string                    "json:\"selection\""
 	Suite             string                    "json:\"suite\""
 	Race              bool                      "json:\"race\""
@@ -58,6 +62,10 @@ type receipt struct {
 	TestProcessesGone bool                      "json:\"test_process_group_gone\""
 	TestExitCode      *int                      "json:\"test_exit_code\""
 	TestEvents        map[string]string         "json:\"test_events\""
+	TopLevel          map[string]int            "json:\"top_level\""
+	Subtests          map[string]int            "json:\"subtests\""
+	Execution         string                    "json:\"execution\""
+	Cleanup           string                    "json:\"cleanup\""
 	PackageResult     string                    "json:\"package_result\""
 	UnexpectedTests   []string                  "json:\"unexpected_tests,omitempty\""
 	UnexpectedResults map[string]string         "json:\"unexpected_results,omitempty\""
@@ -74,6 +82,7 @@ type receipt struct {
 	Status            string                    "json:\"status\""
 	Failure           string                    "json:\"failure,omitempty\""
 
+	invalidStream          bool
 	testOutput, testStderr []byte
 }
 
@@ -86,11 +95,26 @@ func main() {
 	flag.StringVar(&opts.receipt, "receipt", "", "required absolute path to a new JSON receipt")
 	flag.BoolVar(&opts.race, "race", false, "run the Go race detector")
 	flag.DurationVar(&opts.timeout, "timeout", 10*time.Minute, "test timeout, including compilation")
+	flag.StringVar(&opts.coverage, "coverage", "", "absolute directory for the full Smoke and Migration comparison")
+	ordinary := flag.Bool("ordinary", false, "discover coverage plan and run ordinary Go")
+	compare := flag.Bool("compare", false, "verify saved events and receipts against the coverage plan")
 	flag.Parse()
 	opts.extra = flag.NArg() != 0
 
 	report := receipt{Selection: opts.selection, Suite: opts.suite, Race: opts.race, Timeout: opts.timeout.String(), Status: "FAIL", PackageResult: "NOT RUN", Processes: make(map[string]processReceipt)}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	if *ordinary || *compare {
+		defer stop()
+		if *ordinary == *compare || opts.extra || opts.receipt != "" || opts.race || opts.selection != "" || !filepath.IsAbs(opts.coverage) {
+			fmt.Fprintln(os.Stderr, "provide -coverage and exactly one comparison mode")
+			os.Exit(1)
+		}
+		if err := coverageCommand(ctx, opts, *ordinary); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
+	}
 	err := run(ctx, opts, &report)
 	err = errors.Join(err, ctx.Err())
 	stop()
@@ -108,6 +132,7 @@ func main() {
 }
 
 func finalizeReceipt(report *receipt, runErr error, deliver func(*receipt) error) error {
+	runErr = errors.Join(runErr, report.reconcile())
 	if runErr == nil {
 		report.Status = "PASS"
 	} else {
@@ -124,7 +149,7 @@ func finalizeReceipt(report *receipt, runErr error, deliver func(*receipt) error
 
 // Link publishes the receipt exclusively, after writing, syncing and closing
 // have succeeded. A failed write or close never exposes PASS at the target.
-func writeReceipt(path string, report *receipt) error {
+func writeReceipt(path string, report any) error {
 	if !filepath.IsAbs(path) {
 		return errors.New("provide an absolute receipt path")
 	}
@@ -144,6 +169,19 @@ func run(ctx context.Context, opts options, report *receipt) (runErr error) {
 	target, pattern, expected, err := resolveSelection(opts.suite, opts.selection)
 	if err != nil {
 		return err
+	}
+	if opts.coverage != "" {
+		plan, digest, err := loadPlan(opts.coverage)
+		if err != nil || opts.race || len(plan.Tests[opts.suite]) == 0 || filepath.Dir(opts.receipt) != opts.coverage {
+			return errors.New("invalid coverage plan, target or receipt location")
+		}
+		report.Plan = digest
+		defer func() {
+			_, after, checkErr := loadPlan(opts.coverage)
+			if checkErr != nil || after != digest {
+				runErr = errors.Join(runErr, errors.New("coverage inputs changed during execution"))
+			}
+		}()
 	}
 	report.ExpectedTests = expected
 	report.TestEvents = make(map[string]string, len(expected))
@@ -192,9 +230,17 @@ func run(ctx context.Context, opts options, report *receipt) (runErr error) {
 	var server *postmaster
 	defer func() {
 		if server != nil {
+			if !report.processesReaped() {
+				report.RetainedWork = work
+				runErr = errors.Join(runErr, errors.New("private cluster retained: unverified test process exit or pipe ownership"))
+				return
+			}
 			status, stopErr := server.stop()
 			report.Processes["postgres"] = status
 			report.ClusterStopped = stopErr == nil
+			if report.ClusterStopped {
+				report.Stopped = time.Now().UnixNano()
+			}
 			report.SocketRemoved = server.socketRemoved()
 			if !report.ClusterStopped || !report.SocketRemoved {
 				runErr = errors.Join(runErr, stopErr, errors.New("private PostgreSQL shutdown could not be verified"))
@@ -202,6 +248,9 @@ func run(ctx context.Context, opts options, report *receipt) (runErr error) {
 			}
 		}
 		runErr = errors.Join(runErr, cleanupWork(work, report))
+		if report.WorkRemoved {
+			report.Released = time.Now().UnixNano()
+		}
 	}()
 
 	report.WorkDirectory = work
@@ -213,23 +262,8 @@ func run(ctx context.Context, opts options, report *receipt) (runErr error) {
 	// the directory whose process and cleanup state the Runner controls.
 	env = append(env, "TMPDIR="+toolTmp)
 
-	if suites[opts.suite].listTests {
-		listCtx, cancelList := context.WithTimeout(ctx, opts.timeout)
-		listed, err := runTool(listCtx, env, report, "list_tests", "go", "test", "-buildvcs=false", "-list", pattern, target)
-		cancelList()
-		if err != nil {
-			return errors.New("could not list Go tests before private cluster startup")
-		}
-		var names []string
-		for line := range strings.SplitSeq(string(listed), "\n") {
-			if exactTestName.MatchString(line) {
-				names = append(names, line)
-			}
-		}
-		slices.Sort(names)
-		if !slices.Equal(expected, names) {
-			return errors.New("requested Go tests do not match the package listing")
-		}
+	if err := verifyListing(ctx, opts, env, report, target, pattern); err != nil {
+		return err
 	}
 
 	setup, cancel := context.WithTimeout(ctx, 45*time.Second)
@@ -267,12 +301,26 @@ func run(ctx context.Context, opts options, report *receipt) (runErr error) {
 	report.IdentityMatched = true
 	report.SystemID = id.SystemID
 	report.ClusterMarker = id.Marker
+	report.Socket = socketPath(id)
+	report.Admitted = time.Now().UnixNano()
+	report.TestCommand = testCommand(target, pattern, opts.timeout.String(), opts.race)
+	if opts.coverage != "" {
+		if !strings.HasSuffix(opts.receipt, ".json") {
+			return errCoverage
+		}
+		if err := writeReceipt(observationPath(opts.receipt), report.admission()); err != nil {
+			return err
+		}
+	}
 	cancel()
 
 	testEnv := append(env, "DB_URL="+raw, pgtest.ModeEnv+"="+pgtest.Isolated, pgtest.IdentityEnv+"="+string(encoded), pgtest.MailpitEnv+"="+opts.mailpit)
 	testCtx, cancelTests := context.WithTimeout(ctx, opts.timeout)
 	testErr := runTests(testCtx, opts, target, pattern, testEnv, admission, report)
 	cancelTests()
+	if !report.processesReaped() {
+		return errors.Join(testErr, errors.New("cannot take final inventory while process ownership is uncertain"))
+	}
 
 	check, cancelCheck := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancelCheck()
@@ -281,6 +329,7 @@ func run(ctx context.Context, opts options, report *receipt) (runErr error) {
 		return errors.Join(testErr, errors.New("final private PostgreSQL identity or database inventory failed"))
 	}
 	report.FinalDatabases = after
+	report.Inventoried = time.Now().UnixNano()
 	report.DatabaseCheck = true
 	for _, name := range after {
 		if !slices.Contains(before, name) {
@@ -293,12 +342,35 @@ func run(ctx context.Context, opts options, report *receipt) (runErr error) {
 	return testErr
 }
 
-func cleanupWork(work string, report *receipt) error {
-	for _, process := range report.Processes {
-		if process.Started && (!process.GroupGone || !process.OutputComplete || process.ExitCode == nil) {
-			report.RetainedWork = work
-			return errors.New("task process exit or output closure could not be verified")
+func verifyListing(ctx context.Context, opts options, env []string, report *receipt, target, pattern string) error {
+	filter, want := suites[opts.suite].listing(pattern, report.ExpectedTests)
+	listCtx, cancelList := context.WithTimeout(ctx, opts.timeout)
+	args := []string{"test", "-buildvcs=false", "-list", filter}
+	if opts.race {
+		args = append(args, "-race")
+	}
+	listed, err := runTool(listCtx, env, report, "list_tests", "go", append(args, target)...)
+	cancelList()
+	if err != nil {
+		return errors.New("could not list Go tests before private cluster startup")
+	}
+	var names []string
+	for line := range strings.SplitSeq(string(listed), "\n") {
+		if strings.HasPrefix(line, "Test") {
+			names = append(names, line)
 		}
+	}
+	slices.Sort(names)
+	if !slices.Equal(want, names) {
+		return errors.New("requested Go tests do not match the package listing")
+	}
+	return nil
+}
+
+func cleanupWork(work string, report *receipt) error {
+	if !report.processesReaped() {
+		report.RetainedWork = work
+		return errors.New("task process exit or output closure could not be verified")
 	}
 	if report.RetainedWork != "" {
 		return nil
@@ -317,7 +389,7 @@ func privateEnv(environment []string) []string {
 	for _, entry := range environment {
 		key, _, _ := strings.Cut(entry, "=")
 		if strings.HasPrefix(key, "PG") || strings.HasPrefix(key, "GOALERT_") ||
-			key == "DB_URL" || key == "DBURL" || key == "DATABASE_URL" || key == "HUMAN_SESSION_SCHEMA_OUT" || strings.HasPrefix(key, "MS_ONCALL_") || key == "GOFLAGS" || key == "GOENV" || key == "GOWORK" {
+			key == "DB_URL" || key == "DBURL" || key == "DATABASE_URL" || key == "HUMAN_SESSION_SCHEMA_OUT" || strings.HasPrefix(key, "MS_ONCALL_") || key == "SKIP_TO" || key == "GOFLAGS" || key == "GOENV" || key == "GOWORK" {
 			continue
 		}
 		result = append(result, entry)
@@ -491,13 +563,15 @@ func databases(ctx context.Context, admission *pgtest.Admission, raw string) (na
 	return pgx.CollectRows(rows, pgx.RowTo[string])
 }
 
-func runTests(ctx context.Context, opts options, target, pattern string, env []string, admission *pgtest.Admission, report *receipt) error {
-	args := []string{"test", "-json", "-buildvcs=false", "-count=1", "-timeout", opts.timeout.String(), "-run", pattern}
-	if opts.race {
+func testCommand(target, pattern, timeout string, race bool) []string {
+	args := []string{"go", "test", "-json", "-buildvcs=false", "-count=1", "-timeout", timeout, "-run", pattern}
+	if race {
 		args = append(args, "-race")
 	}
-	args = append(args, target)
-	report.TestCommand = append([]string{"go"}, args...)
+	return append(args, target)
+}
+
+func runTests(ctx context.Context, opts options, target, pattern string, env []string, admission *pgtest.Admission, report *receipt) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -509,7 +583,8 @@ func runTests(ctx context.Context, opts options, target, pattern string, env []s
 	if err != nil {
 		return err
 	}
-	process, err := startProcess(env, "go", args...)
+	report.GoStart = time.Now().UnixNano()
+	process, err := startProcess(env, report.TestCommand[0], report.TestCommand[1:]...)
 	if err != nil {
 		return err
 	}
@@ -520,6 +595,7 @@ func runTests(ctx context.Context, opts options, target, pattern string, env []s
 		cancel()
 	}
 	status, runErr := process.finish(finishCtx)
+	report.GoEnd = time.Now().UnixNano()
 	if grant != nil {
 		runErr = errors.Join(runErr, grant.Close())
 	}
@@ -529,6 +605,11 @@ func runTests(ctx context.Context, opts options, target, pattern string, env []s
 	report.TestExitCode = status.ExitCode
 	report.testOutput = process.stdout()
 	report.testStderr = process.output[1].buffer.Bytes()
+	report.EventsDigest, _ = eventDigest(report.testOutput)
+	if !report.containsEvents(report.testOutput) {
+		runErr = errors.Join(runErr, errors.New("invalid Go event window"))
+		report.invalidStream = true
+	}
 	parseErr := parseTestResults(report.testOutput, "github.com/target/goalert/"+strings.TrimPrefix(target, "./"), report)
 	return errors.Join(grantErr, runErr, parseErr)
 }

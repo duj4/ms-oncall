@@ -21,6 +21,8 @@ const (
 )
 
 type processReceipt struct {
+	PipeUnverified bool `json:"pipe_unverified,omitempty"`
+	Truncated      bool `json:"truncated,omitempty"`
 	Started        bool "json:\"started\""
 	ExitCode       *int "json:\"exit_code\""
 	GroupGone      bool "json:\"process_group_gone\""
@@ -158,10 +160,13 @@ func (p *ownedProcess) finish(ctx context.Context) (processReceipt, error) {
 			readErr = errors.New("output pipe did not reach EOF")
 		}
 		if readErr != nil {
+			result.PipeUnverified = true
 			result.OutputComplete = false
 			err = errors.Join(err, readErr)
 		}
 		if stream.overflow {
+			result.Truncated = true
+			result.OutputComplete = false
 			err = errors.Join(err, errors.New("command output exceeded its capture limit"))
 		}
 	}

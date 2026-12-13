@@ -64,14 +64,18 @@ func TestDedupNotifications(t *testing.T) {
 	tw := h.Twilio(t)
 	tw.Device(h.Phone("1")).ExpectSMS("testing", "to ack")
 	h.SMTP().ExpectMessage(h.Email("1"), "testing")
-	for _, cm := range []string{h.UUID("cm1"), h.UUID("cm2")} {
-		require.Eventually(t, func() bool {
-			var sent, bundled int
-			err := h.App().DB().QueryRow(`SELECT count(*) FILTER (WHERE sent_at IS NOT NULL),
+	for i, cm := range []string{h.UUID("cm1"), h.UUID("cm2")} {
+		if !t.Run([]string{"sms", "email"}[i], func(t *testing.T) {
+			require.Eventually(t, func() bool {
+				var sent, bundled int
+				err := h.App().DB().QueryRow(`SELECT count(*) FILTER (WHERE sent_at IS NOT NULL),
 				count(*) FILTER (WHERE last_status='bundled') FROM outgoing_messages
 				WHERE alert_id=$1 AND contact_method_id=$2 AND message_type='alert_notification'`, a.ID(), cm).Scan(&sent, &bundled)
-			return err == nil && sent == 1 && bundled == 1
-		}, 5*time.Second, 20*time.Millisecond)
+				return err == nil && sent == 1 && bundled == 1
+			}, 5*time.Second, 20*time.Millisecond)
+		}) {
+			return
+		}
 	}
 	h.SMTP().WaitAndAssert()
 	tw.WaitAndAssert()

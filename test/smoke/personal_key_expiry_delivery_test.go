@@ -26,9 +26,9 @@ type personalExpiryFixture struct {
 	scanner *personalkeyexpiry.Worker
 }
 
-func newPersonalExpiryFixture(t *testing.T) personalExpiryFixture {
+func newPersonalExpiryFixture(t *testing.T, before ...beforeEnginePause) personalExpiryFixture {
 	t.Helper()
-	return personalWithExpiry(t, newPersonalFixture(t))
+	return personalWithExpiry(t, newPersonalFixture(t, before...))
 }
 
 func personalWithExpiry(t *testing.T, f personalFixture) personalExpiryFixture {
@@ -216,7 +216,49 @@ func TestPersonalKeyExpiryDelivery(t *testing.T) {
 }
 
 func TestPersonalKeyExpiryAdmissionChanges(t *testing.T) {
-	f := newPersonalExpiryFixture(t)
+	f := newPersonalExpiryFixture(t, waitForInitialScan)
+	// Delivery can finish before River even starts its RunOnStart
+	// transaction. Wait for this generation's actual scan before pausing.
+	app := f.h.App()
+	stopped := app.River.Stopped()
+	generation := 0
+	resume := func(retry bool) {
+		t.Helper()
+		select {
+		case <-stopped:
+		default:
+			t.Fatal("previous River generation still running")
+		}
+		before := f.count(t, "SELECT coalesce(max(id),0) FROM river_job WHERE kind='personal_key_expiry_scan'")
+		if retry {
+			f.stepJobs(t)
+		} else {
+			require.NoError(t, app.Engine.Resume(f.ctx))
+		}
+		next := app.River.Stopped()
+		if next == nil || next == stopped {
+			t.Fatal("missing new River generation")
+		}
+		stopped = next
+		generation++
+		f.waitCount(t, 1, "SELECT count(*) FROM river_job WHERE kind='personal_key_expiry_scan' AND id>$1 AND state='completed'", before)
+		select {
+		case <-stopped:
+			t.Fatal("River stopped before pause")
+		default:
+		}
+		t.Logf("River generation %d completed startup scan", generation)
+	}
+	pause := func() {
+		t.Helper()
+		require.NoError(t, app.Engine.Pause(f.ctx))
+		select {
+		case <-stopped:
+			t.Logf("River generation %d stopped", generation)
+		default:
+			t.Fatal("Pause returned with live workers")
+		}
+	}
 	member := f.addEmail(t, "om", "member@example.test", false, false)
 	deleted := f.addEmail(t, "om", "deleted@example.test", false, false)
 	changed := f.addEmail(t, "om", "changed@example.test", false, false)
@@ -234,6 +276,19 @@ func TestPersonalKeyExpiryAdmissionChanges(t *testing.T) {
 	outsideDomain := f.issue(t, "b", &seven)
 	require.NoError(t, f.scanner.Scan(f.ctx))
 	require.Equal(t, 8, f.count(t, "SELECT count(*) FROM personal_key_expiry_reminders"))
+	ledger := expiryLedger{}
+	ledger.seed(t, f.db, live, 7, "member@example.test", "sent")
+	ledger.seed(t, f.db, live, 7, "deleted@example.test", "expired")
+	ledger.seed(t, f.db, live, 7, "changed@example.test", "expired")
+	ledger.seed(t, f.db, revoked, 7, "revoked@example.test", "expired")
+	ledger.seed(t, f.db, invalidated, 7, "invalidated@example.test", "expired")
+	ledger.seed(t, f.db, ownerDeleted, 7, "owner-deleted@example.test", "deleted")
+	ledger.seed(t, f.db, expires, 1, "exact-expiration@example.test", "deleted")
+	ledger.seed(t, f.db, outsideDomain, 7, "domain-only@west.corp.test", "expired")
+	// Owner deletion and retention remove two reminders. Keep their jobs
+	// accountable by retaining the synthetic IDs in memory only.
+	var removedIDs string
+	require.NoError(t, f.db.QueryRowContext(f.ctx, "SELECT jsonb_agg(id)::text FROM personal_key_expiry_reminders WHERE key_id IN ($1,$2)", ownerDeleted.Key.ID, expires.Key.ID).Scan(&removedIDs))
 	f.config(t, func(c *config.Config) { c.IntegrationKeyExpiry.AllowedEmailDomains = nil })
 	s2Exec(t, f.s2Fixture, "UPDATE user_contact_methods SET disabled=true WHERE id=$1", member)
 	s2Exec(t, f.s2Fixture, "DELETE FROM user_contact_methods WHERE id=$1", deleted)
@@ -244,51 +299,85 @@ func TestPersonalKeyExpiryAdmissionChanges(t *testing.T) {
 	s2Exec(t, f.s2Fixture, "DELETE FROM users WHERE id=$1", f.h.UUID("pd0"))
 	require.Zero(t, f.count(t, "SELECT count(*) FROM personal_key_expiry_reminders WHERE key_id=$1", ownerDeleted.Key.ID))
 	f.clock(t, expires.Key.ExpiresAt)
-	require.NoError(t, f.h.App().Engine.Resume(f.ctx))
+	resume(false)
 	f.waitCount(t, 3, "SELECT count(*) FROM personal_key_expiry_reminders WHERE state='expired' AND attempts=0 AND key_id IN ($1,$2,$3)",
 		revoked.Key.ID, invalidated.Key.ID, expires.Key.ID)
 	f.waitCount(t, 4, "SELECT count(*) FROM river_job WHERE kind='personal_key_expiry_delivery' AND state='scheduled'")
 	require.Zero(t, f.count(t, "SELECT count(*) FROM personal_key_expiry_reminders WHERE attempts>0"))
 	f.h.SMTP().WaitAndAssert()
-	require.NoError(t, f.h.App().Engine.Pause(f.ctx))
+	pause()
 
 	f.config(t, func(c *config.Config) { c.IntegrationKeyExpiry.AllowedEmailDomains = []string{"example.test"} })
 	// The old contact methods are still ineligible. The new address can
 	// register its own logical reminder after the next scan.
-	f.stepJobs(t)
+	resume(true)
 	f.waitCount(t, 4, "SELECT count(*) FROM river_job WHERE kind='personal_key_expiry_delivery' AND state='scheduled'")
 	require.Zero(t, f.count(t, "SELECT count(*) FROM personal_key_expiry_reminders WHERE attempts>0"))
 	f.h.SMTP().WaitAndAssert()
-	require.NoError(t, f.h.App().Engine.Pause(f.ctx))
+	pause()
 	// A previously admitted address can recover while SMTP is disabled.
 	// Its queued job must wait with its attempt counter untouched.
 	f.config(t, func(c *config.Config) { c.SMTP.Enable = false })
 	s2Exec(t, f.s2Fixture, "UPDATE user_contact_methods SET disabled=false WHERE id=$1", member)
-	f.stepJobs(t)
+	resume(true)
 	f.waitCount(t, 4, "SELECT count(*) FROM river_job WHERE kind='personal_key_expiry_delivery' AND state='scheduled'")
 	require.Zero(t, f.count(t, "SELECT count(*) FROM personal_key_expiry_reminders WHERE attempts>0"))
 	f.h.SMTP().WaitAndAssert()
-	require.NoError(t, f.h.App().Engine.Pause(f.ctx))
+	pause()
 
 	f.config(t, func(c *config.Config) { c.SMTP.Enable = true })
 	s2Exec(t, f.s2Fixture, "UPDATE user_contact_methods SET disabled=false WHERE id=$1", changed)
 	require.NoError(t, f.scanner.Scan(f.ctx))
-	f.stepJobs(t)
+	ledger.seed(t, f.db, live, 7, "replacement@example.test", "sent")
+	resume(true)
 	f.h.SMTP().ExpectMessage("member@example.test", "Personal GraphQL API key expiry reminder")
 	f.h.SMTP().ExpectMessage("replacement@example.test", "Personal GraphQL API key expiry reminder")
 	f.waitCount(t, 2, "SELECT count(*) FROM personal_key_expiry_reminders WHERE key_id=$1 AND state='sent'", live.Key.ID)
 	require.Zero(t, f.count(t, "SELECT attempts FROM personal_key_expiry_reminders WHERE key_id=$1", outsideDomain.Key.ID))
 	f.h.SMTP().WaitAndAssert()
-	require.NoError(t, f.h.App().Engine.Pause(f.ctx))
+	pause()
 
 	f.clock(t, live.Key.ExpiresAt.Add(-24*time.Hour))
 	require.NoError(t, f.scanner.Scan(f.ctx))
-	f.stepJobs(t)
+	ledger.seed(t, f.db, live, 1, "member@example.test", "sent")
+	ledger.seed(t, f.db, live, 1, "replacement@example.test", "sent")
+	resume(true)
 	f.h.SMTP().ExpectMessage("member@example.test", "1-day reminder")
 	f.h.SMTP().ExpectMessage("replacement@example.test", "1-day reminder")
 	f.waitCount(t, 2, "SELECT count(*) FROM personal_key_expiry_reminders WHERE key_id=$1 AND stage=1 AND state='sent'", live.Key.ID)
 	f.waitCount(t, 2, "SELECT count(*) FROM personal_key_expiry_reminders WHERE key_id=$1 AND stage=7 AND state='expired' AND attempts=0", live.Key.ID)
 	f.h.SMTP().WaitAndAssert()
+	t.Run("delivery_ledger", func(t *testing.T) {
+		require.Equal(t, 5, generation)
+		require.Equal(t, 4, f.count(t, "SELECT count(*) FROM personal_key_expiry_reminders WHERE key_id=$1 AND state='sent' AND attempts=1", live.Key.ID))
+		require.Zero(t, f.count(t, "SELECT count(*) FROM personal_key_expiry_reminders WHERE attempts>1 OR (key_id<>$1 AND attempts>0)", live.Key.ID))
+		// Eight original deliveries (including the removed owner), one
+		// replacement address and two one-day deliveries. Snoozes reuse
+		// the same jobs. Persistence can lag the last SMTP transaction.
+		f.waitCount(t, 0, "SELECT count(*) FROM river_job WHERE kind='personal_key_expiry_delivery' AND state<>'completed'")
+		require.Equal(t, 11, f.count(t, "SELECT count(*) FROM river_job WHERE kind='personal_key_expiry_delivery' AND state='completed'"))
+		require.Equal(t, 11, f.count(t, "SELECT count(DISTINCT args->>'id') FROM river_job WHERE kind='personal_key_expiry_delivery'"))
+		require.Zero(t, f.count(t, "SELECT count(*) FROM personal_key_expiry_reminders WHERE state NOT IN ('sent','expired')"))
+		require.Equal(t, 5, f.count(t, "SELECT count(*) FROM personal_key_expiry_reminders WHERE state='expired' AND attempts=0"))
+		require.Zero(t, f.count(t, "SELECT count(*) FROM personal_key_expiry_reminders WHERE key_id IN ($1,$2)", ownerDeleted.Key.ID, expires.Key.ID))
+		require.Zero(t, f.count(t, `WITH expected AS (
+            SELECT jsonb_array_elements_text($1::jsonb) AS id
+            UNION SELECT id::text FROM personal_key_expiry_reminders
+        ), deliveries AS (
+            SELECT args->>'id' AS id FROM river_job WHERE kind='personal_key_expiry_delivery'
+        )
+        SELECT count(*) FROM expected FULL JOIN deliveries USING(id)
+        WHERE expected.id IS NULL OR deliveries.id IS NULL`, removedIDs))
+	})
+	f.h.StopProducers()
+	t.Run("final_delivery", func(t *testing.T) {
+		select {
+		case <-stopped:
+		default:
+			t.Fatal("final River generation not stopped")
+		}
+		ledger.verify(t, f)
+	})
 }
 
 func TestPersonalKeyExpiryRetries(t *testing.T) {

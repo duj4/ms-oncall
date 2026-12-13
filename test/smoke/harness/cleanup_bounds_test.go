@@ -118,23 +118,24 @@ func probeActiveMockCleanup(t *testing.T, h *Harness) {
 		drop <- ctx.Err() == nil
 		return ctx.Err()
 	}
-	h.Close()
+	returned := make(chan struct{})
+	go func() { h.Close(); close(returned) }()
 	awaitTestSignal(t, canceled, "mock HTTP handler did not observe cancellation")
 	select {
 	case <-exited:
 		t.Fatal("handler exited before fixture release")
-	default:
-	}
-	select {
-	case fresh := <-drop:
-		if !fresh {
-			t.Fatal("drop context already expired")
-		}
-	default:
-		t.Fatal("drop had not been called")
+	case <-drop:
+		t.Fatal("drop raced handler")
+	case <-returned:
+		t.Fatal("cleanup returned with a live handler")
+	case <-time.After(2 * h.closeBudget.resources):
 	}
 	t.Log("mock cancellation observed before release")
 	releaseHandler()
+	awaitTestSignal(t, returned, "cleanup did not finish")
+	if !<-drop {
+		t.Fatal("drop context already expired")
+	}
 	awaitTestSignal(t, exited, "mock HTTP handler did not exit after release")
 	awaitTestSignal(t, clientDone, "mock HTTP client did not exit")
 }
@@ -142,55 +143,55 @@ func probeActiveMockCleanup(t *testing.T, h *Harness) {
 func probeMultipleStalls(t *testing.T, h *Harness) {
 	t.Helper()
 	started := make(chan string, 3)
-	exited := make(chan struct{}, 3)
 	release := make(chan struct{})
-	var once sync.Once
-	unblock := func() { once.Do(func() { close(release) }) }
-	defer unblock()
-	block := func(name string) {
-		started <- name
-		<-release
-		exited <- struct{}{}
-	}
-	h.shutdownBackend = func(context.Context) error {
-		block("application")
-		return nil
-	}
+	block := func(name string) { started <- name; <-release }
+	h.shutdownBackend = func(context.Context) error { block("application"); return nil }
 	h.closeTwilioWorkers = func() { block("worker") }
 	h.logsDone = make(chan struct{})
-	h.backendLogs = diagnosticCloser(func() error {
-		block("writer")
-		close(h.logsDone)
-		return nil
-	})
-	h.appPool, h.dropDatabase = borrowedPoolFixture(t)
-	drop := h.dropDatabase
-	called := make(chan bool, 1)
+	h.backendLogs = diagnosticCloser(func() error { block("writer"); return nil })
+	pool, giveBack := borrowedPoolFixture(t)
+	h.appPool = pool
+	drop := make(chan bool, 1)
 	h.dropDatabase = func(ctx context.Context) error {
-		called <- ctx.Err() == nil && len(started) == 3
-		return drop(ctx)
+		drop <- ctx.Err() == nil && pool.Stat().AcquiredConns() == 0
+		return errors.New(fixtureSecret + "drop_error")
 	}
-	h.Close()
-	select {
-	case ok := <-called:
-		if !ok {
-			t.Fatal("drop context was expired or an upstream fixture was not attempted")
+	returned := make(chan struct{})
+	go func() { h.Close(); close(returned) }()
+	stillOwned := func() {
+		t.Helper()
+		select {
+		case <-drop:
+			t.Fatal("DROP before completion")
+		case <-returned:
+			t.Fatal("cleanup returned early")
+		case <-started:
+			t.Fatal("next phase started before completion")
+		case <-time.After(2 * h.closeBudget.resources):
 		}
-	default:
-		t.Fatal("drop was not attempted")
+	}
+	for _, want := range []string{"application", "worker", "writer"} {
+		if got := <-started; got != want {
+			t.Fatal("cleanup phases out of order")
+		}
+		stillOwned()
+		release <- struct{}{}
+	}
+	stillOwned()
+	close(h.logsDone)
+	stillOwned()
+	giveBack()
+	awaitTestSignal(t, returned, "cleanup did not finish")
+	if !<-drop {
+		t.Fatal("drop context expired or pool still borrowed")
 	}
 	t.Log("fresh drop context verified")
-	unblock()
-	for range 3 {
-		awaitTestSignal(t, exited, "released cleanup fixture did not exit")
-	}
-	awaitTestSignal(t, h.logsDone, "released log drain did not exit")
 	t.Log("blocked fixtures released and joined")
 }
 
 // The connection is borrowed from a real pgxpool. A local in-memory startup
 // handshake gives the pool a connection without accessing a database.
-func borrowedPoolFixture(t *testing.T) (*pgxpool.Pool, func(context.Context) error) {
+func borrowedPoolFixture(t *testing.T) (*pgxpool.Pool, func()) {
 	t.Helper()
 	cfg, err := pgxpool.ParseConfig("postgres://synthetic@127.0.0.1/fixture?sslmode=disable")
 	if err != nil {
@@ -224,15 +225,9 @@ func borrowedPoolFixture(t *testing.T) (*pgxpool.Pool, func(context.Context) err
 	if err != nil {
 		t.Fatal("borrow in-memory pool connection")
 	}
-	t.Cleanup(func() {
+	return pool, func() {
 		conn.Release()
 		awaitTestSignal(t, wireDone, "pool transport remained open after connection return")
-	})
-	return pool, func(context.Context) error {
-		if pool.Stat().AcquiredConns() != 1 {
-			return nil
-		}
-		return errors.New(fixtureSecret + "drop_blocked_by_borrow")
 	}
 }
 

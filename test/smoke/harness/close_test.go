@@ -46,8 +46,12 @@ func TestHarnessCloseLifecycle(t *testing.T) {
 			},
 		}
 		if mode == "diagnostic-close-error" {
-			h.logsDone = make(chan struct{}) // No drain signal after the writer fails.
+			h.logsDone = make(chan struct{})
+			h.closeBudget = defaultCleanupBudget
+			h.closeBudget.logs = 50 * time.Millisecond
+			time.AfterFunc(250*time.Millisecond, func() { close(h.logsDone) })
 		}
+		defer h.Close()
 		defer h.Close()
 		switch mode {
 		case "ordinary-failure":
