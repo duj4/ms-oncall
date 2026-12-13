@@ -15,7 +15,7 @@ func TestEmbeddedCanonicalHistory(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got, want := len(history.entries), 321; got != want {
+	if got, want := len(history.entries), 322; got != want {
 		t.Fatalf("canonical entry count = %d, want %d", got, want)
 	}
 	if tail := history.entries[313]; tail.ID != "20261206154550-personal-graphql-api-key.sql" || tail.PredecessorID != "20261206115044-service-integration-key-expiry-notification.sql" {
@@ -42,6 +42,11 @@ func TestEmbeddedCanonicalHistory(t *testing.T) {
 	}
 	if entry := history.entries[320]; entry.Name != "notification-response" || entry.PredecessorID != history.entries[319].ID {
 		t.Fatalf("unexpected notification response migration: %q after %q", entry.ID, entry.PredecessorID)
+	}
+	if entry := history.entries[321]; entry.ID != "20261214090000-status-contact-ownership.sql" ||
+		entry.PredecessorID != history.entries[320].ID ||
+		entry.SHA256 != "4a38081559deaabba798a0a8814fee49abd65bfdd4a419b71350f52833dd2502" {
+		t.Fatalf("unexpected status contact migration: %q after %q, SHA-256 %s", entry.ID, entry.PredecessorID, entry.SHA256)
 	}
 	// The exact original manifest, all 1–290 SQL digests and provenance are
 	// pinned by the append-aware A1 prefix check; no old entry is relaxed.

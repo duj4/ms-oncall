@@ -2576,6 +2576,35 @@
           "sha256": "5aab8c56269d0d0072182bd8bcca2df4f26e2b54b3cc6ea59821e09ad36e2ff5"
         }
       ]
+    },
+    {
+      "id": "ms-oncall-status-contact-ownership",
+      "first_position": 322,
+      "provenance": "MS_ONCALL",
+      "source": {
+        "kind": "MS_ONCALL_CHECKPOINT_BASE",
+        "repository": "https://github.com/duj4/ms-oncall",
+        "checkpoint": "ORGANIZATION_ASSIGNMENT_INTEGRITY",
+        "base_commit": "5fb1782fa46e91a9264173ae6f07270cf60625b4",
+        "base_tree": "c3b108f78101a9304059e09392358a6094c7f646",
+        "authorization_repository": "https://github.com/duj4/ms-oncall-project",
+        "authorization_commit": "4c135098b34b832e0ff2c119a39c213e3e85f630",
+        "authorization_tree": "17c66e31cd6e3c26537cd2aa1bd1280dbed9f920"
+      },
+      "depends_on": {
+        "bundle_id": "ms-oncall-g-alert",
+        "migration_id": "20261212090100-notification-response.sql",
+        "sha256": "5aab8c56269d0d0072182bd8bcca2df4f26e2b54b3cc6ea59821e09ad36e2ff5",
+        "evidence": "APPEND_AFTER_EXACT_POSITION_321"
+      },
+      "adaptation_evidence": "QUALIFY_STATUS_CONTACT_OWNER_LOOKUP_FOR_NESTED_USER_UPDATES",
+      "entries": [
+        {
+          "id": "20261214090000-status-contact-ownership.sql",
+          "original_id": "20261214090000-status-contact-ownership.sql",
+          "sha256": "4a38081559deaabba798a0a8814fee49abd65bfdd4a419b71350f52833dd2502"
+        }
+      ]
     }
   ]
 }
