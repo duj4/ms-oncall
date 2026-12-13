@@ -18,7 +18,7 @@ import (
 )
 
 func TestPostgresGAlertCanonicalSchema(t *testing.T) {
-	ctx, database, _ := boundedAuditDB(t, 321)
+	ctx, database, _ := boundedAuditDB(t, len(Names()))
 	conn, err := database.Connect(ctx)
 	require.NoError(t, err)
 	defer conn.Close(ctx)
@@ -83,6 +83,12 @@ func TestPostgresGAlertUpgradeDedupNamespaces(t *testing.T) {
 	applied, err = migrator.Up(ctx, "notification-response")
 	require.NoError(t, err)
 	require.Equal(t, 1, applied)
+	// Exercise the notification downgrade guard before later migrations can mask it.
+	_, err = migrator.Down(ctx, "alert-operations")
+	require.ErrorContains(t, err, "Notification response authority migration is forward-only")
+	applied, err = migrator.Up(ctx, "")
+	require.NoError(t, err)
+	require.Equal(t, len(Names())-321, applied)
 	require.NoError(t, migrator.VerifyAll(ctx))
 	for summary, wanted := range map[string]string{
 		"Explicit Manual":  "manual-user:1:shared",
@@ -116,6 +122,12 @@ func testGAlertNotificationLifecycle(t *testing.T, combined bool) {
 	n, err := m.Up(ctx, "notification-response")
 	require.NoError(t, err)
 	require.Equal(t, 2, n)
+	// Exercise the notification downgrade guard before later migrations can mask it.
+	_, err = m.Down(ctx, "alert-operations")
+	require.ErrorContains(t, err, "Notification response authority migration is forward-only")
+	n, err = m.Up(ctx, "")
+	require.NoError(t, err)
+	require.Equal(t, len(Names())-321, n)
 	require.NoError(t, m.VerifyAll(ctx))
 	var trusted sql.NullTime
 	require.NoError(t, db.QueryRowContext(ctx, `SELECT closed_at FROM alerts WHERE id=$1`, a).Scan(&trusted))

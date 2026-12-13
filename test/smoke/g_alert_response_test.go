@@ -291,6 +291,24 @@ func TestGAlertRepeatNine(t *testing.T) {
 	require.Equal(t, 9, loopCount)
 }
 
+func TestGAlertRoleChangeRetainsResponse(t *testing.T) {
+	h := harness.NewHarness(t, multiAckSQL, "")
+	defer h.Close()
+	tw := h.Twilio(t)
+	sent := tw.Device(h.Phone("1")).ExpectSMS("testing")
+	tw.Device(h.Phone("2")).ExpectSMS("testing")
+	user, cm := h.UUID("u1"), h.UUID("c1")
+	sd8Exec(t, h, `UPDATE users SET alert_status_log_contact_method_id=$2 WHERE id=$1`, user, cm)
+	before := statusVersions(t, h.App().DB(), user, cm)
+	sd8Exec(t, h, `UPDATE user_organization_assignments SET organization_role=
+		CASE WHEN organization_role='ORG_ADMIN' THEN 'ORG_MEMBER'::ms_oncall_user_organization_role
+		ELSE 'ORG_ADMIN'::ms_oncall_user_organization_role END WHERE user_id=$1`, user)
+	after := statusVersions(t, h.App().DB(), user, cm)
+	require.Equal(t, assignmentVersions{before.key + 1, before.membership, before.contact}, after)
+	sent.ThenReply(notificationReply(t, sent, 1)).ThenExpect("Response applied to 1 of 1 notified alerts")
+	multiAckStatus(t, h, 198, "active")
+}
+
 func TestGAlertNotificationTransferRecovery(t *testing.T) {
 	fixture := multiAckSQL + `
 		INSERT INTO organizations(id, classification, display_name, canonical_name)
@@ -307,6 +325,8 @@ func TestGAlertNotificationTransferRecovery(t *testing.T) {
 	d1, d2 := tw.Device(h.Phone("1")), tw.Device(h.Phone("2"))
 	old := d1.ExpectSMS("testing")
 	db := h.App().DB()
+	sd8Exec(t, h, `UPDATE users SET alert_status_log_contact_method_id=$2 WHERE id=$1`, h.UUID("u1"), h.UUID("c1"))
+	initial := statusVersions(t, db, h.UUID("u1"), h.UUID("c1"))
 	var stage, before uuid.UUID
 	require.NoError(t, db.QueryRow(`SELECT stage_entry_id FROM escalation_policy_state WHERE alert_id=198`).Scan(&stage))
 	require.NoError(t, db.QueryRow(`SELECT membership_response_version FROM users WHERE id=$1`, h.UUID("u1")).Scan(&before))
@@ -321,6 +341,8 @@ func TestGAlertNotificationTransferRecovery(t *testing.T) {
 	_, err = tx.Exec(`INSERT INTO escalation_policy_actions(escalation_policy_step_id,user_id) VALUES($1,$2)`, h.UUID("esid"), h.UUID("u2"))
 	require.NoError(t, err)
 	require.NoError(t, tx.Commit())
+	moved := statusVersions(t, db, h.UUID("u1"), h.UUID("c1"))
+	initial.requireMembershipChange(t, moved)
 
 	h.FastForward(2 * time.Minute)
 	replacement := d2.ExpectSMS("testing")
@@ -332,6 +354,7 @@ func TestGAlertNotificationTransferRecovery(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, db.QueryRow(`SELECT membership_response_version FROM users WHERE id=$1`, h.UUID("u1")).Scan(&current))
 	require.NotEqual(t, before, current)
+	moved.requireMembershipChange(t, statusVersions(t, db, h.UUID("u1"), h.UUID("c1")))
 	old.ThenReply(notificationReply(t, old, 1)).ThenExpect("Response unavailable")
 	multiAckStatus(t, h, 198, "triggered")
 	replacement.ThenReply(notificationReply(t, replacement, 1)).ThenExpect("Response applied to 1 of 1 notified alerts")

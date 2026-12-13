@@ -289,15 +289,53 @@ func TestCMNRDeleteAuditLateExplicitCascade(t *testing.T) {
 	require.NoError(t, err)
 	_, err = tx.Exec(`UPDATE users SET alert_status_log_contact_method_id=$2 WHERE id=$1`, cmnrUser("alice"), f.cm[0])
 	require.NoError(t, err)
+	versions := statusVersions(t, tx, cmnrUser("alice"), f.cm[0])
 	_, err = tx.Exec(`UPDATE user_organization_assignments SET effective_organization_id=$2,effective_normal_organization_id=$2 WHERE user_id=$1`, cmnrUser("alice"), cmnrUser("org-b"))
 	require.NoError(t, err)
 	require.NoError(t, tx.Commit())
+	owner, home := cmnrUser("alice"), cmnrUser("org-b")
+	committed := statusVersions(t, db, owner, f.cm[0])
+	versions.requireMembershipChange(t, committed)
+	var subject int64
+	require.NoError(t, db.QueryRow(`SELECT id FROM auth_subjects WHERE cm_id=$1 AND user_id=$2`, f.cm[0], owner).Scan(&subject))
 	freshRows := cmnrSnapshot(t, db)
+	require.Contains(t, freshRows, "NR:"+late)
+	requireIntact := func() {
+		t.Helper()
+		require.Equal(t, freshRows, cmnrSnapshot(t, db))
+		require.Equal(t, committed, statusVersions(t, db, owner, f.cm[0]))
+		require.EqualValues(t, 1, sd8Scalar(t, h, `SELECT count(*) FROM auth_subjects s
+			JOIN user_organization_assignments a ON a.user_id=s.user_id
+			WHERE s.id=$1 AND s.user_id=$2 AND s.cm_id=$3 AND a.effective_organization_id=$4`, subject, owner, f.cm[0], home))
+		require.Zero(t, cmnrAuditCount(t, h, "success_witness"))
+	}
+	requireIntact()
 	ok, err = app.Mutation().DeleteAll(sd3System(), input, confirmation)
 	smokeDeletionCode(t, err, ds.DeletionDependencyChanged)
 	require.False(t, ok)
-	require.Equal(t, freshRows, cmnrSnapshot(t, db))
-	require.Zero(t, cmnrAuditCount(t, h, "success_witness"))
+	requireIntact()
+
+	// Fail at commit, after the actual cascade and success insert. The sequence
+	// survives rollback and proves the fault ran for this complete closure.
+	fresh := smokePlanConfirmation(t, h, sd3System(), input)
+	require.NotEqual(t, confirmation.ExpectedImpactVersion, fresh.ExpectedImpactVersion)
+	sd8Exec(t, h, `CREATE SEQUENCE late_commit_hits;
+		CREATE FUNCTION reject_late_commit() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN
+			IF jsonb_array_length(NEW.effects)=4 AND NOT EXISTS (SELECT FROM user_contact_methods WHERE id=NEW.root_id) THEN
+				PERFORM nextval('late_commit_hits');
+				RAISE EXCEPTION 'reject synthetic commit' USING ERRCODE='23514';
+			END IF;
+			RETURN NULL;
+		END $$;
+		CREATE CONSTRAINT TRIGGER reject_late_commit AFTER INSERT ON user_cmnr_delete_audit_events
+		DEFERRABLE INITIALLY DEFERRED FOR EACH ROW WHEN (NEW.record_kind='success_witness')
+		EXECUTE FUNCTION reject_late_commit()`)
+	ok, err = app.Mutation().DeleteAll(sd3System(), input, fresh)
+	require.Error(t, err)
+	require.False(t, ok)
+	require.EqualValues(t, 1, sd8Scalar(t, h, `SELECT last_value FROM late_commit_hits WHERE is_called`))
+	requireIntact()
+	sd8Exec(t, h, `DROP TRIGGER reject_late_commit ON user_cmnr_delete_audit_events`)
 	// A distinct, newly previewed request is now executable. The late NR is
 	// exactly one implicit effect, never an explicit root or a duplicate.
 	smokeDeleteFencesWriter(t, h, app, input, "user_contact_methods", f.cm[0])
@@ -311,6 +349,38 @@ func TestCMNRDeleteAuditLateExplicitCascade(t *testing.T) {
 	require.Equal(t, cmnrUser("org-b"), target)
 	require.Equal(t, 4, effects, "two NRs, same-owner Subject and status setting")
 	require.Zero(t, sd8Scalar(t, h, `SELECT count(*) FROM user_notification_rules WHERE contact_method_id=$1`, f.cm[0]))
+	require.Zero(t, sd8Scalar(t, h, `SELECT count(*) FROM auth_subjects WHERE id=$1`, subject))
+	// The FK clearing the status setting and the success witness must commit together.
+	var raw []byte
+	require.NoError(t, db.QueryRow(`SELECT e.effects FROM user_cmnr_delete_audit_events e
+		JOIN users u ON u.id=e.root_owner_user_id AND u.xmin=e.xmin
+		WHERE e.root_id=$1 AND e.record_kind='success_witness' AND u.id=$2
+		AND u.alert_status_log_contact_method_id IS NULL AND u.personal_key_authority_version=$3
+		AND u.membership_response_version=$4`, f.cm[0], owner, committed.key, committed.membership).Scan(&raw))
+	var closure []audit.Effect
+	require.NoError(t, json.Unmarshal(raw, &closure))
+	var identities []string
+	for _, e := range closure {
+		require.Equal(t, owner, e.OwnerUserID.String())
+		require.Equal(t, audit.NullableID(uuid.MustParse(home)), e.TargetOrganizationID)
+		switch e.ResourceType {
+		case audit.NotificationRule:
+			require.Equal(t, "IMPLICIT_FK_CASCADE", e.Provenance)
+			require.NotNil(t, e.ResourceUUID)
+			identities = append(identities, e.ResourceUUID.String())
+		case "auth_subject":
+			require.Equal(t, &subject, e.ResourceNumericID)
+			identities = append(identities, "auth_subject")
+			require.Equal(t, "IMPLICIT_FK_CASCADE", e.Provenance)
+		case "user_status_contact_setting":
+			require.Equal(t, audit.NullableID(uuid.MustParse(owner)), e.ResourceUUID)
+			identities = append(identities, "status")
+			require.Equal(t, "IMPLICIT_FK_SET_NULL", e.Provenance)
+		default:
+			t.Fatalf("unexpected effect %s", e.ResourceType)
+		}
+	}
+	require.ElementsMatch(t, []string{f.nr[0], late, "auth_subject", "status"}, identities)
 	require.NotContains(t, cmnrAuditRows(t, h), "SYNTHETIC_CONCURRENT_SUBJECT")
 }
 
