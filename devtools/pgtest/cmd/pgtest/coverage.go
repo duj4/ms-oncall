@@ -27,6 +27,8 @@ import (
 // ordinary run, executable, checkout contents and a fresh run ID.
 type coveragePlan struct {
 	Run, Source, Runner, Go, Mailpit, Ordinary string
+	Head, Tree                                 string
+	OrdinaryStart, Ready                       int64
 	Tests                                      map[string][]string
 }
 
@@ -66,7 +68,13 @@ func coverageIdentity() (coveragePlan, error) {
 		return id, errCoverage
 	}
 	files := strings.Split(strings.TrimSuffix(string(raw), "\x00"), "\x00")
-	static, err := filepath.Glob("web/src/build/static/*")
+	id.Head, id.Tree, err = revision("HEAD")
+	if err != nil {
+		return id, errCoverage
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+	static, err := buildFiles(ctx, env)
 	if err != nil {
 		return id, errCoverage
 	}
@@ -90,7 +98,7 @@ func coverageIdentity() (coveragePlan, error) {
 
 func (p coveragePlan) current() bool {
 	id, err := coverageIdentity()
-	return err == nil && id.Source == p.Source && id.Runner == p.Runner && id.Go == p.Go && id.Mailpit == p.Mailpit
+	return err == nil && id.Source == p.Source && id.Runner == p.Runner && id.Go == p.Go && id.Mailpit == p.Mailpit && p.sameRevision(id)
 }
 
 // Read only the Runner's exact wire format. Unmarshalling alone would
@@ -110,7 +118,7 @@ func canonicalFile(path string, v any) (string, error) {
 func loadPlan(dir string) (coveragePlan, string, error) {
 	var plan coveragePlan
 	hash, err := canonicalFile(filepath.Join(dir, "plan.json"), &plan)
-	if err != nil || !filepath.IsAbs(dir) || len(plan.Run) != 32 || len(plan.Ordinary) != 64 || !plan.current() || len(plan.Tests) != len(coverageSuites) {
+	if err != nil || !filepath.IsAbs(dir) || len(plan.Run) != 32 || len(plan.Ordinary) != 64 || plan.OrdinaryStart <= 0 || plan.Ready <= plan.OrdinaryStart || !plan.current() || len(plan.Tests) != len(coverageSuites) {
 		return plan, "", errCoverage
 	}
 	for _, suite := range coverageSuites {
@@ -161,7 +169,8 @@ func ordinaryResults(raw []byte, plan coveragePlan) (map[string]map[string]strin
 	parts := map[string]*bytes.Buffer{}
 	for line := range bytes.SplitSeq(bytes.TrimSuffix(raw, []byte{'\n'}), []byte{'\n'}) {
 		e, ok := decodeTestEvent(line)
-		if !ok {
+		stamp, err := time.Parse(time.RFC3339Nano, e.Time)
+		if !ok || err != nil || stamp.UnixNano() < plan.OrdinaryStart || stamp.UnixNano() > plan.Ready {
 			return nil, errCoverage
 		}
 		if parts[e.Package] == nil {
@@ -198,11 +207,38 @@ func ordinaryResults(raw []byte, plan coveragePlan) (map[string]map[string]strin
 	return results, nil
 }
 
+func discoverCoverage(ctx context.Context, timeout time.Duration) (map[string][]string, error) {
+	tests := map[string][]string{}
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	env := privateEnv(os.Environ())
+	for _, suite := range coverageSuites {
+		p, status, err := runCommand(ctx, env, "go", "test", "-buildvcs=false", "-list", "^Test", suites[suite].target)
+		if err != nil || !status.succeeded() {
+			return nil, errors.New("coverage discovery failed")
+		}
+		for line := range strings.SplitSeq(string(p.stdout()), "\n") {
+			if strings.HasPrefix(line, "Test") {
+				tests[suite] = append(tests[suite], line)
+			}
+		}
+		slices.Sort(tests[suite])
+	}
+	return tests, nil
+}
+
 func coverageCommand(ctx context.Context, opts options, ordinary bool) error {
 	if !ordinary {
 		plan, hash, err := loadPlan(opts.coverage)
 		if err != nil {
 			return err
+		}
+		if !plan.rebuilt(ctx) {
+			return errors.New("coverage runner differs from source build")
+		}
+		fresh, err := discoverCoverage(ctx, opts.timeout)
+		if err != nil || !reflect.DeepEqual(fresh, plan.Tests) {
+			return errCoverage
 		}
 		result, err := compareCoverage(opts.coverage, plan, hash)
 		if err != nil {
@@ -214,27 +250,22 @@ func coverageCommand(ctx context.Context, opts options, ordinary bool) error {
 	if err != nil {
 		return err
 	}
+	if !plan.rebuilt(ctx) {
+		return errors.New("coverage runner differs from source build")
+	}
 	var nonce [16]byte
 	if _, err := rand.Read(nonce[:]); err != nil {
 		return errCoverage
 	}
 	plan.Run = fmt.Sprintf("%x", nonce)
-	plan.Tests = map[string][]string{}
+	plan.Tests, err = discoverCoverage(ctx, opts.timeout)
+	if err != nil {
+		return err
+	}
 	ctx, cancel := context.WithTimeout(ctx, opts.timeout)
 	defer cancel()
 	env := privateEnv(os.Environ())
-	for _, suite := range coverageSuites {
-		p, status, err := runCommand(ctx, env, "go", "test", "-buildvcs=false", "-list", "^Test", suites[suite].target)
-		if err != nil || !status.succeeded() {
-			return errors.New("coverage discovery failed")
-		}
-		for line := range strings.SplitSeq(string(p.stdout()), "\n") {
-			if strings.HasPrefix(line, "Test") {
-				plan.Tests[suite] = append(plan.Tests[suite], line)
-			}
-		}
-		slices.Sort(plan.Tests[suite])
-	}
+	plan.OrdinaryStart = time.Now().UnixNano()
 	p, status, runErr := runCommand(ctx, env, "go", "test", "-json", "-count=1", "./...")
 	forward, stop := context.WithTimeout(context.Background(), outputDrainBudget)
 	defer stop()
@@ -244,6 +275,7 @@ func coverageCommand(ctx context.Context, opts options, ordinary bool) error {
 	if runErr != nil || !status.succeeded() || !plan.current() {
 		return errors.New("ordinary Go run or source check failed")
 	}
+	plan.Ready = time.Now().UnixNano()
 	plan.Ordinary, err = eventDigest(p.stdout())
 	if err != nil {
 		return err
@@ -271,7 +303,7 @@ func checkBatch(r receipt, raw []byte, exit int, plan coveragePlan, hash string)
 		return errCoverage
 	}
 	timeout, err := time.ParseDuration(r.Timeout)
-	if err != nil || timeout < time.Second || timeout > 30*time.Minute || timeout.String() != r.Timeout {
+	if err != nil || timeout < time.Second || timeout > 30*time.Minute || timeout.String() != r.Timeout || r.Admitted < plan.Ready || r.Released > time.Now().UnixNano() || r.GoEnd-r.GoStart > int64(timeout)+int64(processStopBudget+outputDrainBudget) {
 		return errCoverage
 	}
 	replay := receipt{Suite: r.Suite, ExpectedTests: r.ExpectedTests, PackageResult: "NOT RUN", TestEvents: map[string]string{}}
@@ -279,7 +311,15 @@ func checkBatch(r receipt, raw []byte, exit int, plan coveragePlan, hash string)
 		replay.TestEvents[name] = "NOT RUN"
 	}
 	parseErr := parseTestResults(raw, packageID(r.Suite), &replay)
-	if replay.invalidStream || !maps.Equal(replay.TestEvents, r.TestEvents) || !reflect.DeepEqual(replay.ResultProblems, r.ResultProblems) ||
+	if replay.PackageResult != "PASS" && replay.PackageResult != "FAIL" {
+		return errCoverage
+	}
+	for test, status := range replay.TestEvents {
+		if status == "SKIP" && !disabledCase(r.Suite, test) {
+			return errCoverage
+		}
+	}
+	if !r.containsEvents(raw) || replay.invalidStream || !maps.Equal(replay.TestEvents, r.TestEvents) || !reflect.DeepEqual(replay.ResultProblems, r.ResultProblems) ||
 		replay.PackageResult != r.PackageResult || (*r.TestExitCode != 0 && *r.TestExitCode != 1) || (*r.TestExitCode == 1) != (r.PackageResult == "FAIL") {
 		return errCoverage
 	}
@@ -342,11 +382,11 @@ func compareCoverage(dir string, plan coveragePlan, hash string) (comparison, er
 			return empty, err
 		}
 		raw, exit, err := readRun(dir, name)
-		if err != nil || checkBatch(r, raw, exit, plan, hash) != nil || used[r.ClusterMarker] {
+		if err != nil || checkBatch(r, raw, exit, plan, hash) != nil || !newInstance(r, used) || !checkAdmission(filepath.Join(dir, name+".instance"), &r) {
 			return empty, errCoverage
 		}
-		used[r.ClusterMarker] = true
-		for _, suffix := range []string{".json", ".log", ".exit"} {
+
+		for _, suffix := range []string{".json", ".log", ".exit", ".instance"} {
 			expectedFiles[name+suffix] = true
 		}
 		pkg := packageID(r.Suite)

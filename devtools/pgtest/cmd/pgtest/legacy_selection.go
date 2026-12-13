@@ -19,12 +19,18 @@ func discoveredSuite(target string) suiteSpec {
 			known[name] = children
 		}
 	}
-	spec := suiteSpec{target: target, tests: known, variableSubtests: true, listTests: true, parents: make(map[string]string)}
+	spec := suiteSpec{target: target, tests: known, listTests: true, parents: make(map[string]string)}
 	switch target {
 	case "./test/smoke":
 		spec.requireSmokeCases()
+		spec.requireSmokeTables()
+		spec.requirePrivacy()
+		spec.requirePagination()
+		spec.requireCampaign()
 	case "./migrate":
 		spec.requireMigrationCases()
+		spec.requireMigrationTables()
+		spec.requireHeaders()
 	}
 	return spec
 }
@@ -93,4 +99,14 @@ func init() {
 		"TestScheduleTargetUpdateNativeReceiptScopeAndZero":             nil,
 		"TestScheduleTargetUpdateNativeRuleMatrix":                      nil,
 	}}
+
+	// The shorter entry point uses the same contract as package discovery.
+	native := suites["schedule-target-native"]
+	smoke := suites["legacy-smoke"]
+	for top := range native.tests {
+		native.tests[top] = smoke.tests[top]
+	}
+	native.parents = smoke.parents
+	native.variableSubtests = false
+	suites["schedule-target-native"] = native
 }

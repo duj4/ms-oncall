@@ -42,7 +42,7 @@ func (r *receipt) reconcile() error {
 		server := r.Processes["postgres"]
 		if !r.WorkRemoved || r.RetainedWork != "" || !r.processesReaped() ||
 			(server.Started && (!server.succeeded() || !r.ClusterStopped || !r.SocketRemoved)) ||
-			(r.TestsStarted && (!r.TestProcessesGone || !r.DatabaseCheck || len(r.InitialDatabases) == 0 ||
+			(r.TestsStarted && (!r.validRelease() || !r.TestProcessesGone || !r.DatabaseCheck || len(r.InitialDatabases) == 0 ||
 				!slices.Equal(r.InitialDatabases, r.FinalDatabases) || r.ResidualDatabases != 0)) {
 			r.Cleanup = "FAIL"
 		}
@@ -55,7 +55,7 @@ func (r *receipt) reconcile() error {
 
 func (r *receipt) processesReaped() bool {
 	for _, p := range r.Processes {
-		if p.Started && (!p.GroupGone || !p.OutputComplete || p.ExitCode == nil) {
+		if p.Started && (p.PipeUnverified || !p.GroupGone || (!p.OutputComplete && !p.Truncated) || p.ExitCode == nil) {
 			return false
 		}
 	}
@@ -63,12 +63,12 @@ func (r *receipt) processesReaped() bool {
 }
 
 func (p processReceipt) succeeded() bool {
-	return p.Started && p.OutputComplete && p.ExitCode != nil && *p.ExitCode == 0
+	return p.Started && !p.Truncated && p.OutputComplete && p.ExitCode != nil && *p.ExitCode == 0
 }
 
 func (r *receipt) validExecution() bool {
 	system, err := strconv.ParseUint(r.SystemID, 10, 64)
-	if err != nil || system == 0 || !markerPattern.MatchString(r.ClusterMarker) ||
+	if err != nil || system == 0 || strconv.FormatUint(system, 10) != r.SystemID || !r.validInstance() || !markerPattern.MatchString(r.ClusterMarker) ||
 		r.PostgreSQLVersion != postgresVersion || r.MailpitVersion == "" {
 		return false
 	}
@@ -82,7 +82,7 @@ func (r *receipt) validExecution() bool {
 	for _, tool := range requiredTools {
 		p := r.Processes[tool]
 		if tool == "go_test" {
-			if !p.Started || !p.OutputComplete || p.ExitCode == nil || *p.ExitCode != *r.TestExitCode {
+			if !p.Started || p.Truncated || !p.OutputComplete || p.ExitCode == nil || *p.ExitCode != *r.TestExitCode {
 				return false
 			}
 		} else if !p.succeeded() {

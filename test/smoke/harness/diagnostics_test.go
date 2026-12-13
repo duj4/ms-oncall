@@ -69,21 +69,20 @@ func TestBackendObserver(t *testing.T) {
 		h.SetD08EngineEvidence(&evidence)
 		logger := logrus.New()
 		logger.SetOutput(&pipe)
-		logger.SetFormatter(&logrus.JSONFormatter{})
-		hook := &backendObserver{h: h}
-		logger.AddHook(hook)
+		h.observe(logger)
+		h.phase.Store(running)
 		const count = 64
 		const marker = "synthetic-private-data"
 		var wg sync.WaitGroup
-		for i := range count {
+		for range count {
 			h.ExpectBackendError(marker)
 			wg.Go(func() {
-				h.phase.Store(uint32(i % 5))
+
 				logger.WithError(fmt.Errorf("%s: %w", marker, context.Canceled)).Error(marker)
 			})
 		}
 		wg.Wait()
-		require.Equal(t, uint64(count), hook.sequence.Load())
+		require.Equal(t, uint64(count), h.sequence.Load())
 		decoder := json.NewDecoder(bytes.NewReader(pipe.Bytes()))
 		seen := map[uint64]bool{}
 		for range count {

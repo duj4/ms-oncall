@@ -276,6 +276,15 @@ func TestPersonalKeyExpiryAdmissionChanges(t *testing.T) {
 	outsideDomain := f.issue(t, "b", &seven)
 	require.NoError(t, f.scanner.Scan(f.ctx))
 	require.Equal(t, 8, f.count(t, "SELECT count(*) FROM personal_key_expiry_reminders"))
+	ledger := expiryLedger{}
+	ledger.seed(t, f.db, live, 7, "member@example.test", "sent")
+	ledger.seed(t, f.db, live, 7, "deleted@example.test", "expired")
+	ledger.seed(t, f.db, live, 7, "changed@example.test", "expired")
+	ledger.seed(t, f.db, revoked, 7, "revoked@example.test", "expired")
+	ledger.seed(t, f.db, invalidated, 7, "invalidated@example.test", "expired")
+	ledger.seed(t, f.db, ownerDeleted, 7, "owner-deleted@example.test", "deleted")
+	ledger.seed(t, f.db, expires, 1, "exact-expiration@example.test", "deleted")
+	ledger.seed(t, f.db, outsideDomain, 7, "domain-only@west.corp.test", "expired")
 	// Owner deletion and retention remove two reminders. Keep their jobs
 	// accountable by retaining the synthetic IDs in memory only.
 	var removedIDs string
@@ -319,6 +328,7 @@ func TestPersonalKeyExpiryAdmissionChanges(t *testing.T) {
 	f.config(t, func(c *config.Config) { c.SMTP.Enable = true })
 	s2Exec(t, f.s2Fixture, "UPDATE user_contact_methods SET disabled=false WHERE id=$1", changed)
 	require.NoError(t, f.scanner.Scan(f.ctx))
+	ledger.seed(t, f.db, live, 7, "replacement@example.test", "sent")
 	resume(true)
 	f.h.SMTP().ExpectMessage("member@example.test", "Personal GraphQL API key expiry reminder")
 	f.h.SMTP().ExpectMessage("replacement@example.test", "Personal GraphQL API key expiry reminder")
@@ -329,6 +339,8 @@ func TestPersonalKeyExpiryAdmissionChanges(t *testing.T) {
 
 	f.clock(t, live.Key.ExpiresAt.Add(-24*time.Hour))
 	require.NoError(t, f.scanner.Scan(f.ctx))
+	ledger.seed(t, f.db, live, 1, "member@example.test", "sent")
+	ledger.seed(t, f.db, live, 1, "replacement@example.test", "sent")
 	resume(true)
 	f.h.SMTP().ExpectMessage("member@example.test", "1-day reminder")
 	f.h.SMTP().ExpectMessage("replacement@example.test", "1-day reminder")
@@ -356,6 +368,15 @@ func TestPersonalKeyExpiryAdmissionChanges(t *testing.T) {
         )
         SELECT count(*) FROM expected FULL JOIN deliveries USING(id)
         WHERE expected.id IS NULL OR deliveries.id IS NULL`, removedIDs))
+	})
+	f.h.StopProducers()
+	t.Run("final_delivery", func(t *testing.T) {
+		select {
+		case <-stopped:
+		default:
+			t.Fatal("final River generation not stopped")
+		}
+		ledger.verify(t, f)
 	})
 }
 

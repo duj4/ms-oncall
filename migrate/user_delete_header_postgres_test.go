@@ -147,6 +147,8 @@ func TestPostgresUserDeleteHeaderNullTypes(t *testing.T) {
 			assert.False(t, accepted.Bool)
 			assert.Error(t, commitErr)
 			assert.Zero(t, durable)
+			rejected := goErr != nil && accepted.Valid && !accepted.Bool && insertErr != nil && commitErr != nil
+			t.Attr("pgtest.checked", fmt.Sprintf("rejected=%t durable=%d", rejected, durable))
 		})
 	}
 }

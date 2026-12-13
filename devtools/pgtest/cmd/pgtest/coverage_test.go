@@ -18,7 +18,7 @@ func eventsFor(t *testing.T, suite string, actions ...string) []byte {
 	var b bytes.Buffer
 	for _, line := range actions {
 		action, name, _ := strings.Cut(line, " ")
-		require.NoError(t, json.NewEncoder(&b).Encode(testEvent{Action: action, Package: packageID(suite), Test: name}))
+		require.NoError(t, json.NewEncoder(&b).Encode(testEvent{Time: "1970-01-01T00:00:00.000000003Z", Action: action, Package: packageID(suite), Test: name}))
 	}
 	return b.Bytes()
 }
@@ -91,6 +91,8 @@ func TestPrivateScenarioTrees(t *testing.T) {
 func TestOrdinaryEventValidation(t *testing.T) {
 	const suite = "legacy-smoke"
 	const name = "TestParent"
+	suites[suite].tests[name] = []string{"literal/slash"}
+	t.Cleanup(func() { delete(suites[suite].tests, name) })
 	const child = name + "/literal/slash"
 	for _, tc := range []struct {
 		name  string
@@ -98,6 +100,9 @@ func TestOrdinaryEventValidation(t *testing.T) {
 		valid bool
 	}{
 		{"complete", []string{"run " + child, "skip " + child}, true},
+		{"parallel", []string{"run " + child, "pause " + child, "pause " + name, "cont " + name, "cont " + child, "pass " + child}, true},
+		{"early-resume", []string{"run " + child, "pause " + child, "pause " + name, "cont " + child, "cont " + name, "pass " + child}, false},
+		{"late-pause", []string{"run " + child, "pause " + name, "pause " + child, "cont " + name, "cont " + child, "pass " + child}, false},
 		{"duplicate-skip", []string{"run " + child, "skip " + child, "skip " + child}, false},
 		{"conflict", []string{"run " + child, "skip " + child, "pass " + child}, false},
 		{"missing-start", []string{"skip " + child}, false},
@@ -114,12 +119,43 @@ func TestOrdinaryEventValidation(t *testing.T) {
 	}
 }
 
+func TestParallelRelease(t *testing.T) {
+	const suite = "legacy-smoke"
+	const root = "TestDedupNotifications"
+	const a, b = root + "/email", root + "/sms"
+	for _, tc := range []struct {
+		name  string
+		steps []string
+		valid bool
+	}{
+		{"serial", []string{"pass " + a, "run " + b, "pass " + b}, true},
+		{"mixed", []string{"pause " + a, "run " + b, "pass " + b, "cont " + a, "pass " + a}, true},
+		{"both", []string{"pause " + a, "run " + b, "pause " + b, "cont " + b, "cont " + a, "pass " + b, "pass " + a}, true},
+		{"late-parent", []string{"pause " + a, "run " + b, "pass " + b, "cont " + a, "pass " + a, "pause " + root, "cont " + root}, false},
+		{"late-run", []string{"pause " + a, "cont " + a, "pass " + a, "run " + b, "pass " + b}, false},
+		{"early-cont", []string{"pause " + a, "run " + b, "cont " + a, "pass " + b, "pass " + a}, false},
+		{"late-sibling-pause", []string{"pause " + a, "run " + b, "cont " + a, "pause " + b, "cont " + b, "pass " + b, "pass " + a}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			actions := append([]string{"start", "run " + root, "run " + a}, tc.steps...)
+			raw := eventsFor(t, suite, append(actions, "pass "+root, "pass")...)
+			r := resultFixture(t, suite, root)
+			require.Equal(t, tc.valid, parseTestResults(raw, packageID(suite), &r) == nil)
+			require.Equal(t, !tc.valid, r.invalidStream)
+		})
+	}
+}
+
 func TestCoverageComparison(t *testing.T) {
-	for _, change := range []string{"none", "missing", "duplicate", "exit", "identity", "unexpected", "different-events", "repeated-skip", "truncated", "invalid-receipt", "tool", "selection", "status", "digest", "cleanup", "ordinary-only", "private-skip"} {
+	for _, suite := range coverageSuites {
+		suites[suite].tests["TestTop"] = []string{"a/b"}
+		t.Cleanup(func() { delete(suites[suite].tests, "TestTop") })
+	}
+	for _, change := range []string{"none", "missing", "duplicate", "exit", "identity", "unexpected", "different-events", "repeated-skip", "truncated", "invalid-receipt", "tool", "selection", "status", "digest", "cleanup", "ordinary-only", "private-skip", "package-skip", "system", "alias", "marker", "work", "socket", "instance", "start", "end", "stop", "inventory", "no-instance", "go-exit", "truncated-process"} {
 		t.Run(change, func(t *testing.T) {
 			dir := t.TempDir()
 			write := func(name string, data []byte) { require.NoError(t, os.WriteFile(filepath.Join(dir, name), data, 0600)) }
-			plan := coveragePlan{Mailpit: "fixture", Tests: map[string][]string{}}
+			plan := coveragePlan{Mailpit: "fixture", OrdinaryStart: 1, Ready: 3, Tests: map[string][]string{}}
 			const hash = "test-plan"
 			var ordinary []byte
 			for _, suite := range coverageSuites {
@@ -131,8 +167,13 @@ func TestCoverageComparison(t *testing.T) {
 				ordinary = append(ordinary, eventsFor(t, suite, append(stream, "pass TestTop", "pass")...)...)
 				raw := eventsFor(t, suite, "start", "run TestTop", "run TestTop/a/b", "pass TestTop/a/b", "pass TestTop", "pass")
 				r := resultFixture(t, suite, "TestTop")
+				r.Admitted = 3
+				r.GoStart = 3
 				if suite == "legacy-smoke" {
 					r.ClusterMarker = "pgtest_123456789abcdef0123456789abcdef0"
+					r.SystemID = "456"
+					r.WorkDirectory = filepath.Join(os.TempDir(), "pgtest-456")
+					r.Socket = filepath.Join(r.WorkDirectory, "s", ".s.PGSQL.5432")
 					if change == "missing" {
 						continue
 					}
@@ -142,8 +183,50 @@ func TestCoverageComparison(t *testing.T) {
 					if change == "private-skip" {
 						raw = eventsFor(t, suite, "start", "run TestTop", "run TestTop/a/b", "skip TestTop/a/b", "pass TestTop", "pass")
 					}
+					if change == "package-skip" {
+						raw = eventsFor(t, suite, "start", "run TestTop", "run TestTop/a/b", "pass TestTop/a/b", "pass TestTop", "skip")
+					}
 				}
 				r.Plan = hash
+				if suite == "legacy-smoke" {
+					switch change {
+					case "system":
+						r.SystemID = "123"
+					case "alias":
+						r.SystemID = "0123"
+					case "marker":
+						r.ClusterMarker = "pgtest_0123456789abcdef0123456789abcdef"
+					case "work":
+						r.WorkDirectory = filepath.Join(os.TempDir(), "pgtest-123")
+						r.Socket = filepath.Join(r.WorkDirectory, "s", ".s.PGSQL.5432")
+					case "socket":
+						r.Socket = filepath.Join(os.TempDir(), "pgtest-999", "s", ".s.PGSQL.5432")
+					case "start":
+						r.GoStart = 4
+						r.GoEnd = 5
+					case "end":
+						r.GoStart = 1
+						r.GoEnd = 2
+					case "stop":
+						r.Stopped = 4
+					case "inventory":
+						r.Inventoried = 3
+					case "go-exit":
+						r.TestExitCode = new(1)
+					case "truncated-process":
+						p := r.Processes["go_test"]
+						p.Truncated = true
+						r.Processes["go_test"] = p
+					}
+				}
+				if change != "no-instance" {
+					rec := r.admission()
+					if change == "instance" {
+						rec.SystemID = "999"
+					}
+					require.NoError(t, writeReceipt(filepath.Join(dir, suite+".instance"), rec))
+				}
+
 				r.EventsDigest, _ = eventDigest(raw)
 				err := parseTestResults(raw, packageID(suite), &r)
 				exit := "0\n"
@@ -192,7 +275,7 @@ func TestCoverageComparison(t *testing.T) {
 			write("ordinary.log", ordinary)
 			plan.Ordinary, _ = eventDigest(ordinary)
 			got, err := compareCoverage(dir, plan, hash)
-			if change != "none" && change != "private-skip" {
+			if change != "none" {
 				require.Error(t, err)
 				require.Empty(t, got.Rows)
 				return
@@ -201,12 +284,7 @@ func TestCoverageComparison(t *testing.T) {
 			require.Len(t, got.Rows, 2)
 			for _, row := range got.Rows {
 				require.Equal(t, 1, row.SkippedDescendants)
-				if change == "private-skip" && strings.Contains(row.Test, "/test/smoke/") {
-					require.Equal(t, 1, row.PrivateSkipped)
-					require.Equal(t, "FAIL", row.Receipt)
-				} else {
-					require.Equal(t, "PASS", row.Receipt)
-				}
+				require.Equal(t, "PASS", row.Receipt)
 			}
 		})
 	}

@@ -286,7 +286,7 @@ func TestGraphQLScheduleRotationMixedDeleteLockOrder(t *testing.T) {
 	require.NoError(t, err)
 	gateConnection, err := pgx.ConnectConfig(ctx, connectionConfig)
 	require.NoError(t, err)
-	defer gateConnection.Close(ctx)
+	defer closeLockConnection(t, gateConnection)
 
 	// Pause the real mixed deletion after it takes its participant/state locks,
 	// but before it can delete R2 and attempt to acquire Schedule S.
@@ -297,7 +297,7 @@ func TestGraphQLScheduleRotationMixedDeleteLockOrder(t *testing.T) {
 	require.NoError(t, gate.QueryRow(ctx, `SELECT pg_backend_pid() FROM rotations WHERE id = $1 FOR UPDATE`, otherRotationID).Scan(&gatePID))
 	observer, err := pgx.ConnectConfig(ctx, connectionConfig)
 	require.NoError(t, err)
-	defer observer.Close(ctx)
+	defer closeLockConnection(t, observer)
 
 	type mutationResult struct {
 		response harness.QLResponse
@@ -341,9 +341,8 @@ func TestGraphQLScheduleRotationMixedDeleteLockOrder(t *testing.T) {
 		deleteAll(input: [{type: rotation, id: %q}, {type: schedule, id: %q}])
 	}`, otherRotationID, scheduleID))
 	var deletionPID int
-	var observationErr error
-	require.Eventually(t, func() bool {
-		observationErr = observer.QueryRow(ctx, `
+	requireLockObservation(t, ctx, "deleteAll must hold its Rotation locks while waiting on the R2 barrier", func(ctx context.Context) (bool, error) {
+		observationErr := observer.QueryRow(ctx, `
 			SELECT coalesce(max(a.pid), 0)
 			FROM pg_stat_activity a
 			WHERE a.datname = current_database() AND $1 = ANY(pg_blocking_pids(a.pid))
@@ -356,23 +355,22 @@ func TestGraphQLScheduleRotationMixedDeleteLockOrder(t *testing.T) {
 				AND l.relation = 'rotation_state'::regclass AND l.mode = 'ExclusiveLock'
 			)
 		`, gatePID).Scan(&deletionPID)
-		return observationErr != nil || deletionPID != 0
-	}, 5*time.Second, 10*time.Millisecond, "deleteAll must hold its Rotation locks while waiting on the R2 barrier")
-	require.NoError(t, observationErr)
+		return deletionPID != 0, observationErr
+	})
 
 	update := startMutation(updateToken, fmt.Sprintf(`mutation {
 		updateScheduleTarget(input: {scheduleID: %q, target: {type: rotation, id: %q}, rules: [{}, {}]})
 	}`, scheduleID, rotationID))
 	var updateResult mutationResult
 	var updateFinished, validationBlocked bool
-	require.Eventually(t, func() bool {
+	requireLockObservation(t, ctx, "updating S/R1 must finish while the unrelated R2 deletion is paused", func(ctx context.Context) (bool, error) {
 		select {
 		case updateResult = <-update:
 			updateFinished = true
-			return true
+			return true, nil
 		default:
 		}
-		observationErr = observer.QueryRow(ctx, `
+		observationErr := observer.QueryRow(ctx, `
 			SELECT EXISTS (
 				SELECT 1 FROM pg_locks l
 				WHERE NOT l.granted AND l.mode = 'ExclusiveLock'
@@ -380,9 +378,8 @@ func TestGraphQLScheduleRotationMixedDeleteLockOrder(t *testing.T) {
 				AND $1 = ANY(pg_blocking_pids(l.pid))
 			)
 		`, deletionPID).Scan(&validationBlocked)
-		return observationErr != nil || validationBlocked
-	}, 5*time.Second, 10*time.Millisecond, "updating S/R1 must finish while the unrelated R2 deletion is paused")
-	require.NoError(t, observationErr)
+		return validationBlocked, observationErr
+	})
 
 	if validationBlocked {
 		// On the first candidate commit, releasing R2 completes the cycle:

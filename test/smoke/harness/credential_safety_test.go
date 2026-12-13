@@ -234,8 +234,7 @@ func TestHarnessCredentialOutput(t *testing.T) {
 			var pipe bytes.Buffer
 			logger := logrus.New()
 			logger.SetOutput(&pipe)
-			logger.SetFormatter(&logrus.JSONFormatter{})
-			logger.AddHook(&backendObserver{h: h})
+			h.observe(logger)
 			h.phase.Store(stopping)
 			logger.WithFields(logrus.Fields{
 				"Source": dsn, "RequestID": "r02_child_session", "HarnessEvent": "r02_child_token",
@@ -285,8 +284,8 @@ func TestHarnessCredentialOutput(t *testing.T) {
 		{"watch-fatal", "Backend: FATAL:", true},
 		{"watch-info", "Backend: INFO:", false},
 		{"watch-ignored", "Backend: IGNORE[ERROR]:", false},
-		{"watch-unknown", "Backend: UNKNOWN:", false},
-		{"watch-sql", "PASS", false},
+		{"watch-unknown", "Backend: UNKNOWN:", true},
+		{"watch-sql", "Backend: ERROR:", true},
 		{"watch-observer", "Backend event=1 phase=shutdown", true},
 		{"watch-structured", "SQLSTATE 28P01", true},
 		{"watch-unknown-fields", "Backend: ERROR: PostgreSQL error (SQLSTATE 28P01)", true},

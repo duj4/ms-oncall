@@ -559,7 +559,7 @@ func TestHumanSessionLifecycleCommitFailures(t *testing.T) {
 		begin raise exception using errcode='23514', message='synthetic rotation rejection'; end $$`)
 	f.exec(t, `create trigger fail_human_session_rotation before update of last_rotated_at
 		on auth_user_sessions for each row execute function fail_human_session_rotation()`)
-	expectRejection := f.h.ExpectBackendError("synthetic rotation rejection")
+	expectRejection := f.h.ExpectJoinedPostgresError("rotate human session", "23514", "synthetic rotation rejection")
 	require.Nil(t, f.rotate(t, raw, http.StatusServiceUnavailable).new)
 	expectRejection()
 	f.get(t, raw, http.StatusNoContent)

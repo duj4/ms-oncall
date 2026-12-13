@@ -25,9 +25,8 @@ type suiteSpec struct {
 	wholePackage     bool
 }
 
-func (s suiteSpec) allowsDynamicChildren(top string) bool {
-	_, fixed := s.tests[top]
-	return s.variableSubtests && (!s.listTests || !fixed)
+func (s suiteSpec) allowsDynamicChildren(_ string) bool {
+	return s.variableSubtests && !s.listTests
 }
 
 // Each entry specifies a reviewed top-level test and its exact subtests.
@@ -36,7 +35,7 @@ var suites = map[string]suiteSpec{
 	"personal-key-expiry": {target: "./test/smoke", tests: map[string][]string{
 		"TestPersonalKeyExpiryMigration":        nil,
 		"TestPersonalKeyExpiryDelivery":         nil,
-		"TestPersonalKeyExpiryAdmissionChanges": {"delivery_ledger"},
+		"TestPersonalKeyExpiryAdmissionChanges": {"delivery_ledger", "final_delivery"},
 		"TestPersonalKeyExpiryRetries":          nil,
 	}},
 	"personal-graphql-api-key": {target: "./test/smoke", tests: map[string][]string{
@@ -169,6 +168,7 @@ var suites = map[string]suiteSpec{
 	"harness": {target: "./test/smoke/harness", wholePackage: true, tests: map[string][]string{
 		"TestBackendLogDrainAfterMalformedInput": nil,
 		"TestBackendObserver":                    {"producer", "slog", "concurrent"},
+		"TestObserverReconciliation":             {"matched", "reordered", "duplicate", "missing", "unknown", "missing-id", "unregistered", "level", "association", "phase", "generation", "queued", "late", "undelivered", "later-hook", "single", "joined", "wrapped-join", "multi-wrap", "ignore-join", "slog-join", "graphql-single", "graphql-multi", "pg-pair", "pg-extra", "pg-code", "pg-text", "pg-operation", "pg-ordinary"},
 		"TestDBCredentialDiagnostics": {
 			"PostgreSQL_SQLSTATE",
 			"URL_without_credentials",
@@ -385,6 +385,8 @@ type testEvent struct {
 	Action  string
 	Package string
 	Test    string
+	Key     string `json:",omitempty"`
+	Value   string `json:",omitempty"`
 }
 
 // Decode the fields that affect the result before acting on any of them.
@@ -397,7 +399,7 @@ func decodeTestEvent(raw []byte) (testEvent, bool) {
 		return testEvent{}, false
 	}
 
-	var action, pkg, test, timestamp *string
+	var action, pkg, test, timestamp, attrKey, value *string
 	for decoder.More() {
 		token, err := decoder.Token()
 		key, ok := token.(string)
@@ -415,6 +417,10 @@ func decodeTestEvent(raw []byte) (testEvent, bool) {
 			field = &action
 		case strings.EqualFold(key, "Package"):
 			field = &pkg
+		case strings.EqualFold(key, "Key"):
+			field = &attrKey
+		case strings.EqualFold(key, "Value"):
+			field = &value
 		case strings.EqualFold(key, "Test"):
 			field = &test
 		default:
@@ -444,6 +450,14 @@ func decodeTestEvent(raw []byte) (testEvent, bool) {
 	}
 	if test != nil {
 		event.Test = *test
+	}
+	if event.Action == "attr" {
+		if attrKey == nil || value == nil {
+			return testEvent{}, false
+		}
+		event.Key, event.Value = *attrKey, *value
+	} else if attrKey != nil || value != nil {
+		return testEvent{}, false
 	}
 	return event, true
 }
@@ -478,7 +492,15 @@ func parseTestResults(raw []byte, packageName string, report *receipt) error {
 func parsePackage(raw []byte, packageName string, report *receipt, ordinary bool) error {
 	spec := suites[report.Suite]
 	states := make(map[string]testState, len(report.ExpectedTests))
+	// A parent may pause once all of its parallel children have paused.
+	// It must resume before they do and outlive even its paused children.
+	active, unfinished := make(map[string]int), make(map[string]int)
+	// First CONT proves the parent returned from its test function. The
+	// parent can no longer call Run or Parallel. Already paused siblings
+	// may still resume in any order.
+	released := make(map[string]bool)
 	extra := make(map[string]bool)
+	seenAttr := make(map[string]bool)
 	started := false
 	var failures []string
 	add := func(problem string) {
@@ -521,7 +543,7 @@ func parsePackage(raw []byte, packageName string, report *receipt, ordinary bool
 		if !expected && event.Action == "run" {
 			top, _, descendant := strings.Cut(event.Test, "/")
 			_, selected := report.TestEvents[top]
-			if ordinary || descendant && selected && spec.allowsDynamicChildren(top) &&
+			if ordinary && (report.Suite == "" || !descendant || spec.parents[event.Test] != "" || slices.Contains(spec.tests[top], strings.TrimPrefix(event.Test, top+"/"))) || descendant && selected && spec.allowsDynamicChildren(top) &&
 				(states[top] == testRunning || states[top] == testResumed) {
 				report.TestEvents[event.Test] = "NOT RUN"
 				expected = true
@@ -544,41 +566,67 @@ func parsePackage(raw []byte, packageName string, report *receipt, ordinary bool
 			continue
 		}
 		state := states[event.Test]
+		parent := spec.parent(event.Test)
+		if event.Action != "output" && parent != "" && states[parent] != testRunning && states[parent] != testResumed {
+			add(fmt.Sprintf("subtest outside active selection at line %d", line))
+		}
 		switch event.Action {
 		case "run":
+			if released[parent] {
+				add(fmt.Sprintf("test started after parent returned at line %d", line))
+			}
 			if state != testNotStarted {
 				add(fmt.Sprintf("duplicate test start at line %d", line))
 				continue
 			}
-			if top, child, nested := strings.Cut(event.Test, "/"); nested {
-				parent := spec.parent(event.Test)
-				if top == "" || child == "" || (states[parent] != testRunning && states[parent] != testResumed) {
-					add(fmt.Sprintf("subtest outside active selection at line %d", line))
-				}
+			if top, child, nested := strings.Cut(event.Test, "/"); nested && (top == "" || child == "") {
+				add(fmt.Sprintf("malformed subtest at line %d", line))
 			}
+			active[parent]++
+			unfinished[parent]++
 			states[event.Test] = testRunning
 			report.TestEvents[event.Test] = "INCOMPLETE"
+		case "attr":
+			if state != testRunning && state != testResumed || seenAttr[event.Test] || event.Key != "pgtest.checked" || event.Value == "" || event.Value != expectedObservation(event.Test) {
+				add(fmt.Sprintf("unexpected test observation at line %d", line))
+			}
+			seenAttr[event.Test] = true
 		case "pause":
-			if state != testRunning {
+			if state != testRunning || active[event.Test] != 0 || released[event.Test] {
 				add(fmt.Sprintf("unexpected test pause at line %d", line))
 				continue
 			}
+			active[parent]--
 			states[event.Test] = testPaused
 		case "cont":
 			if state != testPaused {
 				add(fmt.Sprintf("unexpected test resume at line %d", line))
 				continue
 			}
+			// Outside registered suites ordinary Go only identifies the
+			// top-level ancestor, not necessarily the immediate parent.
+			if parent == "" || report.Suite != "" {
+				if !released[parent] && active[parent] != 0 {
+					add(fmt.Sprintf("parallel child resumed before siblings paused or finished at line %d", line))
+				}
+				released[parent] = true
+			}
 			// Go permits a single t.Parallel call for each test.
+			active[parent]++
 			states[event.Test] = testResumed
 		case "pass", "fail", "skip":
 			if state != testRunning && state != testResumed {
 				add(fmt.Sprintf("unexpected test completion at line %d", line))
 				continue
 			}
-			if parent := spec.parent(event.Test); parent != "" && states[parent] != testRunning && states[parent] != testResumed {
-				add(fmt.Sprintf("subtest completed outside active selection at line %d", line))
+			if unfinished[event.Test] != 0 {
+				add(fmt.Sprintf("test completed before its children at line %d", line))
 			}
+			if event.Action == "pass" && expectedObservation(event.Test) != "" && !seenAttr[event.Test] {
+				add("missing test observation: " + event.Test)
+			}
+			active[parent]--
+			unfinished[parent]--
 			states[event.Test] = testCompleted
 			report.TestEvents[event.Test] = strings.ToUpper(event.Action)
 		case "output":

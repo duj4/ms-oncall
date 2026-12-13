@@ -107,7 +107,7 @@ type alertPaginationCase struct {
 	want        []int
 }
 
-func (f *alertPaginationFixture) walk(t *testing.T, tc alertPaginationCase, size int) {
+func (f *alertPaginationFixture) walk(t *testing.T, tc alertPaginationCase, size int) int {
 	t.Helper()
 	witness, _ := f.page(t, "unpaged", tc.actor, tc.home, tc.options, tc.want, false)
 	current := maps.Clone(tc.options)
@@ -128,6 +128,7 @@ func (f *alertPaginationFixture) walk(t *testing.T, tc alertPaginationCase, size
 	}
 	require.Equal(t, witness, all, "complete cursor sequence matches the unpaged witness")
 	t.Logf("pagination complete expected=%v actual=%v", tc.want, all)
+	return len(all)
 }
 
 func TestSignedAlertPagination(t *testing.T) {
@@ -147,19 +148,22 @@ func TestSignedAlertPagination(t *testing.T) {
 			}
 			for _, size := range []int{1, 2, 4, 6} {
 				t.Run(fmt.Sprintf("page-size-%d", size), func(t *testing.T) {
-					f.walk(t, alertPaginationCase{"member-a", "a", opts, sort.want}, size)
+					n := f.walk(t, alertPaginationCase{"member-a", "a", opts, sort.want}, size)
+					t.Attr("pgtest.checked", fmt.Sprintf("alerts=%d", n))
 				})
 			}
 			t.Run("after-final", func(t *testing.T) {
 				full := maps.Clone(opts)
 				full["first"] = len(sort.want)
-				_, last := f.page(t, "exact full final page", "member-a", "a", full, sort.want, false)
-				f.page(t, "after final page", "member-a", "a", map[string]any{"after": last}, []int{}, false)
+				ids, last := f.page(t, "exact full final page", "member-a", "a", full, sort.want, false)
+				tail, _ := f.page(t, "after final page", "member-a", "a", map[string]any{"after": last}, []int{}, false)
+				t.Attr("pgtest.checked", fmt.Sprintf("final=%d tail=%d", len(ids), len(tail)))
 			})
 			if sort.name == "statusID" {
 				t.Run("empty-and-single", func(t *testing.T) {
-					f.walk(t, alertPaginationCase{"member-a", "a", map[string]any{"search": "absentpagination"}, []int{}}, 1)
-					f.walk(t, alertPaginationCase{"member-a", "a", map[string]any{"search": "16"}, []int{16}}, 1)
+					empty := f.walk(t, alertPaginationCase{"member-a", "a", map[string]any{"search": "absentpagination"}, []int{}}, 1)
+					single := f.walk(t, alertPaginationCase{"member-a", "a", map[string]any{"search": "16"}, []int{16}}, 1)
+					t.Attr("pgtest.checked", fmt.Sprintf("empty=%d single=%d", empty, single))
 				})
 				return
 			}
@@ -182,19 +186,22 @@ func (f *alertPaginationFixture) checkAlertPaginationScope(t *testing.T, sort st
 		{"member-b", "b", opts, b},
 		{"admin-b", "b", opts, b},
 	} {
-		t.Run(tc.actor, func(t *testing.T) { f.walk(t, tc, 2) })
+		t.Run(tc.actor, func(t *testing.T) { t.Attr("pgtest.checked", fmt.Sprintf("alerts=%d", f.walk(t, tc, 2))) })
 	}
 	t.Run("cross-home-cursor", func(t *testing.T) {
 		first := map[string]any{"sort": sort, "first": 1}
 		_, aCursor := f.page(t, "A PA source cursor", "pa-a", "a", first, a[:1], true)
 		_, bCursor := f.page(t, "B admin source cursor", "admin-b", "b", first, b[:1], true)
+		rejected := 0
 		for _, request := range []struct{ actor, cursor string }{{"pa-a", bCursor}, {"member-b", aCursor}} {
 			input := map[string]any{"first": 2, "after": request.cursor}
 			response := f.request(t, "cross-home cursor rejected", request.actor, alertPaginationQuery, map[string]any{"opts": input})
 			require.Len(t, response.Errors, 1)
 			require.Equal(t, "Alert search scope changed", response.Errors[0].Message)
 			require.Empty(t, response.Data)
+			rejected++
 		}
+		t.Attr("pgtest.checked", fmt.Sprintf("rejected=%d", rejected))
 	})
 }
 
@@ -226,7 +233,8 @@ func (f *alertPaginationFixture) checkAlertPaginationFilters(t *testing.T, sort 
 			if sort == "dateIDReverse" {
 				want = tc.asc
 			}
-			f.walk(t, alertPaginationCase{"pa-a", "a", tc.opts, want}, 1)
+			n := f.walk(t, alertPaginationCase{"pa-a", "a", tc.opts, want}, 1)
+			t.Attr("pgtest.checked", fmt.Sprintf("alerts=%d", n))
 		})
 	}
 }

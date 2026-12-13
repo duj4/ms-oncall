@@ -103,7 +103,26 @@ func TestNewMailpitParallel(t *testing.T) {
 		// One owner keeps both instances alive without requiring two parallel
 		// test slots. Constructors retain their existing startup serialization.
 		first = newMailpit(t)
-		second = newMailpit(t)
+		ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+		defer cancel()
+		attempts := 0
+		second = bindMailpit(ctx, t, func(n int) ([]string, error) {
+			attempts++
+			if attempts == 1 {
+				// Both candidate ports answer but neither belongs to the new child.
+				return []string{first.smtpAddr, first.apiAddr}, nil
+			}
+			return findOpenPorts(n)
+		})
+		require.GreaterOrEqual(t, attempts, 2)
+		require.True(t, first.ready(t.Context()))
+		require.True(t, second.ready(t.Context()))
+		mixed := &mailpit{smtpAddr: first.smtpAddr, apiAddr: second.apiAddr, label: second.label, database: second.database}
+		require.False(t, mixed.ready(t.Context()), "wrong SMTP owner")
+		mixed.label = first.label
+		mixed.database = first.database
+		require.False(t, mixed.ready(t.Context()), "wrong HTTP owner")
+
 		require.NotEqual(t, first.database, second.database)
 		require.NotEqual(t, filepath.Dir(first.database), filepath.Dir(second.database))
 

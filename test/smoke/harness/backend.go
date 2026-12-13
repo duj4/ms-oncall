@@ -1,6 +1,7 @@
 package harness
 
 import (
+	"crypto/sha256"
 	"encoding/json"
 	"io"
 	"strings"
@@ -9,27 +10,63 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 )
 
-type expectedBackendError struct {
-	substring string
-	matched   chan struct{}
+type errorScope struct {
+	substring, phase  string
+	generation, after uint64
+	joinedPostgres    bool
 }
 
-func (h *Harness) shouldIgnoreBackendError(msg string) bool {
+func (h *Harness) scope(text string) errorScope {
+	return errorScope{substring: text, phase: h.eventPhase(), generation: h.generation.Load(), after: h.sequence.Load()}
+}
+
+func (s errorScope) matches(ev backendEvent, msg string) bool {
+	if s.substring == "" || ev.level != "error" || ev.generation != s.generation || ev.phase != s.phase || ev.id <= s.after {
+		return false
+	}
+	if s.joinedPostgres {
+		return ev.joinedPostgres && msg == s.substring
+	}
+	return !ev.ambiguous && strings.Contains(msg, s.substring)
+}
+
+type expectedBackendError struct {
+	errorScope
+	matched chan struct{}
+}
+
+func (h *Harness) shouldIgnoreBackendError(ev backendEvent, msg string) bool {
 	h.mx.Lock()
 	defer h.mx.Unlock()
 
-	for i, expected := range h.expectedBackendErrors {
-		if !strings.Contains(msg, expected.substring) {
+	// IDs are assigned at emission. The pipe may deliver a higher ID first.
+	// Of equivalent matches consume the tightest lower bound, leaving older
+	// expectations available to events already on their way to the pipe.
+	// Keep registration order for ties and different message patterns.
+	i := -1
+	for j, candidate := range h.expectedBackendErrors {
+		if !candidate.matches(ev, msg) {
 			continue
 		}
+		if i < 0 {
+			i = j
+			continue
+		}
+		current := h.expectedBackendErrors[i]
+		if candidate.substring == current.substring && candidate.after > current.after {
+			i = j
+		}
+	}
+	if i >= 0 {
+		expected := h.expectedBackendErrors[i]
 		copy(h.expectedBackendErrors[i:], h.expectedBackendErrors[i+1:])
 		h.expectedBackendErrors[len(h.expectedBackendErrors)-1] = nil
 		h.expectedBackendErrors = h.expectedBackendErrors[:len(h.expectedBackendErrors)-1]
 		close(expected.matched)
 		return true
 	}
-	for _, substring := range h.ignoreErrors {
-		if strings.Contains(msg, substring) {
+	for _, scope := range h.ignoreErrors {
+		if scope.matches(ev, msg) {
 			return true
 		}
 	}
@@ -40,8 +77,23 @@ func (h *Harness) shouldIgnoreBackendError(msg string) bool {
 // returns a function that waits for that expectation to be consumed.
 func (h *Harness) ExpectBackendError(substr string) func() {
 	h.t.Helper()
-	expected := &expectedBackendError{substring: substr, matched: make(chan struct{})}
+	return h.expectBackendError(substr, false)
+}
+
+// ExpectJoinedPostgresError checks the complete pair emitted by an operation
+// that joins a plain operation label and its PostgreSQL error. Neither a
+// substring nor an additional cause can satisfy this expectation.
+func (h *Harness) ExpectJoinedPostgresError(operation, code, message string) func() {
+	h.t.Helper()
+	pg := &pgconn.PgError{Severity: "ERROR", Code: code, Message: message}
+	return h.expectBackendError(operation+"\n"+pg.Error(), true)
+}
+
+func (h *Harness) expectBackendError(substr string, joinedPostgres bool) func() {
+	h.t.Helper()
 	h.mx.Lock()
+	expected := &expectedBackendError{errorScope: h.scope(substr), matched: make(chan struct{})}
+	expected.joinedPostgres = joinedPostgres
 	h.expectedBackendErrors = append(h.expectedBackendErrors, expected)
 	h.mx.Unlock()
 
@@ -103,8 +155,6 @@ func (h *Harness) watchBackendLogs(r io.Reader) {
 		}
 	}
 
-	h.IgnoreErrorsWith("rotation advanced late")
-
 	for {
 		var raw json.RawMessage
 		err := dec.Decode(&raw)
@@ -122,14 +172,16 @@ func (h *Harness) watchBackendLogs(r io.Reader) {
 		// Error is json.RawMessage because some log entries emit it as an object
 		// (e.g. structured errors) rather than a string.
 		var entry struct {
-			HarnessEvent json.RawMessage
-			Error        json.RawMessage
-			Message      string `json:"msg"`
-			Source       string
-			Level        string
-			SQL          string
-			ProviderType string
-			URL          string
+			HarnessEvent      json.RawMessage
+			HarnessGeneration uint64
+			HarnessPhase      string
+			Error             json.RawMessage
+			Message           string `json:"msg"`
+			Source            string
+			Level             string
+			SQL               string
+			ProviderType      string
+			URL               string
 		}
 		if err := json.Unmarshal(raw, &entry); err != nil {
 			writeEvidence("UNKNOWN", "invalid log entry")
@@ -137,32 +189,50 @@ func (h *Harness) watchBackendLogs(r io.Reader) {
 			continue
 		}
 
+		isError := entry.Level == "error" || entry.Level == "fatal" || entry.Level == "panic"
 		var id uint64
-		if json.Unmarshal(entry.HarnessEvent, &id) == nil && id != 0 {
-			if stored, ok := h.backendEvents.LoadAndDelete(id); ok {
-				event := stored.(backendEvent)
-				h.backendDiagnostic(false, "Backend event=%d phase=%s site=%s class=%s ctx_done=%t", id, event.phase, event.site, event.class, event.done)
+		var event backendEvent
+		if entry.HarnessEvent != nil {
+			if !isError || json.Unmarshal(entry.HarnessEvent, &id) != nil || id == 0 {
+				h.backendDiagnostic(true, "invalid backend event identity")
+				continue
 			}
+			stored, ok := h.backendEvents.LoadAndDelete(id)
+			if !ok {
+				h.backendDiagnostic(true, "unknown or repeated backend event")
+				continue
+			}
+			event = stored.(backendEvent)
+			if event.id != id || event.level != entry.Level || event.phase != entry.HarnessPhase ||
+				event.generation != entry.HarnessGeneration || event.digest != sha256.Sum256(raw) {
+				h.backendDiagnostic(true, "mismatched backend event")
+				continue
+			}
+			h.backendDiagnostic(false, "Backend event=%d phase=%s site=%s class=%s ctx_done=%t generation=%d", id, event.phase, event.site, event.class, event.done, event.generation)
+		} else if isError {
+			if h.observed {
+				h.backendDiagnostic(true, "missing backend event identity")
+				continue
+			}
+			// A standalone unhooked reader has no producer identity to consume.
+			event = backendEvent{phase: h.eventPhase(), level: entry.Level, id: h.sequence.Add(1), generation: h.generation.Load()}
 		}
 		errorMessage := string(entry.Error)
 		var stringError string
 		if json.Unmarshal(entry.Error, &stringError) == nil {
 			errorMessage = stringError
 		}
-		if h.shouldIgnoreBackendError(errorMessage) {
+		if isError && h.shouldIgnoreBackendError(event, errorMessage) {
 			entry.Level = "ignore[" + entry.Level + "]"
 		}
 		level, classification := safeBackendLevel(entry.Level), safeBackendError(entry.Error)
 		writeEvidence(level, classification)
 		if entry.Level == "error" || entry.Level == "fatal" || entry.Level == "panic" {
-			if entry.SQL != "" {
-				// ignore printed SQL errors
-				continue
-			}
+
 			h.backendDiagnostic(true, "Backend: %s: %s (event=%d)", level, classification, id)
 			continue
 		} else {
-			h.backendDiagnostic(false, "Backend: %s: %s", level, classification)
+			h.backendDiagnostic(level == "UNKNOWN", "Backend: %s: %s", level, classification)
 		}
 	}
 }

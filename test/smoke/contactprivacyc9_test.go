@@ -81,6 +81,7 @@ func TestC9ContactPrivacyMatrix(t *testing.T) {
 				require.NoError(t, err)
 				for _, actor := range []string{"user-a", "c9-peer", harness.DefaultGraphQLAdminUserID, "user-other"} {
 					t.Run(fmt.Sprintf("%s/%t/%s/%s", dst.typ, private, role, actor), func(t *testing.T) {
+						queries, checks := 0, 0
 						for _, query := range []string{
 							fmt.Sprintf(`{userContactMethod(id:%q){%s}}`, id, c9CMFields),
 							fmt.Sprintf(`{user(id:%q){contactMethods{%s} notificationRules{id delayMinutes contactMethodID contactMethod{%s}}}}`, h.UUID("user-a"), c9CMFields, c9CMFields),
@@ -102,6 +103,7 @@ func TestC9ContactPrivacyMatrix(t *testing.T) {
 								require.Empty(t, resp.Errors)
 								require.Contains(t, string(resp.Data), id, "safe administrative metadata remains available")
 							}
+							queries++
 						}
 						compat := map[string]string{"builtin-smtp-email": "EMAIL", "builtin-twilio-sms": "SMS", "builtin-twilio-voice": "VOICE", "builtin-webhook": "WEBHOOK"}[dst.typ]
 						predicates := []string{
@@ -119,7 +121,9 @@ func TestC9ContactPrivacyMatrix(t *testing.T) {
 							} else {
 								require.Contains(t, string(resp.Data), h.UUID("user-a"))
 							}
+							checks++
 						}
+						t.Attr("pgtest.checked", fmt.Sprintf("queries=%d predicates=%d", queries, checks))
 					})
 				}
 			}

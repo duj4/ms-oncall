@@ -145,9 +145,12 @@ func resultFixture(t *testing.T, suite, selection string) receipt {
 		SystemID: "123", ClusterMarker: "pgtest_0123456789abcdef0123456789abcdef",
 		Processes:    map[string]processReceipt{"postgres": ok},
 		TestExitCode: new(0), TestProcessesGone: true, ClusterStopped: true, SocketRemoved: true,
-		DatabaseCheck: true, InitialDatabases: []string{"postgres"}, FinalDatabases: []string{"postgres"},
-		WorkDirectory: "fixture", WorkRemoved: true,
+		DatabaseCheck: true, InitialDatabases: []string{"postgres", "template0", "template1"}, FinalDatabases: []string{"postgres", "template0", "template1"},
+		runTimes:    runTimes{Admitted: 1, GoStart: 2, GoEnd: 4, Inventoried: 5, Stopped: 6, Released: 7},
+		WorkRemoved: true,
 	}
+	r.WorkDirectory = filepath.Join(os.TempDir(), "pgtest-123")
+	r.Socket = filepath.Join(r.WorkDirectory, "s", ".s.PGSQL.5432")
 	for _, tool := range requiredTools {
 		r.Processes[tool] = ok
 	}
@@ -161,7 +164,7 @@ func TestDiscoveryPreservesExactSubtests(t *testing.T) {
 	const top = "TestHumanSessionLifecycleCompetition"
 	for _, child := range []string{"", "user_cascade", "extra"} {
 		t.Run("last-"+child, func(t *testing.T) {
-			r := resultFixture(t, "legacy-smoke", "^("+top+"|TestDynamic)$")
+			r := resultFixture(t, "legacy-smoke", "^("+top+"|TestPersonalGraphQLKeyAuthority)$")
 			require.Contains(t, r.ExpectedTests, top+"/user_cascade")
 			var raw strings.Builder
 			enc := json.NewEncoder(&raw)
@@ -169,10 +172,10 @@ func TestDiscoveryPreservesExactSubtests(t *testing.T) {
 				require.NoError(t, enc.Encode(testEvent{Action: action, Test: name, Package: "pkg"}))
 			}
 			event("start", "")
-			event("run", "TestDynamic")
-			event("run", "TestDynamic/nested/child")
-			event("pass", "TestDynamic/nested/child")
-			event("pass", "TestDynamic")
+			event("run", "TestPersonalGraphQLKeyAuthority")
+			event("run", "TestPersonalGraphQLKeyAuthority/revoke_audit")
+			event("pass", "TestPersonalGraphQLKeyAuthority/revoke_audit")
+			event("pass", "TestPersonalGraphQLKeyAuthority")
 			event("run", top)
 			for _, name := range suites["human-session-lifecycle"].tests[top] {
 				if name == "user_cascade" && child == "" {
@@ -190,7 +193,7 @@ func TestDiscoveryPreservesExactSubtests(t *testing.T) {
 			err := parseTestResults([]byte(raw.String()), "pkg", &r)
 			require.Equal(t, child == "user_cascade", err == nil)
 			require.Equal(t, child == "user_cascade", r.reconcile() == nil)
-			require.Equal(t, "PASS", r.TestEvents["TestDynamic/nested/child"])
+			require.Equal(t, "PASS", r.TestEvents["TestPersonalGraphQLKeyAuthority/revoke_audit"])
 			if child == "" {
 				require.Equal(t, "NOT RUN", r.TestEvents[top+"/user_cascade"])
 			}
