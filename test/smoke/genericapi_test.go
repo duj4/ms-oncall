@@ -13,17 +13,14 @@ import (
 	"github.com/target/goalert/test/smoke/harness"
 )
 
-func TestGenericAPI(t *testing.T) {
-	t.Parallel()
-
-	const sql = `
-	insert into users (id, name, email)
+const genericAPISQL = `
+	insert into users (id, name, email, role)
 	values
-		({{uuid "user"}}, 'bob', 'joe');
+		({{uuid "user"}}, 'bob', 'joe', 'user');
 
-	insert into user_contact_methods (id, user_id, name, type, value)
+	insert into user_contact_methods (id, user_id, name, type, value, pending, disabled)
 	values
-		({{uuid "cm1"}}, {{uuid "user"}}, 'personal', 'SMS', {{phone "1"}});
+		({{uuid "cm1"}}, {{uuid "user"}}, 'personal', 'SMS', {{phone "1"}}, false, false);
 
 	insert into user_notification_rules (user_id, contact_method_id, delay_minutes)
 	values
@@ -49,7 +46,11 @@ func TestGenericAPI(t *testing.T) {
 	values
 		({{uuid "int_key"}}, 'generic', 'my key', {{uuid "sid"}});
 `
-	h := harness.NewHarness(t, sql, "ms-oncall-resource-root-organization-ownership-persistence-v1")
+
+func TestGenericAPI(t *testing.T) {
+	t.Parallel()
+
+	h := harness.NewHarness(t, genericAPISQL, "")
 	defer h.Close()
 
 	u := h.URL() + "/v1/api/alerts?key=" + h.UUID("int_key")
@@ -62,14 +63,14 @@ func TestGenericAPI(t *testing.T) {
 	require.Equal(t, 204, resp.StatusCode, "http status code")
 	resp.Body.Close()
 
-	h.Twilio(t).Device(h.Phone("1")).ExpectSMS("hello")
+	first := h.Twilio(t).Device(h.Phone("1")).ExpectSMS("hello")
 
 	resp, err = http.Post(u, "application/json", strings.NewReader(`{"summary": "json"}`))
 	require.NoError(t, err)
 	require.Equal(t, 204, resp.StatusCode, "http status code")
 	resp.Body.Close()
 
-	h.Twilio(t).Device(h.Phone("1")).ExpectSMS("json")
+	second := h.Twilio(t).Device(h.Phone("1")).ExpectSMS("json")
 
 	req, err := http.NewRequest("POST", u, strings.NewReader(`{"summary": "json"}`))
 	require.NoError(t, err)
@@ -84,4 +85,15 @@ func TestGenericAPI(t *testing.T) {
 	require.NoError(t, err)
 	resp.Body.Close()
 	assert.Equal(t, `{"AlertID":2,"ServiceID":"`+h.UUID("sid")+`","IsNew":false}`, string(data), "json response (duplicate alert)")
+
+	db, err := h.OutboundIsolationDB()
+	require.NoError(t, err)
+	defer db.Close()
+	checkSMSCallbacks(t, h, false)
+	checkSMSCallbacks(t, h, false)
+	checkSMSDeliveries(t, h, db, first, second)
+	var duplicates int
+	require.NoError(t, db.QueryRow(`SELECT count(*) FROM alert_logs WHERE alert_id=2 AND event='duplicate_suppressed'
+		AND product_audit->>'operation'='alert.integration_ingress' AND product_audit->>'outcome'='committed'`).Scan(&duplicates))
+	require.Equal(t, 1, duplicates)
 }
