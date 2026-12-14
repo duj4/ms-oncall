@@ -14,6 +14,16 @@ import (
 )
 
 func TestPersonalKeyExpiryMigration(t *testing.T) {
+	checkPersonalKeyExpiryMigration(t, "")
+}
+
+// The historical tail-count assertion is tracked separately. This branch
+// reaches the original data checks at their exact schema boundary.
+func TestForwardPersonalKeyExpiryMigration(t *testing.T) {
+	checkPersonalKeyExpiryMigration(t, migrate.Names()[314])
+}
+
+func checkPersonalKeyExpiryMigration(t *testing.T, target string) {
 	admission := pgtest.Require(t)
 	ctx := t.Context()
 	allocate := func() (migrate.Connector, *pgx.Conn) {
@@ -54,43 +64,39 @@ func TestPersonalKeyExpiryMigration(t *testing.T) {
 
 	// Force a late DDL failure and verify all preceding statements rolled back.
 	exec("CREATE TABLE personal_key_expiry_reminders (sentinel integer)")
-	_, err = migrations.Up(ctx, "")
+	_, err = migrations.Up(ctx, target)
 	require.Error(t, err)
 	check(`SELECT to_regclass('personal_key_expiry_scan') IS NULL
 		AND to_regclass('personal_graphql_api_keys_expiry_idx') IS NULL`)
 	exec("DROP TABLE personal_key_expiry_reminders")
-	count, err = migrations.Up(ctx, "")
+	count, err = migrations.Up(ctx, target)
 	require.NoError(t, err)
 	require.Equal(t, 1, count)
-	require.NoError(t, migrations.VerifyAll(ctx))
+	require.ErrorContains(t, migrations.VerifyAll(ctx), "has not been applied")
 
 	exec(`INSERT INTO personal_key_expiry_reminders (key_id,stage,destination_digest,stage_end,retain_until,state)
 		VALUES ($1,1,decode(repeat('00',32),'hex'),now(),now()+interval '1 day','sent')`, keyID)
-	_, err = migrations.Down(ctx, baseline)
-	require.ErrorContains(t, err, "downgrade would lose")
-	require.NoError(t, migrations.VerifyAll(ctx))
+	requireMigrationRefusal(t, migrations, baseline)
+	require.ErrorContains(t, migrations.VerifyAll(ctx), "has not been applied")
 	exec("DELETE FROM personal_key_expiry_reminders")
 	exec("INSERT INTO river_job (kind,queue,args,max_attempts) VALUES ('personal_key_expiry_scan','personal-key-expiry','{}',1)")
-	_, err = migrations.Down(ctx, baseline)
-	require.ErrorContains(t, err, "downgrade would lose")
+	requireMigrationRefusal(t, migrations, baseline)
 	exec("DELETE FROM river_job WHERE queue='personal-key-expiry'")
 
-	count, err = migrations.Down(ctx, baseline)
-	require.NoError(t, err)
-	require.Equal(t, 1, count)
-	check(`SELECT to_regclass('personal_key_expiry_reminders') IS NULL
+	requireMigrationRefusal(t, migrations, baseline)
+	check(`SELECT to_regclass('personal_key_expiry_reminders') IS NOT NULL
 		AND EXISTS (SELECT FROM personal_graphql_api_keys WHERE id=$1)
 		AND EXISTS (SELECT FROM product_audit_events WHERE event_id=$2)`, keyID, eventID)
 	count, err = migrations.Up(ctx, "")
 	require.NoError(t, err)
-	require.Equal(t, 1, count)
+	require.Equal(t, len(migrate.Names())-315, count)
 	require.NoError(t, migrations.VerifyAll(ctx))
 	canonical := canonicalSchemaThrough(t, conn, "")
 
 	freshMigrations, fresh := allocate()
 	count, err = freshMigrations.Up(ctx, "")
 	require.NoError(t, err)
-	require.Equal(t, 315, count)
+	require.Equal(t, len(migrate.Names()), count)
 	require.NoError(t, freshMigrations.VerifyAll(ctx))
 	require.Equal(t, canonical, canonicalSchemaThrough(t, fresh, ""))
 	expected, err := os.ReadFile("../../migrate/schema.sql")

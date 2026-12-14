@@ -221,13 +221,10 @@ func TestHarnessPGProtectedConsumers(t *testing.T) {
 			return protocolValues(wire, 16, "t")
 		case strings.Contains(query, "set lock_timeout"), strings.Contains(query, "create table if not exists"), query == "begin", query == "rollback":
 			return protocolComplete(wire, "OK")
-		case strings.Contains(query, "select id, applied_at from gorp_migrations"):
-			wire.Send(&pgproto3.RowDescription{Fields: []pgproto3.FieldDescription{
-				{Name: []byte("id"), DataTypeOID: 25}, {Name: []byte("applied_at"), DataTypeOID: 1184},
-			}})
-			return protocolComplete(wire, "SELECT 0")
-		case strings.Contains(query, "to_regclass(current_schema()"):
-			return protocolValues(wire, 16, "f")
+		case strings.Contains(query, "pg_catalog.pg_my_temp_schema()"):
+			return protocolValues(wire, 16, "f", "f", "t")
+		case strings.Contains(query, "pg_catalog.pg_proc where pronamespace"):
+			return protocolValues(wire, 16, "t")
 		default:
 			// Stop at the first real migration statement and at the first
 			// Snapshot catalog query. This endpoint executes no SQL.
@@ -235,7 +232,7 @@ func TestHarnessPGProtectedConsumers(t *testing.T) {
 		}
 	})
 	useSyntheticAdmission(t, id)
-	probeProtectedConsumers(t)
+	probeProtectedConsumers(t, identities.Load)
 	require.Equal(t, 1, listener.count("create table goalert_user"))
 	require.Equal(t, 1, listener.count("set lock_timeout"))
 	require.Equal(t, 1, listener.count("pg_try_advisory_lock"))
@@ -255,7 +252,7 @@ func useSyntheticAdmission(t *testing.T, id pgtest.Identity) {
 	syntheticFixture = true
 }
 
-func probeProtectedConsumers(t *testing.T) {
+func probeProtectedConsumers(t *testing.T, checks func() int32) {
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
 	cfg, err := ConnConfig(protectedDatabase)
@@ -289,8 +286,13 @@ func probeProtectedConsumers(t *testing.T) {
 
 	_, err = Migrations(protectedDatabase).Up(ctx, migrate.Names()[0])
 	require.ErrorIs(t, err, pgtest.ErrInstance)
-	_, err = Migrations(protectedDatabase).Down(ctx, migrate.Names()[0])
-	require.ErrorIs(t, err, pgtest.ErrInstance)
+	before := checks()
+	n, err := Migrations(protectedDatabase).Down(ctx, migrate.Names()[0])
+	require.ErrorIs(t, err, migrate.ErrDownRetired)
+	require.Zero(t, n)
+	require.Equal(t, before, checks())
+	require.ErrorIs(t, Migrations(protectedDatabase).VerifyAll(ctx), pgtest.ErrInstance)
+	require.Equal(t, before+1, checks())
 	require.ErrorIs(t, Migrations(protectedDatabase).VerifyIsLatest(ctx), pgtest.ErrInstance)
 	_, err = Connect(ctx, protectedDatabase)
 	require.ErrorIs(t, err, pgtest.ErrInstance)

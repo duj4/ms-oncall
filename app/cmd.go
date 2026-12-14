@@ -101,12 +101,9 @@ Available Flags:
 			return nil
 		}
 
-		err := viper.ReadInConfig()
-		// ignore file not found error
-		if err != nil && !isCfgNotFound(err) {
-			return errors.Wrap(err, "read config")
+		if _, err := migrationTarget(viper.GetViper(), cmd, args, true); err != nil {
+			return err
 		}
-
 		ctx := cmd.Context()
 		cfg, err := getConfig(ctx)
 		if err != nil {
@@ -125,27 +122,6 @@ Available Flags:
 		// Config is loaded, so don't print usage anymore on future errors.
 		cmd.SilenceUsage = true
 
-		doMigrations := func(ctx context.Context, url string) error {
-			if cfg.APIOnly {
-				err = migrate.VerifyAll(ctx, url)
-				if err != nil {
-					return errors.Wrap(err, "verify migrations")
-				}
-				return nil
-			}
-
-			s := time.Now()
-			n, err := migrate.ApplyAll(ctx, url)
-			if err != nil {
-				return errors.Wrap(err, "apply migrations")
-			}
-			if n > 0 {
-				log.Logf(ctx, "Applied %d migrations in %s.", n, time.Since(s))
-			}
-
-			return nil
-		}
-
 		var earlyShutdown sync.WaitGroup
 		var signaled bool
 		earlyShutdownCtx, sdCancel := context.WithCancel(ctx)
@@ -161,24 +137,17 @@ Available Flags:
 		})
 
 		cfg.Logger.DebugContext(earlyShutdownCtx, "validating database migrations")
-		err = doMigrations(log.WithLogger(earlyShutdownCtx, cfg.LegacyLogger), cfg.DBURL)
+		var next migrate.Connector
+		if cfg.DBURLNext != "" {
+			next = migrate.ConnectURL(cfg.DBURLNext)
+		}
+		err = migrateStartup(log.WithLogger(earlyShutdownCtx, cfg.LegacyLogger), cfg.APIOnly, migrate.ConnectURL(cfg.DBURL), next)
 		if err != nil {
 			return err
 		}
-
 		cfg.Logger.DebugContext(earlyShutdownCtx, "connecting to database")
 		var pool *pgxpool.Pool
 		if cfg.DBURLNext != "" {
-			err = migrate.VerifyIsLatest(earlyShutdownCtx, cfg.DBURL)
-			if err != nil {
-				return errors.Wrap(err, "verify db")
-			}
-
-			err = doMigrations(earlyShutdownCtx, cfg.DBURLNext)
-			if err != nil {
-				return errors.Wrap(err, "nextdb")
-			}
-
 			mgr, err := swo.NewManager(swo.Config{
 				OldDBURL: cfg.DBURL,
 				NewDBURL: cfg.DBURLNext,
@@ -564,40 +533,23 @@ Migration: %s (#%d)
 				l.EnableDebug()
 			}
 
-			err := viper.ReadInConfig()
-			// ignore file not found error
-			if err != nil && !isCfgNotFound(err) {
-				return errors.Wrap(err, "read config")
+			up, err := migrationTarget(viper.GetViper(), cmd, args, false)
+			if err != nil {
+				return err
 			}
-
 			ctx := cmd.Context()
 			c, err := getConfig(ctx)
 			if err != nil {
 				return err
 			}
 
-			down := viper.GetString("down")
-			up := viper.GetString("up")
-			if down != "" {
-				n, err := migrate.Down(ctx, c.DBURL, down)
-				if err != nil {
-					return errors.Wrap(err, "apply DOWN migrations")
-				}
-				if n > 0 {
-					log.Debugf(ctx, "Applied %d DOWN migrations.", n)
-				}
+			n, err := migrate.Up(ctx, c.DBURL, up)
+			if err != nil {
+				return errors.Wrap(err, "apply UP migrations")
 			}
-
-			if up != "" || down == "" {
-				n, err := migrate.Up(ctx, c.DBURL, up)
-				if err != nil {
-					return errors.Wrap(err, "apply UP migrations")
-				}
-				if n > 0 {
-					log.Debugf(ctx, "Applied %d UP migrations.", n)
-				}
+			if n > 0 {
+				log.Debugf(ctx, "Applied %d UP migrations.", n)
 			}
-
 			return nil
 		},
 	}
@@ -990,8 +942,7 @@ func init() {
 	RootCmd.Flags().Bool("disable-https-redirect", def.DisableHTTPSRedirect, "Disable automatic HTTPS redirects.")
 	RootCmd.Flags().Bool("enable-secure-headers", false, "Enable secure headers (X-Frame-Options, X-Content-Type-Options, X-XSS-Protection, Content-Security-Policy).")
 
-	migrateCmd.Flags().String("up", "", "Target UP migration to apply.")
-	migrateCmd.Flags().String("down", "", "Target DOWN migration to roll back to.")
+	registerMigrationFlags(RootCmd, migrateCmd)
 	exportCmd.Flags().String("export-dir", "migrations", "Destination dir for export. If it does not exist, it will be created.")
 
 	addUserCmd.Flags().String("user-id", "", "If specified, the auth entry will be created for an existing user ID. Default is to create a new user.")

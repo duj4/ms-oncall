@@ -1,13 +1,11 @@
 package migrate
 
 import (
-	"bufio"
-	"bytes"
 	"context"
 	"fmt"
 	"os"
 	"path/filepath"
-	"strings"
+	"sync"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -39,7 +37,8 @@ func Names() []string {
 // successfully returned connection and retries temporary connection errors.
 type Connector func(context.Context) (*pgx.Conn, error)
 
-func connectURL(url string) Connector {
+// ConnectURL constructs a dedicated session factory for the given database.
+func ConnectURL(url string) Connector {
 	return func(ctx context.Context) (*pgx.Conn, error) {
 		return pgx.Connect(ctx, url)
 	}
@@ -49,7 +48,7 @@ func connectURL(url string) Connector {
 //
 // This ensures the DB isn't newer than the currently running code.
 func VerifyIsLatest(ctx context.Context, url string) error {
-	return connectURL(url).VerifyIsLatest(ctx)
+	return ConnectURL(url).VerifyIsLatest(ctx)
 }
 
 // VerifyIsLatest checks the latest migration using a dedicated session.
@@ -84,7 +83,7 @@ func (connect Connector) VerifyIsLatest(ctx context.Context) error {
 
 // VerifyAll will verify all migrations have already been applied.
 func VerifyAll(ctx context.Context, url string) error {
-	return connectURL(url).VerifyAll(ctx)
+	return ConnectURL(url).VerifyAll(ctx)
 }
 
 // VerifyAll checks that every migration has been applied.
@@ -112,9 +111,14 @@ func (connect Connector) VerifyAll(ctx context.Context) error {
 	return errors.Errorf("latest migration '%s' has not been applied", history.latest().Name)
 }
 
-// ApplyAll will atomically perform all UP migrations.
+// ApplyAll advances to the tail. Each transactional migration commits separately.
 func ApplyAll(ctx context.Context, url string) (int, error) {
-	return Up(ctx, url, "")
+	return ConnectURL(url).ApplyAll(ctx)
+}
+
+// ApplyAll advances a dedicated session to the latest canonical position.
+func (connect Connector) ApplyAll(ctx context.Context) (int, error) {
+	return connect.Up(ctx, "")
 }
 
 func getConn(ctx context.Context, connect Connector) (*pgx.Conn, error) {
@@ -182,7 +186,7 @@ func acquireLock(ctx context.Context, conn *pgx.Conn) error {
 
 func ensureMigrationTable(ctx context.Context, conn *pgx.Conn) error {
 	_, err := conn.Exec(ctx, `
-		CREATE TABLE IF NOT EXISTS gorp_migrations (
+		CREATE TABLE IF NOT EXISTS public.gorp_migrations (
 			id text PRIMARY KEY,
 			applied_at timestamp with time zone
 		)
@@ -196,23 +200,56 @@ func ensureMigrationTable(ctx context.Context, conn *pgx.Conn) error {
 // Up will apply all migrations up to, and including, targetName.
 // If targetName is empty, all available migrations are applied.
 func Up(ctx context.Context, url, targetName string) (int, error) {
-	return connectURL(url).Up(ctx, targetName)
+	return ConnectURL(url).Up(ctx, targetName)
+}
+
+var (
+	// ErrDownRetired is returned for every downgrade request, before opening a session.
+	ErrDownRetired    = errors.New("database downgrades are retired")
+	ErrLowerTarget    = errors.New("migration target precedes the applied prefix")
+	ErrUnknownTarget  = errors.New("unknown migration target")
+	ErrInvalidHistory = errors.New("invalid migration history")
+	ErrSchemaMismatch = errors.New("schema contradicts migration history")
+)
+
+// Only the immutable, fully parsed embedded catalog may supply executable SQL.
+var embeddedPlan = sync.OnceValues(func() ([]migration, error) {
+	history, err := loadEmbeddedHistory()
+	if err != nil {
+		return nil, err
+	}
+	return parseMigrations(history)
+})
+
+// ValidateTarget checks a forward request without connecting. Empty means tail.
+func ValidateTarget(target string) error {
+	_, err := targetIndex(target)
+	return err
+}
+
+func targetIndex(target string) (int, error) {
+	history, err := loadEmbeddedHistory()
+	if err != nil {
+		return 0, err
+	}
+	if target == "" {
+		target = history.latest().Name
+	}
+	index, ok := history.indexByName(target)
+	if !ok {
+		return 0, ErrUnknownTarget
+	}
+	_, err = embeddedPlan()
+	return index, err
 }
 
 // Up applies migrations on a dedicated session.
 func (connect Connector) Up(ctx context.Context, targetName string) (int, error) {
-	history, err := loadEmbeddedHistory()
+	target, err := targetIndex(targetName)
 	if err != nil {
 		return 0, err
 	}
-	if targetName == "" {
-		targetName = history.latest().Name
-	}
-	targetIndex, ok := history.indexByName(targetName)
-	if !ok {
-		return 0, errors.Errorf("unknown migration target name '%s'", targetName)
-	}
-
+	history := mustEmbeddedHistory()
 	conn, err := getConn(ctx, connect)
 	if err != nil {
 		return 0, err
@@ -221,82 +258,32 @@ func (connect Connector) Up(ctx context.Context, targetName string) (int, error)
 	if err := acquireLock(ctx, conn); err != nil {
 		return 0, err
 	}
-	if err := ensureMigrationTable(ctx, conn); err != nil {
-		return 0, err
-	}
-
 	resolved, err := loadAppliedHistory(ctx, conn, history)
 	if err != nil {
 		return 0, fmt.Errorf("validate canonical migration history before Up: %w", err)
 	}
-	appliedCount := resolvedAppliedCount(resolved)
-	if targetIndex < appliedCount {
-		return 0, nil
+	applied := resolvedAppliedCount(resolved)
+	switch {
+	case target+1 < applied:
+		return 0, ErrLowerTarget
+	case target+1 == applied:
+		return 0, ctx.Err()
 	}
-
-	migrations, err := parseMigrations(history)
+	migrations, err := embeddedPlan()
 	if err != nil {
 		return 0, err
 	}
-	return performMigrations(ctx, conn, history, true, planUpMigrations(migrations, appliedCount, targetIndex))
+	return performMigrations(ctx, conn, history, planUpMigrations(migrations, applied, target))
 }
 
-// Down will roll back all migrations up to, but NOT including, targetName.
-//
-// If the DB contains unknown, gapped, or divergent history, err is returned.
-func Down(ctx context.Context, url, targetName string) (int, error) {
-	return connectURL(url).Down(ctx, targetName)
-}
+// Down is retired. It never connects to the database.
+func Down(context.Context, string, string) (int, error) { return 0, ErrDownRetired }
 
-// Down rolls back migrations on a dedicated session.
-func (connect Connector) Down(ctx context.Context, targetName string) (int, error) {
-	history, err := loadEmbeddedHistory()
-	if err != nil {
-		return 0, err
-	}
-	targetIndex, ok := history.indexByName(targetName)
-	if !ok {
-		return 0, errors.Errorf("unknown migration target name '%s'", targetName)
-	}
-
-	conn, err := getConn(ctx, connect)
-	if err != nil {
-		return 0, err
-	}
-	defer conn.Close(ctx)
-	if err := acquireLock(ctx, conn); err != nil {
-		return 0, err
-	}
-	if err := ensureMigrationTable(ctx, conn); err != nil {
-		return 0, err
-	}
-
-	resolved, err := loadAppliedHistory(ctx, conn, history)
-	if err != nil {
-		return 0, fmt.Errorf("validate canonical migration history before Down: %w", err)
-	}
-	appliedCount := resolvedAppliedCount(resolved)
-	if targetIndex >= appliedCount-1 {
-		return 0, nil
-	}
-
-	migrations, err := parseMigrations(history)
-	if err != nil {
-		return 0, err
-	}
-	return performMigrations(ctx, conn, history, false, planDownMigrations(migrations, appliedCount, targetIndex))
-}
+// Down is retired. It never invokes the connector.
+func (Connector) Down(context.Context, string) (int, error) { return 0, ErrDownRetired }
 
 func planUpMigrations(migrations []migration, appliedCount, targetIndex int) []migration {
 	return migrations[appliedCount : targetIndex+1]
-}
-
-func planDownMigrations(migrations []migration, appliedCount, targetIndex int) []migration {
-	rollback := make([]migration, 0, appliedCount-targetIndex-1)
-	for index := appliedCount - 1; index > targetIndex; index-- {
-		rollback = append(rollback, migrations[index])
-	}
-	return rollback
 }
 
 func readMigration(id string) ([]byte, error) {
@@ -333,141 +320,52 @@ func DumpMigrations(dest string) error {
 	return nil
 }
 
-type migration struct {
-	ID   string
-	Name string
+const insertMigrationRecord = "insert into public.gorp_migrations (id, applied_at) values ($1, now())"
 
-	Up   migrationStep
-	Down migrationStep
-}
-
-type migrationStep struct {
-	statements []string
-	disableTx  bool
-	isUp       bool
-	*migration
-}
-
-func parseMigrations(history *canonicalHistory) ([]migration, error) {
-	migrations := make([]migration, len(history.entries))
-	for index, entry := range history.entries {
-		m := &migrations[index]
-		m.ID = entry.ID
-		m.Name = entry.Name
-		data, err := readMigration(entry.ID)
-		if err != nil {
-			return nil, err
-		}
-
-		var up, down strings.Builder
-		var isUp, isDown bool
-		r := bufio.NewScanner(bytes.NewReader(data))
-		for r.Scan() {
-			line := r.Text()
-			if strings.HasPrefix(line, "-- +migrate Up") {
-				isUp = true
-				isDown = false
-				m.Up.disableTx = strings.Contains(line, "notransaction")
-				continue
-			}
-			if strings.HasPrefix(line, "-- +migrate Down") {
-				isUp = false
-				isDown = true
-				m.Down.disableTx = strings.Contains(line, "notransaction")
-				continue
-			}
-			switch {
-			case isUp:
-				up.WriteString(line)
-				up.WriteString("\n")
-			case isDown:
-				down.WriteString(line)
-				down.WriteString("\n")
-			}
-		}
-		if err := r.Err(); err != nil {
-			return nil, fmt.Errorf("parse migration %q: %w", entry.ID, err)
-		}
-
-		m.Up.statements = sqlutil.SplitQuery(up.String())
-		m.Up.isUp = true
-		m.Up.migration = m
-		m.Down.statements = sqlutil.SplitQuery(down.String())
-		m.Down.migration = m
-	}
-	return migrations, nil
-}
-
-const (
-	deleteMigrationRecord = "delete from gorp_migrations where id = $1"
-	insertMigrationRecord = "insert into gorp_migrations (id, applied_at) values ($1, now())"
-)
-
-func (step migrationStep) applyNoTx(ctx context.Context, conn *pgx.Conn, history *canonicalHistory) error {
-	for index, stmt := range step.statements {
-		if _, err := conn.Exec(ctx, stmt); err != nil {
-			return errors.Wrapf(err, "statement #%d\n%s", index+1, stmt)
-		}
-	}
-
-	if step.isUp {
-		if _, err := conn.Exec(ctx, insertMigrationRecord, step.ID); err != nil {
-			return errors.Wrap(err, "update gorp_migrations")
-		}
-		if err := recordAppliedProvenance(ctx, conn, history, step.ID); err != nil {
+func (m migration) applyStatements(ctx context.Context, conn *pgx.Conn, history *canonicalHistory) error {
+	// Position one is transactional. Initialize its ledger in that same transaction.
+	if m.ID == history.entries[0].ID {
+		if err := ensureMigrationTable(ctx, conn); err != nil {
 			return err
 		}
-		return nil
 	}
-
-	if err := deleteAppliedProvenance(ctx, conn, history, step.ID); err != nil {
-		return err
+	for index, stmt := range m.Up.statements {
+		if _, err := conn.Exec(ctx, stmt); err != nil {
+			return errors.Wrapf(err, "statement #%d", index+1)
+		}
 	}
-	tag, err := conn.Exec(ctx, deleteMigrationRecord, step.ID)
+	tag, err := conn.Exec(ctx, insertMigrationRecord, m.ID)
 	if err != nil {
 		return errors.Wrap(err, "update gorp_migrations")
 	}
 	if tag.RowsAffected() != 1 {
-		return errors.Errorf("delete gorp_migrations record for %q affected %d rows, expected 1", step.ID, tag.RowsAffected())
+		return errors.New("migration record was not inserted")
 	}
-	return nil
+	return recordAppliedProvenance(ctx, conn, history, m.ID)
 }
 
-func (step migrationStep) apply(ctx context.Context, conn *pgx.Conn, history *canonicalHistory) error {
-	if step.disableTx {
-		return step.applyNoTx(ctx, conn, history)
+func (m migration) apply(ctx context.Context, conn *pgx.Conn, history *canonicalHistory) error {
+	if m.Up.disableTx {
+		return m.applyStatements(ctx, conn, history)
 	}
-
 	tx, err := conn.Begin(ctx)
 	if err != nil {
 		return errors.Wrap(err, "begin tx")
 	}
 	defer sqlutil.RollbackContext(ctx, "migrate: apply", tx)
-
-	// The transaction applies to the connection, so applyNoTx executes in it.
-	if err := step.applyNoTx(ctx, conn, history); err != nil {
+	if err := m.applyStatements(ctx, conn, history); err != nil {
 		return err
 	}
 	return errors.Wrap(tx.Commit(ctx), "commit")
 }
 
-func performMigrations(ctx context.Context, conn *pgx.Conn, history *canonicalHistory, applyUp bool, migrations []migration) (int, error) {
-	typ := "DOWN"
-	if applyUp {
-		typ = "UP"
-	}
-
-	for index, migration := range migrations {
-		step := migration.Down
-		if applyUp {
-			step = migration.Up
-		}
-
+func performMigrations(ctx context.Context, conn *pgx.Conn, history *canonicalHistory, migrations []migration) (int, error) {
+	for index, m := range migrations {
 		start := time.Now()
-		if err := step.apply(ctx, conn, history); err != nil {
-			return index, errors.Wrapf(err, "apply '%s'", migration.Name)
+		if err := m.apply(ctx, conn, history); err != nil {
+			return index, errors.Wrapf(err, "apply '%s'", m.Name)
 		}
-		log.Logf(ctx, "Applied %s migration '%s' in %s", typ, migration.Name, time.Since(start).Truncate(time.Millisecond))
+		log.Logf(ctx, "Applied UP migration '%s' in %s", m.Name, time.Since(start).Truncate(time.Millisecond))
 	}
 	return len(migrations), nil
 }

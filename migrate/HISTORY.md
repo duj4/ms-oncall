@@ -7,6 +7,28 @@ binding, adaptation evidence, and exact dependency on the preceding bundle. Its
 ordered entry list expands deterministically into per-migration positions and
 predecessors.
 
+## Forward-only execution
+
+Use `goalert migrate` for the latest version or specify a single canonical
+name with `--up`. An explicit empty argument is invalid. Both Go Down entry
+points return zero and `ErrDownRetired` without opening a session. The retired
+`--down` flag always fails. Historical Down sections remain immutable source
+material for inspection. New migrations need only an Up section.
+
+Up checks the complete embedded plan, locks a dedicated session, validates
+the ledger prefix and checks known residuals before writing. It requires
+the public schema, with no temporary shadow objects. Repeating the current
+target is a validated no-op. An earlier target returns `ErrLowerTarget`.
+A transaction failure rolls back that step. Previous commits remain in place.
+Inspect both ledgers and the actual database after interruption, an uncertain
+commit, or a nontransactional failure. The checks below cover known conflicts
+and do not detect arbitrary drift. Stop on inconsistency and preserve the
+database for recovery. Never edit the ledgers to force a retry. Use an
+independent, approved recovery procedure for a restore. Developer resets are
+only for disposable databases.
+
+## Canonical entries
+
 Every entry binds an executable migration ID, its original source identity, and
 the SHA-256 digest of the exact embedded SQL bytes. The accepted digest lives in
 `history.json`; runtime validation computes the SQL digest only for comparison.
@@ -76,7 +98,7 @@ not recomputed from the number of rows found at process startup, and appending a
 future bundle does not move it. Consequently, an existing GoAlert database and
 a fresh canonical install that reach the same pre-Foundation history receive
 the same observable origin classification, including after an interrupted
-fresh install or a Foundation rollback/reapply.
+fresh install followed by a successful retry.
 
 After that foundation is applied, the `gorp_migrations` prefix and durable
 provenance ledger must agree exactly on identity, position, checksum, source,
@@ -175,8 +197,8 @@ duplicates within one transaction remain guarded, and a later transaction can
 enqueue new durable work. The inherited key is queue/ID based; kind and args,
 max attempts 25, priority 2, and commit-time `pg_notify` behavior are preserved.
 The Alert-status, Rotation, and Signal triggers use this same utility function.
-Down restores the exact release definition, including its known reused-session
-defect; no applied history is rewritten.
+The archived Down text contains the release definition with its known
+reused-session defect.
 
 Associated C2 code ports the StatusMgr single-subscription `FOR UPDATE` lookup
 without `SKIP LOCKED`, so a locked row cannot look deleted, and sets transaction-local
@@ -243,8 +265,7 @@ function configuration `search_path=pg_catalog, pg_temp`, uses no
 `SECURITY DEFINER`, and schema-qualifies every application-object reference.
 Consequently neither a caller-controlled schema before `public` nor an implicit
 temporary schema can redirect the NormalOrganization audit touch away from
-`public.organizations`. Down migration object resolution is likewise explicitly
-bound to `public` and cannot remove an identically named shadow object.
+`public.organizations`. The archived Down text also qualifies these names.
 
 Trigger-generated rejections use SQLSTATE `23514` with stable, semantic
 constraint identities and structured `public` schema/table/column metadata.
@@ -259,7 +280,7 @@ limited to known constraint identities and preserves the original PostgreSQL
 error for diagnostic unwrapping.
 
 Focused validation covers fresh installation, Foundation-only upgrade,
-Foundation and new-tail rollback/reapply, unsupported partial schema state,
+repeat and downgrade refusal at both boundaries, unsupported partial schema state,
 deterministic Default bootstrap, relational/immutable constraints, concurrent
 mapping-key creation, store lookups and updates, lifecycle transitions, IANA
 time-zone canonicalization, canonical provenance origin, and migration smoke
@@ -413,10 +434,9 @@ function, and `public.user_human_security_generations` table. Removing the
 table also removes its owned columns, defaults, primary-key constraint/index,
 User foreign key, non-nil User constraint, and positive-generation constraint.
 
-The Down migration reproduces the complete position-278 Up definition. It
-restores the same table, columns, default, primary key, User foreign key with
+The archived Down text reproduces the position-278 Up definition, including the same table, columns, default, primary key, User foreign key with
 `ON UPDATE RESTRICT` and `ON DELETE CASCADE`, checks, hardened trigger function,
-and trigger. Restored database behavior again permits only an initial generation
+and trigger. The position-278 definition permits only an initial generation
 of one and updates that advance by exactly one, while rejecting User identity
 changes and advancement past PostgreSQL `bigint` maximum.
 
@@ -430,7 +450,7 @@ no replacement Current Authority or Complete Operation Guard runtime behavior.
 
 The highest valid capability claim is: **The superseded session-generation
 binding contract and generic human-security-generation source/current-schema
-capability are retired forward, with exact position-278 rollback restoration.**
+capability are retired forward.**
 
 ## Canonical position 280: Active identity and Organization foundation reconciliation
 
@@ -461,15 +481,9 @@ Organization, NormalOrganization, Default, assignment target, role, exact
 ZERO/EXACTLY_ONE/MULTIPLE truth, evaluated-at, source-version, matched-count,
 foreign-key, and check-constraint data remain in place.
 
-The Down migration first excludes concurrent writes and refuses rollback before
-schema mutation whenever any assignment, NormalOrganization, or non-canonical
-Default Organization state exists. This prevents discarded lifecycle,
-assignment-state, generation, evidence-digest, or pending-transfer truth from
-being fabricated. Down succeeds only for the canonical Default-only bootstrap
-state: position 276 made that Default lifecycle immutably `ACTIVE`, and the
-empty assignment table requires no synthetic authority-bearing row values. It
-then restores the position-276 lifecycle trigger semantics and the position-277
-assignment generation/evaluation trigger semantics.
+The archived Down text assumed an empty assignment table and only the
+canonical Default Organization. Downgrade requests are rejected for every
+state, including that historical bootstrap.
 
 The final position-280 schema has no active Organization lifecycle,
 assignment `TRANSITIONING` state, assignment generation/CAS field,

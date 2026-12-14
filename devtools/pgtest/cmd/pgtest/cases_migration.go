@@ -255,15 +255,19 @@ func (s *suiteSpec) requireMigrationTables() {
 		"MS_OnCall_provenance_with_upstream_source unknown_provenance unknown_source_kind"))
 
 	// integration_key_delete_audit_postgres_test.go
-	add("TestPostgresIntegrationKeyDeleteAuditSchemaAndReplay", names("297 298"), names("root_type cause schema_version operation record_kind root_resource_id parent_service_id target_organization_id "+
-		"target_org_resolution actor_kind authority_source provenance deletion_mechanism outcome reason_code actor_id "+
-		"occurred_at"))
+	for _, root := range []string{"TestPostgresIntegrationKeyDeleteAuditSchemaAndReplay", "TestPostgresForwardKeyHistory"} {
+		add(root, names("297 298"), names("root_type cause schema_version operation record_kind root_resource_id parent_service_id target_organization_id "+
+			"target_org_resolution actor_kind authority_source provenance deletion_mechanism outcome reason_code actor_id "+
+			"occurred_at"))
+	}
 
 	// oncall_json_update_postgres_test.go
 	add("TestPostgresOnCall309GraphQL", names("remove_one clear multiple_remove channel mode_to_timed mode_to_change time weekdays_trim weekdays_expand "+
 		"equivalent reorder add add_remove reuse_id omit_id"))
-	add("TestPostgresOnCall309MigrationAndConstraints", names("version root_delete legacy root_type scope root_org envelope before_missing after_missing shape missing_effect "+
-		"forged_effect count duplicate_effect invalid_rule bad_channel bad_time incomplete extra_private_field"))
+	for _, root := range []string{"TestPostgresOnCall309MigrationAndConstraints", "TestPostgresForwardOnCallAudit"} {
+		add(root, names("version root_delete legacy root_type scope root_org envelope before_missing after_missing shape missing_effect "+
+			"forged_effect count duplicate_effect invalid_rule bad_channel bad_time incomplete extra_private_field"))
+	}
 
 	// oncall_json_update_safety_postgres_test.go
 	add("TestPostgresOnCall309LockedFreshRead", names("temporary next_notification channel rules scope"))
@@ -287,7 +291,7 @@ func (s *suiteSpec) requireMigrationTables() {
 
 	// resource_root_organization_ownership_postgres_integration_test.go
 	add("TestPostgresResourceRootOrganizationOwnershipMigration", names("clean_chain_constraints_and_foreign_keys populated_position_280_fails_atomically "+
-		"safe_empty_Down_and_populated_refusal concurrent_committed_create_forces_Down_refusal"))
+		"empty_and_populated_Down_refusal Down_refuses_while_create_is_uncommitted"))
 	add("TestPostgresResourceRootOrganizationScopedCRUD", names("service schedule rotation policy alternate_scoped_materialization existing_actor_permission_remains_independent"))
 
 	// rotation_update_authorization_postgres_test.go
@@ -366,7 +370,9 @@ func (s *suiteSpec) requireMigrationTables() {
 	add("TestPostgresScheduleTargetUpdate306FreshForwardCompatibility", names("0 305"))
 
 	// service_cascade_postgres_test.go
-	add("TestPostgresServiceCascadePG17HistoryAndPG19KeyIdentity", names("294 295 296"))
+	for _, root := range []string{"TestPostgresServiceCascadePG17HistoryAndPG19KeyIdentity", "TestPostgresForwardCascadeHistory"} {
+		add(root, names("294 295 296"))
+	}
 	add("TestPostgresServiceCascadePG18StrictEnvelopeAndU05Replay", names("execution request attempt time effect provenance actor root legacy version execution#01 extra_key whitelist "+
 		"fraction overflow duplicate order owner target object failed_nonempty"))
 

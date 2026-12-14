@@ -152,11 +152,7 @@ func TestPostgresBoundedAuditUpgradePreservation(t *testing.T) {
 	h, err := loadEmbeddedHistory()
 	require.NoError(t, err)
 	for _, target := range []string{h.entries[289].Name, h.entries[288].Name} {
-		n, err = Connector(database.Connect).Down(ctx, target)
-		require.Zero(t, n)
-		var pg *pgconn.PgError
-		require.ErrorAs(t, err, &pg)
-		require.Equal(t, "55000", pg.Code)
+		requireDownRetired(t, ctx, Connector(database.Connect), target)
 		require.NoError(t, Connector(database.Connect).VerifyAll(ctx))
 	}
 	boundedEvidence(t, db, "after-up-and-refused-down")
@@ -167,7 +163,8 @@ func TestPostgresBoundedAuditMigrationAtomicity(t *testing.T) {
 	_, err := db.ExecContext(ctx, "CREATE TABLE "+boundedAuditTable+"(collision boolean)")
 	require.NoError(t, err)
 	n, err := Connector(database.Connect).Up(ctx, "existing-root-global-update-audit")
-	require.Error(t, err)
+	pg := requireSQLState(t, err, "42P07")
+	require.Contains(t, pg.Message, boundedAuditTable)
 	require.Zero(t, n)
 	checkAbsent := func() {
 		var functionAbsent bool

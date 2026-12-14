@@ -422,6 +422,16 @@ func TestCrossOrganizationDirectoryPublication(t *testing.T) {
 }
 
 func TestCrossOrganizationDirectoryMigration(t *testing.T) {
+	checkCrossOrganizationDirectoryMigration(t, "")
+}
+
+// The historical tail-count assertion is tracked separately. This branch
+// reaches the original data checks at their exact schema boundary.
+func TestForwardCrossOrganizationDirectoryMigration(t *testing.T) {
+	checkCrossOrganizationDirectoryMigration(t, migrate.Names()[315])
+}
+
+func checkCrossOrganizationDirectoryMigration(t *testing.T, target string) {
 	database := pgtest.Require(t).NewDatabase(t, "directory_migration_")
 	ctx := t.Context()
 	migrations := migrate.Connector(database.Connect)
@@ -435,24 +445,22 @@ func TestCrossOrganizationDirectoryMigration(t *testing.T) {
 
 	_, err = conn.Exec(ctx, "CREATE TABLE on_call_directory_schedules (ignored boolean)")
 	require.NoError(t, err)
-	_, err = migrations.Up(ctx, "")
+	_, err = migrations.Up(ctx, target)
 	require.Error(t, err)
 	var got bool
 	require.NoError(t, conn.QueryRow(ctx, "SELECT to_regclass('on_call_directory_platform_settings') IS NULL").Scan(&got))
 	require.True(t, got, "late DDL failure must roll back the new settings table")
 	_, err = conn.Exec(ctx, "DROP TABLE on_call_directory_schedules")
 	require.NoError(t, err)
-	count, err = migrations.Up(ctx, "")
+	count, err = migrations.Up(ctx, target)
 	require.NoError(t, err)
 	require.Equal(t, 1, count)
 	require.NoError(t, conn.QueryRow(ctx, "SELECT NOT enabled AND cardinality(allowed_work_domains)=0 AND revision=1 FROM on_call_directory_platform_settings").Scan(&got))
 	require.True(t, got)
-	count, err = migrations.Down(ctx, base)
-	require.NoError(t, err)
-	require.Equal(t, 1, count)
+	requireMigrationRefusal(t, migrations, base)
 	count, err = migrations.Up(ctx, "")
 	require.NoError(t, err)
-	require.Equal(t, 1, count)
+	require.Equal(t, len(migrate.Names())-316, count)
 	require.NoError(t, migrations.VerifyAll(ctx))
 	schema, err := os.ReadFile("../../migrate/schema.sql")
 	require.NoError(t, err)
@@ -460,7 +468,6 @@ func TestCrossOrganizationDirectoryMigration(t *testing.T) {
 
 	_, err = conn.Exec(ctx, "UPDATE on_call_directory_platform_settings SET revision=2")
 	require.NoError(t, err)
-	_, err = migrations.Down(ctx, base)
-	require.ErrorContains(t, err, "directory downgrade would lose")
+	requireMigrationRefusal(t, migrations, base)
 	require.NoError(t, migrations.VerifyAll(ctx))
 }

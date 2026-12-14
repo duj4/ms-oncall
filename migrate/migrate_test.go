@@ -42,9 +42,11 @@ func TestCanonicalMigrationPlansIgnoreLexicalIDOrder(t *testing.T) {
 	if len(up) != 2 || up[0].ID != migrations[1].ID || up[1].ID != migrations[2].ID {
 		t.Fatalf("Up plan = %#v, want canonical suffix [%s, %s]", up, migrations[1].ID, migrations[2].ID)
 	}
-	down := planDownMigrations(migrations, 3, 0)
-	if len(down) != 2 || down[0].ID != migrations[2].ID || down[1].ID != migrations[1].ID {
-		t.Fatalf("Down plan = %#v, want reverse canonical suffix [%s, %s]", down, migrations[2].ID, migrations[1].ID)
+	if got := planUpMigrations(migrations, 3, 2); len(got) != 0 {
+		t.Fatalf("same target planned %d migrations", len(got))
+	}
+	if err := ValidateTarget("not-a-migration"); err != ErrUnknownTarget {
+		t.Fatalf("invalid target: %v", err)
 	}
 }
 

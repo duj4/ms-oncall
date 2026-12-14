@@ -6,27 +6,47 @@ import (
 	"log"
 	"os"
 	"os/signal"
+	"path/filepath"
+	"strings"
+
+	"github.com/target/goalert/migrate/migratecli"
 )
 
-func main() {
-	file := flag.String("f", "", "Procfile to run.")
-	localFile := flag.String("l", "", "Local Procfile to append.")
-	flag.Parse()
-
-	log.SetFlags(log.Lshortfile)
-
-	if *file == "" {
-		log.Fatal("No Procfile specified.")
+func parseFiles(args []string) (string, string, error) {
+	fs := flag.NewFlagSet("runproc", flag.ContinueOnError)
+	file := fs.String("f", "", "Procfile to run.")
+	localFile := fs.String("l", "", "Local Procfile to append.")
+	if err := migratecli.ParseToolFlags(fs, args); err != nil {
+		return "", "", err
 	}
+	if fs.NArg() != 0 || *file == "" {
+		return "", "", migratecli.ErrInvalidInput
+	}
+	if strings.HasPrefix(filepath.Base(*file), "Procfile") {
+		if err := migratecli.CheckAutomatic(); err != nil {
+			return "", "", err
+		}
+	}
+	return *file, *localFile, nil
+}
 
-	data, err := os.ReadFile(*file)
+func main() {
+	log.SetFlags(log.Lshortfile)
+	file, localFile, err := parseFiles(os.Args[1:])
+	if err == flag.ErrHelp {
+		return
+	}
+	if err != nil {
+		log.Fatal(err)
+	}
+	data, err := os.ReadFile(file)
 	if err != nil {
 		log.Fatal(err)
 	}
 
 	var envData []byte
-	if *localFile != "" {
-		envData, _ = os.ReadFile(*localFile)
+	if localFile != "" {
+		envData, _ = os.ReadFile(localFile)
 	}
 
 	buf := bytes.NewBuffer(data)

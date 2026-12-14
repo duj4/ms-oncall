@@ -55,7 +55,11 @@ alongside changes to these test tables. Keep required assertions inside
 the named cases. A terminal event alone cannot prove the internal contents
 of an assertion. Smoke and Migration reject unregistered descendants,
 including under newly discovered roots. The migration campaign requires
-Down and Up for every embedded migration after `om-history`. Private
+one real subtest per embedded migration, in canonical order starting from
+an empty database. Each subtest checks the prefix, advances one step, and
+compares typed rows and catalog objects after repeat and refusal requests.
+A completion attribute follows those assertions. The root verifies the tail,
+an independent fresh database and the checked-in schema. Private
 execution removes `SKIP_TO`. The enabled-mode Calendar and Labels fixtures
 remain disabled. Their skips are recorded as failures of private coverage.
 
@@ -71,7 +75,9 @@ anchored list of literal top-level names. The Runner verifies these names
 against the selected package's test listing with PostgreSQL configuration
 removed, before initializing a cluster. Subtest filters and general regular
 expressions are rejected. Select `TestFullMigrationCampaign` in `legacy-smoke`
-for the historical snapshot comparison.
+for the continuous forward chain. Select `TestForwardLegacyRoots` separately
+for historical roots, channel deduplication and atomic rejection at the
+organization ownership boundary.
 
 A run requires `-receipt` with an absolute path to a new file. The receipt
 contains the effective command, expected selection, per-case results including
@@ -230,8 +236,8 @@ identity before handing out each physical SQL session. This applies to the
 maintenance connection, direct pgx and database/sql consumers, pgmocktime,
 the application pool, and the Snapshot pool, including newly created or
 replacement sessions. The migration connector opens the guarded session
-used for the lock, history and SQL. Up, Down and version checks also use
-that connector on retry. A derived URI is an address description. Use
+used for the lock, history and SQL. Up and version checks also use
+that connector on retry. Down returns a retirement error without dialing. A derived URI is an address description. Use
 the Harness connection, configuration or pool helpers when consuming it.
 The test process uses fixed PostgreSQL settings and explicit Go test flags.
 

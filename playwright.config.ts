@@ -1,5 +1,9 @@
+import { execFileSync } from 'node:child_process'
 import { devices } from '@playwright/test'
 import { scanUniqueFlagCombos } from './test/integration/setup/scan-flags'
+
+// Check before Playwright starts any of the parallel web servers.
+execFileSync('go', ['tool', 'goalert-migrate', '-check'])
 
 const dbURL = process.env.CI
   ? 'postgres://postgres@/goalert_integration?client_encoding=UTF8'

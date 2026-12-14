@@ -10,16 +10,12 @@ import (
 	"github.com/target/goalert/migrate"
 )
 
-// The campaign first migrates through om-history, then exercises a round
-// trip for every later embedded migration. A broken migration can stop
-// the loop. The rest remain NOT RUN, even on an otherwise valid receipt.
+const campaignRoot = "TestFullMigrationCampaign"
+
+var campaignNames = migrate.Names()
+
 func (s *suiteSpec) requireCampaign() {
-	catalog := migrate.Names()
-	index := slices.Index(catalog, "om-history")
-	if index < 0 || index+1 >= len(catalog) {
-		panic("missing migration campaign boundary")
-	}
-	s.requireCases("TestFullMigrationCampaign", catalog[index+1:], []string{"Down", "Up"})
+	s.requireCases(campaignRoot, campaignNames)
 }
 
 func (s *suiteSpec) requirePrivacy() {
@@ -65,11 +61,18 @@ func (s *suiteSpec) requireHeaders() {
 // These observations are emitted by testing.T.Attr after the checks.
 // A passing closure alone cannot distinguish a lost inner loop.
 func expectedObservation(test string) string {
+	if test == campaignRoot {
+		return fmt.Sprintf("tail=%d fresh=%d schema=equal", len(campaignNames), len(campaignNames))
+	}
 	root, label, child := strings.Cut(test, "/")
 	if !child {
 		return ""
 	}
 	switch root {
+	case campaignRoot:
+		if i := slices.Index(campaignNames, label); i >= 0 {
+			return fmt.Sprintf("prefix=%d step=1 repeat=0 refusals=3 unchanged=4", i+1)
+		}
 	case "TestPersonalKeyExpiryAdmissionChanges":
 		if label == "final_delivery" {
 			return "jobs=11 sent=4 expired=5 deleted=2 read=4"

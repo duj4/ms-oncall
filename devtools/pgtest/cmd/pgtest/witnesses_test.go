@@ -99,3 +99,80 @@ func TestNoUnregisteredBranches(t *testing.T) {
 		require.Error(t, r.reconcile())
 	}
 }
+
+func TestCampaignWitnesses(t *testing.T) {
+	const suite = "legacy-smoke"
+	require.Len(t, campaignNames, 322)
+	for _, change := range []string{"complete", "skip", "early", "missing", "extra", "repeat", "reordered", "parallel", "wrong-parent", "no-check", "wrong-count", "no-tail", "early-tail", "truncated"} {
+		t.Run(change, func(t *testing.T) {
+			r := resultFixture(t, suite, campaignRoot)
+			require.Len(t, r.ExpectedTests, 323)
+			var raw bytes.Buffer
+			e := json.NewEncoder(&raw)
+			emit := func(action, name string) {
+				event := testEvent{Action: action, Package: packageID(suite), Test: name}
+				if action == "attr" {
+					event.Key = "pgtest.checked"
+					event.Value = expectedObservation(name)
+				}
+				require.NoError(t, e.Encode(event))
+			}
+			emit("start", "")
+			emit("run", campaignRoot)
+			if change == "early-tail" {
+				emit("attr", campaignRoot)
+			}
+			for i, label := range campaignNames {
+				if change == "early" && i == 321 {
+					break
+				}
+				name := campaignRoot + "/" + label
+				require.Equal(t, campaignRoot, suites[suite].parent(name))
+				if i == 10 {
+					switch change {
+					case "missing":
+						continue
+					case "extra":
+						emit("run", name+"/extra")
+						emit("pass", name+"/extra")
+					case "repeat":
+						emit("run", name)
+						emit("attr", name)
+						emit("pass", name)
+					case "wrong-parent":
+						name = campaignRoot + "/init/" + label
+					case "reordered":
+						name = campaignRoot + "/" + campaignNames[i+1]
+					}
+				} else if i == 11 && change == "reordered" {
+					name = campaignRoot + "/" + campaignNames[10]
+				}
+				emit("run", name)
+				if i == 10 && change == "parallel" {
+					emit("pause", name)
+					emit("cont", name)
+				}
+				if i == 10 && change == "skip" {
+					emit("skip", name)
+					continue
+				}
+				if i == 10 && change == "wrong-count" {
+					require.NoError(t, e.Encode(testEvent{Action: "attr", Test: name, Package: packageID(suite), Key: "pgtest.checked", Value: "prefix=0"}))
+				} else if i != 10 || change != "no-check" {
+					emit("attr", name)
+				}
+				emit("pass", name)
+			}
+			if change != "no-tail" && change != "early-tail" {
+				emit("attr", campaignRoot)
+			}
+			emit("pass", campaignRoot)
+			if change != "truncated" {
+				emit("pass", "")
+			}
+			err := parseTestResults(raw.Bytes(), packageID(suite), &r)
+			require.Equal(t, change == "complete", err == nil)
+			require.Equal(t, change == "complete", r.reconcile() == nil)
+		})
+	}
+}

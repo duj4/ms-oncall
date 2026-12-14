@@ -229,6 +229,5 @@ func escalationPolicyDeleteAuditSchemaAndReplay(t *testing.T, start int) {
 	var after string
 	require.NoError(t, db.QueryRowContext(ctx, `SELECT to_jsonb(e)::text FROM escalation_policy_delete_audit_events e WHERE event_id=$1`, e.EventID).Scan(&after))
 	require.Equal(t, raw, after)
-	_, err = Connector(uri.Connect).Down(ctx, "integration-key-delete-audit")
-	require.Error(t, err)
+	requireDownRetired(t, ctx, Connector(uri.Connect), "integration-key-delete-audit")
 }

@@ -101,9 +101,7 @@ func TestPostgresUserDeleteV1AndCauseConstraints(t *testing.T) {
 			}
 		})
 	}
-	n, err = Connector(uri.Connect).Down(ctx, "user-override-delete-audit")
-	require.Error(t, err)
-	require.Zero(t, n)
+	requireDownRetired(t, ctx, Connector(uri.Connect), "user-override-delete-audit")
 	require.NoError(t, Connector(uri.Connect).VerifyIsLatest(ctx))
 	require.NoError(t, db.QueryRow(`SELECT (to_jsonb(e)-'cause_root_type'-'cause_root_id'-'user_cause_witness')::text FROM user_cmnr_delete_audit_events e WHERE event_id=$1`, legacy.EventID).Scan(&after))
 	require.JSONEq(t, before, after)

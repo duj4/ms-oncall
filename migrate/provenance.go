@@ -51,16 +51,23 @@ func resolveCanonicalHistory(history *canonicalHistory, appliedCount int) []reso
 }
 
 func loadAppliedHistory(ctx context.Context, conn *pgx.Conn, history *canonicalHistory) ([]resolvedCanonicalMigration, error) {
-	applied, err := readAppliedMigrationRecords(ctx, conn)
-	if err != nil {
-		return nil, err
+	var hasGorp, hasProvenance, valid bool
+	if err := conn.QueryRow(ctx, ledgerCatalog).Scan(&hasGorp, &hasProvenance, &valid); err != nil {
+		return nil, fmt.Errorf("inspect migration ledgers: %w", err)
 	}
-	hasProvenance, err := provenanceTableExists(ctx, conn)
-	if err != nil {
-		return nil, err
+	if !valid {
+		return nil, fmt.Errorf("%w: unsupported schema or ledger", ErrSchemaMismatch)
+	}
+	var applied []appliedMigrationRecord
+	var err error
+	if hasGorp {
+		applied, err = readAppliedMigrationRecords(ctx, conn)
+		if err != nil {
+			return nil, err
+		}
 	}
 	var provenance []appliedProvenanceRecord
-	if hasProvenance {
+	if hasProvenance && len(applied) > history.provenanceFoundationIndex {
 		provenance, err = readAppliedProvenanceRecords(ctx, conn)
 		if err != nil {
 			return nil, err
@@ -69,6 +76,9 @@ func loadAppliedHistory(ctx context.Context, conn *pgx.Conn, history *canonicalH
 
 	appliedCount, err := validateAppliedHistory(history, applied, hasProvenance, provenance)
 	if err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrInvalidHistory, err)
+	}
+	if err := checkSchema(ctx, conn, appliedCount); err != nil {
 		return nil, err
 	}
 	return resolveCanonicalHistory(history, appliedCount), nil
@@ -217,7 +227,7 @@ func validateAppliedProvenanceRecord(expected canonicalMigration, record applied
 }
 
 func readAppliedMigrationRecords(ctx context.Context, conn *pgx.Conn) ([]appliedMigrationRecord, error) {
-	rows, err := conn.Query(ctx, `select id, applied_at from gorp_migrations`)
+	rows, err := conn.Query(ctx, `select id, applied_at from public.gorp_migrations`)
 	if err != nil {
 		return nil, fmt.Errorf("read applied migrations: %w", err)
 	}
@@ -237,22 +247,13 @@ func readAppliedMigrationRecords(ctx context.Context, conn *pgx.Conn) ([]applied
 	return records, nil
 }
 
-func provenanceTableExists(ctx context.Context, conn *pgx.Conn) (bool, error) {
-	var exists bool
-	err := conn.QueryRow(ctx, `select to_regclass(current_schema() || '.ms_oncall_migration_provenance') is not null`).Scan(&exists)
-	if err != nil {
-		return false, fmt.Errorf("detect migration provenance table: %w", err)
-	}
-	return exists, nil
-}
-
 func readAppliedProvenanceRecords(ctx context.Context, conn *pgx.Conn) ([]appliedProvenanceRecord, error) {
 	rows, err := conn.Query(ctx, `
 		select canonical_position, migration_id, migration_name, provenance_class,
 			original_migration_id, content_sha256, source_binding, bundle_id,
 			predecessor_migration_id, dependency_evidence, adaptation_evidence,
-			record_origin, applied_at
-		from ms_oncall_migration_provenance
+			record_origin, applied_at, coalesce(pg_catalog.isfinite(recorded_at),false)
+		from public.ms_oncall_migration_provenance
 	`)
 	if err != nil {
 		return nil, fmt.Errorf("read applied migration provenance: %w", err)
@@ -262,6 +263,7 @@ func readAppliedProvenanceRecords(ctx context.Context, conn *pgx.Conn) ([]applie
 	var records []appliedProvenanceRecord
 	for rows.Next() {
 		var record appliedProvenanceRecord
+		var validRecordedAt bool
 		if err := rows.Scan(
 			&record.CanonicalPosition,
 			&record.MigrationID,
@@ -275,9 +277,12 @@ func readAppliedProvenanceRecords(ctx context.Context, conn *pgx.Conn) ([]applie
 			&record.DependencyEvidence,
 			&record.AdaptationEvidence,
 			&record.RecordOrigin,
-			&record.AppliedAt,
+			&record.AppliedAt, &validRecordedAt,
 		); err != nil {
 			return nil, fmt.Errorf("scan applied migration provenance: %w", err)
+		}
+		if !validRecordedAt {
+			return nil, fmt.Errorf("%w: invalid recorded_at", ErrInvalidHistory)
 		}
 		records = append(records, record)
 	}
@@ -326,7 +331,7 @@ func recordAppliedProvenance(ctx context.Context, conn *pgx.Conn, history *canon
 		return err
 	}
 	var appliedAt sql.NullTime
-	if err := conn.QueryRow(ctx, `select applied_at from gorp_migrations where id = $1`, migrationID).Scan(&appliedAt); err != nil {
+	if err := conn.QueryRow(ctx, `select applied_at from public.gorp_migrations where id = $1`, migrationID).Scan(&appliedAt); err != nil {
 		return fmt.Errorf("read applied timestamp for canonical migration %q: %w", migrationID, err)
 	}
 	return insertAppliedProvenance(ctx, conn, history.entries[index], appliedAt, origin)
@@ -358,8 +363,8 @@ func insertAppliedProvenance(ctx context.Context, conn *pgx.Conn, entry canonica
 	if appliedAt.Valid {
 		appliedAtValue = appliedAt.Time
 	}
-	_, err := conn.Exec(ctx, `
-		insert into ms_oncall_migration_provenance (
+	tag, err := conn.Exec(ctx, `
+		insert into public.ms_oncall_migration_provenance (
 			canonical_position, migration_id, migration_name, provenance_class,
 			original_migration_id, content_sha256, source_binding, bundle_id,
 			predecessor_migration_id, dependency_evidence, adaptation_evidence,
@@ -383,31 +388,8 @@ func insertAppliedProvenance(ctx context.Context, conn *pgx.Conn, entry canonica
 	if err != nil {
 		return fmt.Errorf("record applied migration provenance for %q: %w", entry.ID, err)
 	}
-	return nil
-}
-
-func deleteAppliedProvenance(ctx context.Context, conn *pgx.Conn, history *canonicalHistory, migrationID string) error {
-	index, ok := history.indexByID(migrationID)
-	if !ok {
-		return fmt.Errorf("delete provenance for unknown canonical migration %q", migrationID)
-	}
-	exists, err := provenanceTableExists(ctx, conn)
-	if err != nil {
-		return err
-	}
-	if !exists {
-		if index <= history.provenanceFoundationIndex {
-			return nil
-		}
-		return fmt.Errorf("migration provenance table disappeared while rolling back %q", migrationID)
-	}
-
-	tag, err := conn.Exec(ctx, `delete from ms_oncall_migration_provenance where migration_id = $1`, migrationID)
-	if err != nil {
-		return fmt.Errorf("delete applied migration provenance for %q: %w", migrationID, err)
-	}
 	if tag.RowsAffected() != 1 {
-		return fmt.Errorf("delete applied migration provenance for %q affected %d rows, expected 1", migrationID, tag.RowsAffected())
+		return fmt.Errorf("provenance record was not inserted")
 	}
 	return nil
 }

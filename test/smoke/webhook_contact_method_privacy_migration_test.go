@@ -76,13 +76,11 @@ func TestWebhookContactMethodPrivacyMigration(t *testing.T) {
 		VALUES($1,$2,'Legacy writer','WEBHOOK','https://example.invalid/new/fixture',false)`, legacy, owner)
 	check(`SELECT private FROM user_contact_methods WHERE id=$1`, legacy)
 
-	count, err = migrations.Down(ctx, baseline)
-	require.NoError(t, err)
-	require.Equal(t, 1, count)
+	requireMigrationRefusal(t, migrations, baseline)
 	check(`SELECT private FROM user_contact_methods WHERE id=$1`, webhook)
 	count, err = migrations.Up(ctx, "")
 	require.NoError(t, err)
-	require.Equal(t, tailCount-baselineCount, count)
+	require.Equal(t, tailCount-baselineCount-1, count)
 	check(`SELECT private FROM user_contact_methods WHERE id=$1`, webhook)
 	canonical := canonicalSchemaThrough(t, conn, "")
 

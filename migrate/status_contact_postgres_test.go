@@ -56,7 +56,7 @@ func TestPostgresStatusContactUpgrade(t *testing.T) {
 		ADD CONSTRAINT test_stop_append CHECK (canonical_position <= 321)`)
 	const target = "status-contact-ownership"
 	n, err := m.Up(ctx, target)
-	require.ErrorContains(t, err, "test_stop_append")
+	require.Equal(t, "test_stop_append", requireSQLState(t, err, "23514").ConstraintName)
 	require.Zero(t, n)
 	require.Equal(t, oldFunction, definition())
 	require.Equal(t, before, snapshot())
@@ -73,11 +73,7 @@ func TestPostgresStatusContactUpgrade(t *testing.T) {
 	require.Contains(t, fixed, "FROM public.user_contact_methods")
 	require.Contains(t, fixed, "SET search_path TO 'pg_catalog'")
 
-	n, err = m.Down(ctx, "notification-response")
-	require.ErrorContains(t, err, "Status contact ownership fix is forward-only")
-	require.ErrorAs(t, err, &pgErr)
-	require.Equal(t, "55000", pgErr.Code)
-	require.Zero(t, n)
+	requireDownRetired(t, ctx, m, "notification-response")
 	require.Equal(t, fixed, definition())
 	require.Equal(t, before, snapshot())
 	require.NoError(t, m.VerifyAll(ctx))

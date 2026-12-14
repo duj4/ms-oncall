@@ -282,12 +282,22 @@ func TestPostgresOnCall309Atomicity(t *testing.T) {
 	}
 }
 
-func TestPostgresOnCall309MigrationAndConstraints(t *testing.T) {
+func TestPostgresOnCall309MigrationAndConstraints(t *testing.T) { checkOnCallAuditBoundary(t, false) }
+
+// Exercise the same refusal and data assertions at a compatible prefix,
+// independently of the historical tail test and its later prerequisites.
+func TestPostgresForwardOnCallAudit(t *testing.T) { checkOnCallAuditBoundary(t, true) }
+
+func checkOnCallAuditBoundary(t *testing.T, boundary bool) {
 	ctx, uri, db := boundedAuditDB(t, 308)
 	old := sd6SchemaEvent("schedule")
 	u03SchemaAppend(t, db, old)
 	historical := u03HistoryRows(t, db)
-	n, err := Connector(uri.Connect).Up(ctx, "")
+	target := ""
+	if boundary {
+		target = Names()[308]
+	}
+	n, err := Connector(uri.Connect).Up(ctx, target)
 	require.NoError(t, err)
 	require.Equal(t, 1, n)
 	require.Equal(t, historical, u03HistoryRows(t, db))
@@ -330,10 +340,13 @@ func TestPostgresOnCall309MigrationAndConstraints(t *testing.T) {
 		require.Error(t, err)
 		require.NoError(t, tx.Rollback())
 	}
-	n, err = Connector(uri.Connect).Down(ctx, Names()[307])
-	require.Error(t, err)
-	require.Zero(t, n)
-	require.NoError(t, Connector(uri.Connect).VerifyIsLatest(ctx))
+	requireDownRetired(t, ctx, Connector(uri.Connect), Names()[307])
+	if boundary {
+		requireAdvance(t, ctx, Connector(uri.Connect), target, 0)
+	}
+	if !boundary {
+		require.NoError(t, Connector(uri.Connect).VerifyIsLatest(ctx))
+	}
 	require.Equal(t, historical, u03HistoryRows(t, db))
 	require.Equal(t, 1, enforcementCount(t, ctx, db, `SELECT count(*) FROM schedule_oncall_update_audit_events`))
 	// Exercise old appender after the new migration, not just old row reads.

@@ -8,6 +8,20 @@
 
 default: bin/goalert
 
+# Validate before parsing generated rules (which can update .gitrev), any
+# parallel prerequisite, backup, service startup or recursive reset.
+ifneq (,$(filter build-env-test-all start start-prod start-swo reset-swo reset-integration start-integration db-schema regendb resetdb config.json.bak postgres postgres-reset cypress cy-% playwright-% test-all test-integration,$(MAKECMDGOALS)))
+ifneq (undefined,$(origin GOALERT_DOWN))
+$(error Database downgrades are retired)
+endif
+ifneq (undefined,$(origin GOALERT_UP))
+$(error Automatic migration does not accept a target)
+endif
+ifneq (ok,$(shell go tool goalert-migrate -check && printf ok))
+$(error Invalid automatic migration input)
+endif
+endif
+
 include Makefile.binaries.mk
 
 CFGPARAMS = devtools/configparams/*.go
@@ -353,7 +367,7 @@ clean: ## Clean up build artifacts
 new-migration:
 	@test "$(NAME)" != "" || (echo "NAME is required" && false)
 	@test ! -f migrate/migrations/*-$(NAME).sql || (echo "Migration already exists with the name $(NAME)." && false)
-	@echo "-- +migrate Up\n\n\n-- +migrate Down\n" >migrate/migrations/$(shell date +%Y%m%d%H%M%S)-$(NAME).sql
+	@printf "%s\n\n" "-- +migrate Up" >migrate/migrations/$(shell date +%Y%m%d%H%M%S)-$(NAME).sql
 	@echo "Created: migrate/migrations/$(shell date +%Y%m%d%H%M%S)-$(NAME).sql"
 
 vscode:
