@@ -68,7 +68,7 @@ func TestPostgresForwardAuditBoundaries(t *testing.T) {
 		enforcementExec(t, ctx, sqlDB, "INSERT INTO users(id,name,email) VALUES($1,'history','')", owner)
 		enforcementExec(t, ctx, sqlDB, "INSERT INTO auth_user_sessions(id,user_agent,user_id) VALUES($1,'synthetic',$2),($3,'synthetic',$2)", retained, owner, revoked)
 		checkForward(t, c, "SELECT root_id=9007199254740993 AND before_context->>'id'='9007199254740993' FROM auth_subject_delete_audit_events WHERE event_id=$1", e.EventID)
-		requireDownRetired(t, ctx, m, names[301])
+		requireLowerTarget(t, ctx, m, names[301])
 		requireAdvance(t, ctx, m, names[302], 0)
 		requireAdvance(t, ctx, m, names[303], 1)
 		var sessionAuditID uuid.UUID
@@ -86,14 +86,15 @@ func TestPostgresForwardAuditBoundaries(t *testing.T) {
             AND EXISTS(SELECT FROM user_session_revoke_audit_events h JOIN user_session_revoke_audit_details d USING(event_id)
                 WHERE h.event_id=$4 AND d.session_audit_id=$5 AND d.target_user_id=$2 AND h.affected_count=1)`, retained, owner, revoked, event.EventID, sessionAuditID)
 		for _, target := range []int{303, 302, 301, 1} {
-			requireDownRetired(t, ctx, m, names[target-1])
+			requireLowerTarget(t, ctx, m, names[target-1])
 		}
 		requireAdvance(t, ctx, m, names[303], 0)
 		t.Log("303 and 304 nonempty audit, session, relationship and ledger checks passed")
 		if stop == 304 {
 			requireAdvance(t, ctx, m, names[304], 1)
+			requireLowerTarget(t, ctx, m, names[301])
 			requireAdvance(t, ctx, m, "", len(names)-305)
-			requireDownRetired(t, ctx, m, names[301])
+			requireLowerTarget(t, ctx, m, names[301])
 			require.NoError(t, m.VerifyAll(ctx))
 			continue
 		}
@@ -104,8 +105,7 @@ func TestPostgresForwardAuditBoundaries(t *testing.T) {
 			enforcementExec(t, ctx, sqlDB, "DELETE FROM gorp_migrations WHERE id=$1", mustEmbeddedHistory().entries[pos-1].ID)
 		}
 		checkForward(t, c, "SELECT count(*)=$1 AND (SELECT count(*)=$1 FROM ms_oncall_migration_provenance) FROM gorp_migrations", stop)
-		requireDownRetired(t, ctx, m, names[300])
-		requireBlocked(t, m, ErrSchemaMismatch, names[stop-1], names[303], "")
+		requireBlocked(t, m, ErrSchemaMismatch, names[300], names[stop-1], names[303], "")
 		t.Logf("rejected synthetic ledger prefix %d with retained audit objects", stop)
 	}
 }
@@ -117,7 +117,11 @@ func TestPostgresForwardUsers(t *testing.T) {
 		db := newPostgresTestDatabase(t, admission)
 		m := Connector(db.Connect)
 		c := forwardObserver(t, m)
-		requireDownRetired(t, ctx, m, "init")
+		empty := migratetest.Capture(t, ctx, c)
+		n, err := m.Up(ctx, "unknown")
+		require.ErrorIs(t, err, ErrUnknownTarget)
+		require.Zero(t, n)
+		empty.RequireEqual(t, migratetest.Capture(t, ctx, c))
 		requireAdvance(t, ctx, m, "init", 1)
 		checkForward(t, c, "SELECT data_type='text' AND column_default IS NULL FROM information_schema.columns WHERE table_name='goalert_user' AND column_name='role'")
 		id := uuid.New()
@@ -145,7 +149,7 @@ func TestPostgresForwardUsers(t *testing.T) {
 			requireAdvance(t, ctx, m, "init", 0)
 		}
 		requireAdvance(t, ctx, m, "users-table", 1)
-		requireDownRetired(t, ctx, m, "init")
+		requireLowerTarget(t, ctx, m, "init")
 		requireAdvance(t, ctx, m, "users-table", 0)
 		checkForward(t, c, `SELECT udt_name='enum_user_role' AND column_default='''unknown''::enum_user_role' AND is_nullable='NO'
             FROM information_schema.columns WHERE table_name='users' AND column_name='role'`)
@@ -156,6 +160,7 @@ func TestPostgresForwardUsers(t *testing.T) {
                 AND EXISTS(SELECT FROM users WHERE name='Only' AND role='user' AND bio='')
                 AND EXISTS(SELECT FROM user_notification_rules r JOIN user_contact_methods cm ON cm.id=r.contact_method_id WHERE r.user_id=$1 AND cm.user_id=$1 AND r.delay=5 AND cm.type='EMAIL')`, id)
 		}
+		requireLowerTarget(t, ctx, m, "init")
 		requireAdvance(t, ctx, m, "user-settings", 0)
 		requireAdvance(t, ctx, m, "", len(Names())-3)
 		require.NoError(t, m.VerifyAll(ctx))
@@ -333,8 +338,7 @@ func TestPostgresForwardAdmission(t *testing.T) {
 		c := forwardObserver(t, m)
 		_, err := c.Exec(ctx, tc.inject)
 		require.NoError(t, err)
-		requireBlocked(t, m, tc.reason, "init", "")
-		requireDownRetired(t, ctx, m, "init")
+		requireBlocked(t, m, tc.reason, "init", "", "init")
 	}
 	db := newPostgresTestDatabase(t, admission)
 	m := Connector(db.Connect)

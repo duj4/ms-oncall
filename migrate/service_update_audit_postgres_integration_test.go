@@ -57,7 +57,7 @@ func TestPostgresServiceUpdateAuditMigration(t *testing.T) {
 	var at290 int
 	require.NoError(t, conn.QueryRow(ctx, `SELECT count(*) FROM ms_oncall_migration_provenance`).Scan(&at290))
 	require.Equal(t, 290, at290)
-	requireDownRetired(t, ctx, Connector(testDB.Connect), h.entries[288].Name)
+	requireLowerTarget(t, ctx, Connector(testDB.Connect), h.entries[288].Name)
 	n, err = Connector(testDB.Connect).Up(ctx, h.entries[289].Name)
 	require.NoError(t, err)
 	require.Zero(t, n)
@@ -75,7 +75,7 @@ func TestPostgresServiceUpdateAuditMigration(t *testing.T) {
 	var version string
 	require.NoError(t, conn.QueryRow(ctx, `SHOW server_version`).Scan(&version))
 	t.Log("real PostgreSQL", version)
-	requireDownRetired(t, ctx, Connector(testDB.Connect), h.entries[288].Name)
+	requireLowerTarget(t, ctx, Connector(testDB.Connect), h.entries[288].Name)
 	require.NoError(t, Connector(testDB.Connect).VerifyAll(ctx))
 	require.NoError(t, Connector(testDB.Connect).VerifyIsLatest(ctx))
 	var after int
@@ -86,5 +86,5 @@ func TestPostgresServiceUpdateAuditMigration(t *testing.T) {
 		require.NoError(t, err)
 		require.NoError(t, os.WriteFile(path, []byte("--\n-- pgdump-lite database dump\n--\n\n"+schema.String()), 0600))
 	}
-	t.Log("289 -> explicit 290 -> latest, repeat no-op, logged storage, provenance and fail-closed Down verified")
+	t.Log("289 -> explicit 290 -> latest, repeat no-op, logged storage, provenance and lower target rejection verified")
 }

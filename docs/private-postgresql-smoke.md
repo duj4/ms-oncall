@@ -237,7 +237,7 @@ maintenance connection, direct pgx and database/sql consumers, pgmocktime,
 the application pool, and the Snapshot pool, including newly created or
 replacement sessions. The migration connector opens the guarded session
 used for the lock, history and SQL. Up and version checks also use
-that connector on retry. Down returns a retirement error without dialing. A derived URI is an address description. Use
+that connector on retry. Invalid targets fail before dialing. A derived URI is an address description. Use
 the Harness connection, configuration or pool helpers when consuming it.
 The test process uses fixed PostgreSQL settings and explicit Go test flags.
 

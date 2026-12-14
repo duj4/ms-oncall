@@ -4,6 +4,10 @@ import (
 	"context"
 	"errors"
 	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -13,20 +17,20 @@ import (
 	"github.com/target/goalert/test/smoke/migratetest"
 )
 
-func requireDownRetired(t *testing.T, ctx context.Context, m Connector, target string) {
+// Check both refusal and a subsequent exact repeat against the same snapshot.
+func requireLowerTarget(t *testing.T, ctx context.Context, m Connector, target string) {
 	t.Helper()
 	c, err := m(ctx)
 	require.NoError(t, err)
 	defer c.Close(ctx)
 	state := migratetest.Capture(t, ctx, c)
-	probe := Connector(func(context.Context) (*pgx.Conn, error) { t.Fatal("Down connected"); return nil, nil })
-	n, err := probe.Down(ctx, target)
-	require.ErrorIs(t, err, ErrDownRetired)
+	position := len(state["public.gorp_migrations"])
+	require.Greater(t, position, 1)
+	n, err := m.Up(ctx, target)
+	require.ErrorIs(t, err, ErrLowerTarget)
 	require.Zero(t, n)
 	state.RequireEqual(t, migratetest.Capture(t, ctx, c))
-	n, err = Down(ctx, "", target)
-	require.ErrorIs(t, err, ErrDownRetired)
-	require.Zero(t, n)
+	requireAdvance(t, ctx, m, Names()[position-1], 0)
 	state.RequireEqual(t, migratetest.Capture(t, ctx, c))
 }
 
@@ -47,21 +51,52 @@ func requireSQLState(t *testing.T, err error, code string) *pgconn.PgError {
 }
 
 func TestForwardOnlyRequests(t *testing.T) {
+	for _, typ := range []reflect.Type{reflect.TypeFor[Connector](), reflect.TypeFor[*Connector]()} {
+		_, found := typ.MethodByName("Down")
+		require.False(t, found)
+	}
+	for _, name := range append(Names(), "") {
+		require.NoError(t, ValidateTarget(name))
+	}
 	cancelled, cancel := context.WithCancel(t.Context())
 	cancel()
 	m := Connector(func(context.Context) (*pgx.Conn, error) { t.Fatal("unexpected connection"); return nil, nil })
 	for _, ctx := range []context.Context{t.Context(), cancelled} {
-		for _, name := range append(Names(), "", "unknown") {
-			n, err := m.Down(ctx, name)
-			require.ErrorIs(t, err, ErrDownRetired)
-			require.Zero(t, n)
-			n, err = Down(ctx, "invalid", name)
-			require.ErrorIs(t, err, ErrDownRetired)
-			require.Zero(t, n)
-		}
 		n, err := m.Up(ctx, "unknown")
 		require.ErrorIs(t, err, ErrUnknownTarget)
 		require.Zero(t, n)
+	}
+}
+
+// Compile clients in isolation. Never run a client, even if it unexpectedly builds.
+func TestMigrationPublicAPI(t *testing.T) {
+	for _, tc := range []struct{ name, calls, diagnostic string }{
+		{"forward", "migrate.Up(ctx, url, target); c.Up(ctx, target)", ""},
+		{"package", "migrate.Down(ctx, url, target)", "undefined: migrate.Down"},
+		{"connector", "c.Down(ctx, target)", "c.Down undefined"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			file := filepath.Join(dir, "client.go")
+			source := `package client
+import (
+    "context"
+    "github.com/target/goalert/migrate"
+)
+func apply(ctx context.Context, c migrate.Connector, url, target string) {
+    ` + tc.calls + `
+}
+`
+			require.NoError(t, os.WriteFile(file, []byte(source), 0600))
+			out, err := exec.CommandContext(t.Context(), "go", "build", "-o", filepath.Join(dir, "client.a"), file).CombinedOutput()
+			if tc.diagnostic == "" {
+				require.NoError(t, err, "%s", out)
+				return
+			}
+			require.Error(t, err)
+			require.Contains(t, string(out), tc.diagnostic)
+			t.Logf("expected compiler diagnostic: %s", out)
+		})
 	}
 }
 

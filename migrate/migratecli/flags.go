@@ -16,9 +16,7 @@ import (
 func CheckValue(name, value string, known func(string) bool) error {
 	option, _, _ := strings.Cut(value, "=")
 	switch option {
-	case "--down", "-down":
-		return migrate.ErrDownRetired
-	case "--up", "-up", "--":
+	case "--down", "-down", "--up", "-up", "--":
 		return ErrInvalidInput
 	}
 	if strings.HasPrefix(option, "-") && known(option) {
@@ -28,9 +26,7 @@ func CheckValue(name, value string, known func(string) bool) error {
 	case "db-url", "db-url-next", "admin-db-url", "admin-id":
 		// A positional migration command is not an address or an admin ID.
 		switch value {
-		case "down":
-			return migrate.ErrDownRetired
-		case "up", "migrate":
+		case "down", "up", "migrate":
 			return ErrInvalidInput
 		}
 		// resetdb accepts a positional migration name. Losing it to a
@@ -57,13 +53,11 @@ func ParseToolFlags(fs *flag.FlagSet, args []string) error {
 		name := strings.TrimPrefix(strings.TrimPrefix(option, "-"), "-")
 		return name == "h" || name == "help" || fs.Lookup(name) != nil
 	}
-	var valueErr error
 	fs.VisitAll(func(f *flag.Flag) {
 		if getter, ok := f.Value.(flag.Getter); ok {
 			if _, ok := getter.Get().(string); ok {
 				f.Value = toolString{Value: f.Value, check: func(value string) error {
-					valueErr = CheckValue(f.Name, value, known)
-					return valueErr
+					return CheckValue(f.Name, value, known)
 				}}
 			}
 		}
@@ -77,8 +71,6 @@ func ParseToolFlags(fs *flag.FlagSet, args []string) error {
 	case err == flag.ErrHelp:
 		fs.Usage()
 		return err
-	case valueErr != nil:
-		return valueErr
 	case err != nil:
 		return ErrInvalidInput
 	}

@@ -139,7 +139,7 @@ func checkScheduleAuditBoundary(t *testing.T, boundary bool) {
 			jsonWriterCode(t, err, "55000")
 		}
 	}
-	requireDownRetired(t, ctx, Connector(uri.Connect), Names()[306])
+	requireLowerTarget(t, ctx, Connector(uri.Connect), Names()[306])
 	if boundary {
 		requireAdvance(t, ctx, Connector(uri.Connect), target, 0)
 	}

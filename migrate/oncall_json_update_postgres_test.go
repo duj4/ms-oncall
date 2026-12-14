@@ -340,7 +340,7 @@ func checkOnCallAuditBoundary(t *testing.T, boundary bool) {
 		require.Error(t, err)
 		require.NoError(t, tx.Rollback())
 	}
-	requireDownRetired(t, ctx, Connector(uri.Connect), Names()[307])
+	requireLowerTarget(t, ctx, Connector(uri.Connect), Names()[307])
 	if boundary {
 		requireAdvance(t, ctx, Connector(uri.Connect), target, 0)
 	}

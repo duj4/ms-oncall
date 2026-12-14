@@ -5,6 +5,7 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -103,7 +104,7 @@ func TestNoUnregisteredBranches(t *testing.T) {
 func TestCampaignWitnesses(t *testing.T) {
 	const suite = "legacy-smoke"
 	require.Len(t, campaignNames, 322)
-	for _, change := range []string{"complete", "skip", "early", "missing", "extra", "repeat", "reordered", "parallel", "wrong-parent", "no-check", "wrong-count", "no-tail", "early-tail", "truncated"} {
+	for _, change := range []string{"complete", "skip", "early", "missing", "extra", "repeat", "reordered", "parallel", "wrong-parent", "no-check", "wrong-count", "wrong-first", "wrong-lower", "no-tail", "early-tail", "truncated"} {
 		t.Run(change, func(t *testing.T) {
 			r := resultFixture(t, suite, campaignRoot)
 			require.Len(t, r.ExpectedTests, 323)
@@ -156,7 +157,14 @@ func TestCampaignWitnesses(t *testing.T) {
 					emit("skip", name)
 					continue
 				}
-				if i == 10 && change == "wrong-count" {
+				if i == 0 && change == "wrong-first" || i == 10 && change == "wrong-lower" {
+					refusal := "unknown"
+					if i == 0 {
+						refusal = "lower"
+					}
+					wrong := fmt.Sprintf("prefix=%d step=1 repeat=0 rejected=%s unchanged=2", i+1, refusal)
+					require.NoError(t, e.Encode(testEvent{Action: "attr", Test: name, Package: packageID(suite), Key: "pgtest.checked", Value: wrong}))
+				} else if i == 10 && change == "wrong-count" {
 					require.NoError(t, e.Encode(testEvent{Action: "attr", Test: name, Package: packageID(suite), Key: "pgtest.checked", Value: "prefix=0"}))
 				} else if i != 10 || change != "no-check" {
 					emit("attr", name)

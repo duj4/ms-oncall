@@ -2,7 +2,6 @@ package smoke
 
 import (
 	"bytes"
-	"context"
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
@@ -27,13 +26,14 @@ func requireMigrationRefusal(t *testing.T, m migrate.Connector, target string) {
 	require.NoError(t, err)
 	defer c.Close(ctx)
 	before := migratetest.Capture(t, ctx, c)
-	probe := migrate.Connector(func(context.Context) (*pgx.Conn, error) { t.Fatal("Down dialed"); return nil, nil })
-	n, err := probe.Down(ctx, target)
-	require.ErrorIs(t, err, migrate.ErrDownRetired)
+	position := len(before["public.gorp_migrations"])
+	require.Greater(t, position, 1)
+	n, err := m.Up(ctx, target)
+	require.ErrorIs(t, err, migrate.ErrLowerTarget)
 	require.Zero(t, n)
 	before.RequireEqual(t, migratetest.Capture(t, ctx, c))
-	n, err = migrate.Down(ctx, "", target)
-	require.ErrorIs(t, err, migrate.ErrDownRetired)
+	n, err = m.Up(ctx, migrate.Names()[position-1])
+	require.NoError(t, err)
 	require.Zero(t, n)
 	before.RequireEqual(t, migratetest.Capture(t, ctx, c))
 }
@@ -227,28 +227,15 @@ func TestFullMigrationCampaign(t *testing.T) {
 			require.NoError(t, err)
 			require.Zero(t, n)
 			state.RequireEqual(t, migratetest.Capture(t, ctx, c))
-			prior := m.name
+			prior, refusal, want := "unknown", "unknown", migrate.ErrUnknownTarget
 			if i > 0 {
-				prior = catalog[i-1].name
-			}
-			n, err = migrations.Down(ctx, prior)
-			require.ErrorIs(t, err, migrate.ErrDownRetired)
-			require.Zero(t, n)
-			state.RequireEqual(t, migratetest.Capture(t, ctx, c))
-			n, err = migrate.Down(ctx, "", catalog[0].name)
-			require.ErrorIs(t, err, migrate.ErrDownRetired)
-			require.Zero(t, n)
-			state.RequireEqual(t, migratetest.Capture(t, ctx, c))
-			want := migrate.ErrLowerTarget
-			if i == 0 {
-				prior = "unknown"
-				want = migrate.ErrUnknownTarget
+				prior, refusal, want = catalog[i-1].name, "lower", migrate.ErrLowerTarget
 			}
 			n, err = migrations.Up(ctx, prior)
 			require.ErrorIs(t, err, want)
 			require.Zero(t, n)
 			state.RequireEqual(t, migratetest.Capture(t, ctx, c))
-			t.Attr("pgtest.checked", fmt.Sprintf("prefix=%d step=1 repeat=0 refusals=3 unchanged=4", len(times.applied)))
+			t.Attr("pgtest.checked", fmt.Sprintf("prefix=%d step=1 repeat=0 rejected=%s unchanged=2", len(times.applied), refusal))
 		}) {
 			return
 		}

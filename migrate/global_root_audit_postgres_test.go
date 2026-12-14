@@ -105,7 +105,7 @@ func checkGlobalAuditBoundary(t *testing.T, boundary bool) {
 			require.Equal(t, "55000", pg.Code)
 		}
 	}
-	requireDownRetired(t, ctx, Connector(uri.Connect), "existing-root-global-update-audit")
+	requireLowerTarget(t, ctx, Connector(uri.Connect), "existing-root-global-update-audit")
 	if boundary {
 		requireAdvance(t, ctx, Connector(uri.Connect), target, 0)
 	}

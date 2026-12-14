@@ -6,8 +6,6 @@ import (
 	"log"
 	"os"
 	"os/signal"
-	"path/filepath"
-	"strings"
 
 	"github.com/target/goalert/migrate/migratecli"
 )
@@ -22,10 +20,9 @@ func parseFiles(args []string) (string, string, error) {
 	if fs.NArg() != 0 || *file == "" {
 		return "", "", migratecli.ErrInvalidInput
 	}
-	if strings.HasPrefix(filepath.Base(*file), "Procfile") {
-		if err := migratecli.CheckAutomatic(); err != nil {
-			return "", "", err
-		}
+	// A task file can start the service under any filename.
+	if err := migratecli.CheckAutomatic(); err != nil {
+		return "", "", err
 	}
 	return *file, *localFile, nil
 }

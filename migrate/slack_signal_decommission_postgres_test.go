@@ -140,7 +140,7 @@ func TestPostgresSlackSignalDecommission(t *testing.T) {
 	require.ErrorContains(t, err, "Signal message type is retired")
 	_, err = db.ExecContext(ctx, `INSERT INTO auth_subjects(provider_id,subject_id,user_id) VALUES('slack:T_SYNTHETIC','U_SYNTHETIC',$1)`, f.user)
 	require.ErrorContains(t, err, "auth_subjects_no_retired_slack")
-	requireDownRetired(t, ctx, m, retiredUIKMigration)
+	requireLowerTarget(t, ctx, m, retiredUIKMigration)
 	require.Equal(t, "20261211090000-slack-signal-decommission.sql", value(newestMigration))
 	_, err = m.Up(ctx, "")
 	require.NoError(t, err)

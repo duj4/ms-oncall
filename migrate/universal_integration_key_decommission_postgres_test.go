@@ -101,7 +101,7 @@ func TestPostgresUniversalIntegrationKeyDecommission(t *testing.T) {
 		require.ErrorContains(t, err, "alert source is retired")
 	}
 	up()
-	requireDownRetired(t, ctx, migrations, "webhook-contact-method-private")
+	requireLowerTarget(t, ctx, migrations, "webhook-contact-method-private")
 	requireAdvance(t, ctx, migrations, retiredUIKMigration, 0)
 	require.Equal(t, "true", dump(`SELECT (to_regclass('uik_config') IS NULL)::text`))
 	require.Equal(t, strings.TrimSuffix(oldTypeOrder, ",universal"), dump(typeOrderQuery))

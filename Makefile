@@ -12,7 +12,7 @@ default: bin/goalert
 # parallel prerequisite, backup, service startup or recursive reset.
 ifneq (,$(filter build-env-test-all start start-prod start-swo reset-swo reset-integration start-integration db-schema regendb resetdb config.json.bak postgres postgres-reset cypress cy-% playwright-% test-all test-integration,$(MAKECMDGOALS)))
 ifneq (undefined,$(origin GOALERT_DOWN))
-$(error Database downgrades are retired)
+$(error Invalid automatic migration input)
 endif
 ifneq (undefined,$(origin GOALERT_UP))
 $(error Automatic migration does not accept a target)

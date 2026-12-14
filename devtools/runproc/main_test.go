@@ -4,7 +4,6 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
-	"github.com/target/goalert/migrate"
 	"github.com/target/goalert/migrate/migratecli"
 )
 
@@ -18,6 +17,8 @@ func TestRunprocFlags(t *testing.T) {
 		{"-f", "Procfile", "-unknown"},
 		{"-f", "-l", "Procfile.local"},
 		{"-f", "Procfile", "-l", "--up=init"},
+		{"-f", "--down=opaque", "-f", "Procfile"},
+		{"-f", "Procfile", "-l", "--down"},
 		{"extra", "-f", "Procfile"},
 		{"-f="},
 	} {
@@ -29,6 +30,8 @@ func TestRunprocFlags(t *testing.T) {
 	require.Equal(t, "Procfile.swo", file)
 	require.Equal(t, "local--down", local)
 	t.Setenv("GOALERT_DOWN", "")
-	_, _, err = parseFiles([]string{"-f", "Procfile.integration"})
-	require.ErrorIs(t, err, migrate.ErrDownRetired)
+	for _, file := range []string{"Procfile.integration", "custom-tasks"} {
+		_, _, err = parseFiles([]string{"-f", file})
+		require.ErrorIs(t, err, migratecli.ErrInvalidInput)
+	}
 }

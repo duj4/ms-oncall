@@ -154,11 +154,11 @@ func TestPostgresFoundationRollbackReapplyPreservesProvenance(t *testing.T) {
 	historical := readAppliedTimes(t, ctx, testDB, history.entries[:274])
 	requireAdvance(t, ctx, m, history.entries[274].Name, 1)
 	assertAppliedTimes(t, ctx, testDB, historical)
-	requireDownRetired(t, ctx, m, history.entries[273].Name)
+	requireLowerTarget(t, ctx, m, history.entries[273].Name)
 	requireAdvance(t, ctx, m, history.entries[274].Name, 0)
 	requireAdvance(t, ctx, m, "", len(history.entries)-275)
 	before := assertDeterministicProvenanceState(t, ctx, testDB, history)
-	requireDownRetired(t, ctx, m, history.entries[273].Name)
+	requireLowerTarget(t, ctx, m, history.entries[273].Name)
 	requireAdvance(t, ctx, m, "", 0)
 	after := assertDeterministicProvenanceState(t, ctx, testDB, history)
 	if !slices.Equal(after, before) {
@@ -530,6 +530,7 @@ func TestPostgresFutureBundleOriginIntegrityFailsClosed(t *testing.T) {
 	}
 }
 
+// Keep the historical selector. A gap must block even an earlier Up target.
 func TestPostgresDownRejectsDivergentHistory(t *testing.T) {
 	admission := postgresIntegration(t)
 	testDB := newPostgresTestDatabase(t, admission)
@@ -559,7 +560,7 @@ func TestPostgresDownRejectsDivergentHistory(t *testing.T) {
 	}
 
 	m := Connector(testDB.Connect)
-	requireDownRetired(t, ctx, m, history.entries[0].Name)
+	requireBlocked(t, m, ErrInvalidHistory, history.entries[0].Name)
 	n, err := m.Up(ctx, "")
 	if n != 0 {
 		t.Fatalf("applied %d steps on a gap", n)
@@ -637,10 +638,10 @@ func TestPostgresOrganizationPersistenceRollbackReapply(t *testing.T) {
 	if before.ID != "296e2656-7221-53fe-bd0a-832d24ccfd03" || before.CanonicalName != "ms-oncall.default" {
 		t.Fatalf("incorrect Default: %#v", before)
 	}
-	requireDownRetired(t, ctx, m, foundation.Name)
+	requireLowerTarget(t, ctx, m, foundation.Name)
 	requireAdvance(t, ctx, m, organizationFoundation.Name, 0)
 	requireAdvance(t, ctx, m, "", len(history.entries)-276)
-	requireDownRetired(t, ctx, m, foundation.Name)
+	requireLowerTarget(t, ctx, m, foundation.Name)
 	if readDefaultOrganizationIdentity(t, ctx, testDB) != before {
 		t.Fatal("Default changed")
 	}
@@ -789,7 +790,7 @@ func TestPostgresUserOrganizationAssignmentFreshUpgradeRollbackReapply(t *testin
 		t.Fatalf("position-276 upgrade changed existing User count to %d", existingUserCount)
 	}
 
-	requireDownRetired(t, ctx, upgradeDB.Connect, organizationFoundation.Name)
+	requireLowerTarget(t, ctx, upgradeDB.Connect, organizationFoundation.Name)
 	requireAdvance(t, ctx, upgradeDB.Connect, assignmentFoundation.Name, 0)
 	assertUserOrganizationAssignmentTable(t, ctx, upgradeDB, true, 0)
 	assertAssignmentPersistenceProvenance(t, ctx, upgradeDB, assignmentFoundation)
@@ -872,7 +873,7 @@ func TestPostgresGenerationRetirementFreshUpgradeRollbackReapply(t *testing.T) {
 	assertGenerationRetirementProvenance(t, ctx, upgradeDB, position279)
 	assertRetainedOrganizationAssignmentObjects(t, ctx, upgradeDB)
 
-	requireDownRetired(t, ctx, upgradeDB.Connect, position278.Name)
+	requireLowerTarget(t, ctx, upgradeDB.Connect, position278.Name)
 	requireAdvance(t, ctx, upgradeDB.Connect, position279.Name, 0)
 	assertHumanSecurityGenerationCapability(t, ctx, upgradeDB, false, 0)
 	assertHumanSecurityGenerationPersistenceProvenance(t, ctx, upgradeDB, position278)
@@ -904,7 +905,7 @@ func TestPostgresActiveFoundationReconciliationSafeRollbackAndPopulatedRefusal(t
 	}
 	assertActiveFoundationSchema(t, ctx, freshDB, true)
 	assertActiveFoundationProvenance(t, ctx, freshDB, position280, true)
-	requireDownRetired(t, ctx, freshDB.Connect, position279.Name)
+	requireLowerTarget(t, ctx, freshDB.Connect, position279.Name)
 	requireAdvance(t, ctx, freshDB.Connect, position280.Name, 0)
 	assertActiveFoundationSchema(t, ctx, freshDB, true)
 	assertActiveFoundationProvenance(t, ctx, freshDB, position280, true)
@@ -975,7 +976,7 @@ func TestPostgresActiveFoundationReconciliationSafeRollbackAndPopulatedRefusal(t
 	assertActiveFoundationRows(t, ctx, upgradeDB, userID, organizationID)
 	assertActiveFoundationProvenance(t, ctx, upgradeDB, position280, true)
 
-	requireDownRetired(t, ctx, upgradeDB.Connect, position279.Name)
+	requireLowerTarget(t, ctx, upgradeDB.Connect, position279.Name)
 	assertActiveFoundationSchema(t, ctx, upgradeDB, true)
 	assertActiveFoundationRows(t, ctx, upgradeDB, userID, organizationID)
 	assertActiveFoundationProvenance(t, ctx, upgradeDB, position280, true)

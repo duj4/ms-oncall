@@ -152,10 +152,10 @@ func TestPostgresBoundedAuditUpgradePreservation(t *testing.T) {
 	h, err := loadEmbeddedHistory()
 	require.NoError(t, err)
 	for _, target := range []string{h.entries[289].Name, h.entries[288].Name} {
-		requireDownRetired(t, ctx, Connector(database.Connect), target)
+		requireLowerTarget(t, ctx, Connector(database.Connect), target)
 		require.NoError(t, Connector(database.Connect).VerifyAll(ctx))
 	}
-	boundedEvidence(t, db, "after-up-and-refused-down")
+	boundedEvidence(t, db, "after-lower-target-refusal")
 }
 
 func TestPostgresBoundedAuditMigrationAtomicity(t *testing.T) {

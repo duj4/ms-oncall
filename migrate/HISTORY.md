@@ -10,10 +10,10 @@ predecessors.
 ## Forward-only execution
 
 Use `goalert migrate` for the latest version or specify a single canonical
-name with `--up`. An explicit empty argument is invalid. Both Go Down entry
-points return zero and `ErrDownRetired` without opening a session. The retired
-`--down` flag always fails. Historical Down sections remain immutable source
-material for inspection. New migrations need only an Up section.
+name with `--up`. An explicit empty argument is invalid. Schema downgrade APIs
+and command-line options have been removed. Historical Down sections remain
+immutable source material for inspection only. New migrations contain only
+an Up section.
 
 Up checks the complete embedded plan, locks a dedicated session, validates
 the ledger prefix and checks known residuals before writing. It requires
@@ -280,7 +280,7 @@ limited to known constraint identities and preserves the original PostgreSQL
 error for diagnostic unwrapping.
 
 Focused validation covers fresh installation, Foundation-only upgrade,
-repeat and downgrade refusal at both boundaries, unsupported partial schema state,
+repeat and lower-target refusal at both boundaries, unsupported partial schema state,
 deterministic Default bootstrap, relational/immutable constraints, concurrent
 mapping-key creation, store lookups and updates, lifecycle transitions, IANA
 time-zone canonicalization, canonical provenance origin, and migration smoke
@@ -482,7 +482,7 @@ ZERO/EXACTLY_ONE/MULTIPLE truth, evaluated-at, source-version, matched-count,
 foreign-key, and check-constraint data remain in place.
 
 The archived Down text assumed an empty assignment table and only the
-canonical Default Organization. Downgrade requests are rejected for every
+canonical Default Organization. Lower Up targets are rejected for every
 state, including that historical bootstrap.
 
 The final position-280 schema has no active Organization lifecycle,

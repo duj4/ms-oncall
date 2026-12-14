@@ -215,5 +215,5 @@ func testProtectedMigrationLifecycle(t *testing.T) {
 	require.NoError(t, c.QueryRowContext(ctx, "SELECT pg_backend_pid()").Scan(&nextPID))
 	require.NotEqual(t, firstPID, nextPID)
 
-	t.Log("protected Up, Down, version checks, one-table Snapshot, pool reconnect, pgx and database/sql reconnect passed")
+	t.Log("protected Up, lower-target rejection, version checks, one-table Snapshot, pool reconnect, pgx and database/sql reconnect passed")
 }

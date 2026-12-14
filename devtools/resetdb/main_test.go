@@ -10,10 +10,15 @@ import (
 
 func TestResetFlags(t *testing.T) {
 	t.Chdir(t.TempDir())
+	for _, arg := range []string{"--down", "-down", "--down=opaque"} {
+		_, err := parseOptions([]string{arg})
+		require.ErrorIs(t, err, migratecli.ErrInvalidInput)
+		require.NotContains(t, err.Error(), "opaque")
+	}
 	for _, name := range []string{"-db-url", "--admin-db-url", "-admin-id"} {
 		for _, arg := range []string{"--down=opaque", "-down", "down"} {
 			_, err := parseOptions([]string{name, arg, name, "local", "init"})
-			require.ErrorIs(t, err, migrate.ErrDownRetired)
+			require.ErrorIs(t, err, migratecli.ErrInvalidInput)
 			require.NotContains(t, err.Error(), "opaque")
 		}
 		for _, args := range [][]string{{name}, {name, "--up="}, {name, "-v"}, {name, "--"}} {

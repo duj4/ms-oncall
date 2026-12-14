@@ -130,7 +130,7 @@ func integrationKeyDeleteAuditSchemaAndReplay(t *testing.T, start int, boundary 
 	var after string
 	require.NoError(t, db.QueryRowContext(ctx, `SELECT to_jsonb(e)::text FROM integration_key_delete_audit_events e WHERE event_id=$1`, e.EventID).Scan(&after))
 	require.Equal(t, raw, after)
-	requireDownRetired(t, ctx, Connector(uri.Connect), "service-cascade-b2-effects")
+	requireLowerTarget(t, ctx, Connector(uri.Connect), "service-cascade-b2-effects")
 	if boundary {
 		requireAdvance(t, ctx, Connector(uri.Connect), target, 0)
 	}

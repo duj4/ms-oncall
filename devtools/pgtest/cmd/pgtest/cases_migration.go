@@ -291,7 +291,7 @@ func (s *suiteSpec) requireMigrationTables() {
 
 	// resource_root_organization_ownership_postgres_integration_test.go
 	add("TestPostgresResourceRootOrganizationOwnershipMigration", names("clean_chain_constraints_and_foreign_keys populated_position_280_fails_atomically "+
-		"empty_and_populated_Down_refusal Down_refuses_while_create_is_uncommitted"))
+		"empty_and_populated_lower_target_refusal lower_target_refused_while_create_is_uncommitted"))
 	add("TestPostgresResourceRootOrganizationScopedCRUD", names("service schedule rotation policy alternate_scoped_materialization existing_actor_permission_remains_independent"))
 
 	// rotation_update_authorization_postgres_test.go

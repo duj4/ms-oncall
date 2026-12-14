@@ -45,13 +45,8 @@ func parseOptions(args []string) (options, error) {
 	fs.StringVar(&opts.dbURL, "db-url", "", "DB URL to use.")
 	fs.BoolVar(&opts.verbose, "v", false, "Enable verbose logging.")
 	fs.BoolVar(&opts.check, "check", false, "Validate automatic migration input and exit")
-	var down bool
-	fs.BoolFunc("down", "Retired. Downgrades are unsupported", func(string) error { down = true; return nil })
 	if err := migratecli.ParseToolFlags(fs, args); err != nil {
 		return options{}, err
-	}
-	if down || fs.Arg(0) == "down" {
-		return options{}, migrate.ErrDownRetired
 	}
 	if err := migratecli.CheckAutomatic(); err != nil {
 		return options{}, err

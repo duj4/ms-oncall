@@ -3,9 +3,10 @@
 package migratecli
 
 import (
+	"bytes"
 	"errors"
 	"os"
-	"regexp"
+	"strconv"
 	"strings"
 
 	"github.com/joho/godotenv"
@@ -16,22 +17,52 @@ var ErrInvalidInput = errors.New("invalid or conflicting migration arguments")
 
 // Input preserves presence and multiplicity, including empty values.
 type Input struct {
-	Down bool
-	Up   []string
+	Up []string
 }
 
-var upAssignment = regexp.MustCompile(`(?m)^[ \t]*(?:export[ \t]+)?GOALERT_UP[ \t]*[:=]`)
+// CheckUniqueEnvKey checks a key present in a parsed environment file.
+// Both dotenv readers collapse repeated keys. Tag each occurrence in a
+// second copy and let the same reader decide which are actual assignments.
+// Tags in comments, references and multiline literals do not produce keys.
+// Only the original parse supplies values.
+func CheckUniqueEnvKey[T any](data []byte, key string, parse func([]byte) (map[string]T, error)) error {
+	if key == "" {
+		return ErrInvalidInput
+	}
+	if bytes.Count(data, []byte(key)) == 1 {
+		return nil
+	}
+	var parts int
+	tag := func(i int) string { return key + "_" + strconv.Itoa(i) + "_" }
+	var marked bytes.Buffer
+	for part := range bytes.SplitSeq(data, []byte(key)) {
+		if parts > 0 {
+			marked.WriteString(tag(parts))
+		}
+		marked.Write(part)
+		parts++
+	}
+	values, err := parse(marked.Bytes())
+	if err != nil {
+		return ErrInvalidInput
+	}
+	count := 0
+	for i := 1; i < parts; i++ {
+		if _, ok := values[tag(i)]; ok {
+			count++
+		}
+	}
+	if count != 1 {
+		return ErrInvalidInput
+	}
+	return nil
+}
 
 // Target reads the same working-directory file as the application, even
 // when an inherited variable would mask that file's value during autoload.
 func (in Input) Target() (string, error) {
-	if _, ok := os.LookupEnv("GOALERT_DOWN"); ok || in.Down {
-		return "", migrate.ErrDownRetired
-	}
-	for _, target := range in.Up {
-		if name, _, _ := strings.Cut(target, "="); name == "--down" || name == "-down" {
-			return "", migrate.ErrDownRetired
-		}
+	if _, ok := os.LookupEnv("GOALERT_DOWN"); ok {
+		return "", ErrInvalidInput
 	}
 	env, fromEnv := os.LookupEnv("GOALERT_UP")
 	data, err := os.ReadFile(".env")
@@ -43,12 +74,12 @@ func (in Input) Target() (string, error) {
 		return "", ErrInvalidInput
 	}
 	if _, ok := values["GOALERT_DOWN"]; ok {
-		return "", migrate.ErrDownRetired
-	}
-	if len(upAssignment.FindAll(data, 2)) > 1 {
 		return "", ErrInvalidInput
 	}
 	if value, present := values["GOALERT_UP"]; present {
+		if err := CheckUniqueEnvKey(data, "GOALERT_UP", godotenv.UnmarshalBytes); err != nil {
+			return "", err
+		}
 		if fromEnv && env != value {
 			return "", ErrInvalidInput
 		}
@@ -57,7 +88,7 @@ func (in Input) Target() (string, error) {
 	if fromEnv {
 		in.Up = append(in.Up, env)
 	}
-	if len(in.Up) > 1 || len(in.Up) == 1 && in.Up[0] == "" {
+	if len(in.Up) > 1 || len(in.Up) == 1 && (in.Up[0] == "" || strings.HasPrefix(in.Up[0], "-")) {
 		return "", ErrInvalidInput
 	}
 	var target string

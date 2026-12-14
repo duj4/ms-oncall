@@ -2,8 +2,11 @@ package app
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -43,7 +46,6 @@ func (s migrationString) Set(value string) error {
 
 func registerMigrationFlags(root, sub *cobra.Command) {
 	sub.Flags().StringArray("up", nil, "Single forward target (default latest).")
-	sub.Flags().String("down", "", "Retired. Database downgrades are unsupported.")
 	// Let migrationTarget reject extra words without Cobra echoing them.
 	root.Args = cobra.ArbitraryArgs
 	for _, fs := range []*pflag.FlagSet{root.Flags(), root.PersistentFlags()} {
@@ -56,21 +58,75 @@ func registerMigrationFlags(root, sub *cobra.Command) {
 	}
 	// Do not include pflag's raw input in migration errors.
 	root.SetFlagErrorFunc(func(cmd *cobra.Command, err error) error {
-		if cmd != root && cmd != sub && !errors.Is(err, migrate.ErrDownRetired) && !errors.Is(err, migratecli.ErrInvalidInput) {
+		if cmd != root && cmd != sub && !errors.Is(err, migratecli.ErrInvalidInput) {
 			return err
-		}
-		var named interface{ GetSpecifiedName() string }
-		if errors.Is(err, migrate.ErrDownRetired) || errors.As(err, &named) && named.GetSpecifiedName() == "down" {
-			return migrate.ErrDownRetired
 		}
 		return migratecli.ErrInvalidInput
 	})
 }
 
-// Read file keys without flag or environment overlays. Viper.InConfig alone
-// cannot distinguish an explicit null from an omitted key.
+// JSON accepts duplicate keys, including escaped spellings. Its decoder
+// calls UnmarshalJSON for every occurrence before the map loses that fact.
+type configUpSeen bool
+
+func (seen *configUpSeen) UnmarshalJSON([]byte) error {
+	if *seen {
+		return migratecli.ErrInvalidInput
+	}
+	*seen = true
+	return nil
+}
+
+// Use the file codec before Viper lowercases keys or overlays the environment.
+// This preserves explicit nulls and case variants of the same option.
+func migrationFile(input *migratecli.Input, path string) error {
+	format := strings.ToLower(strings.TrimPrefix(filepath.Ext(path), "."))
+	codec, err := viper.NewCodecRegistry().Decoder(format)
+	if err != nil {
+		return migratecli.ErrInvalidInput
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return migratecli.ErrInvalidInput
+	}
+	decode := func(b []byte) (map[string]any, error) {
+		values := make(map[string]any)
+		err := codec.Decode(b, values)
+		return values, err
+	}
+	values, err := decode(data)
+	if err != nil {
+		return migratecli.ErrInvalidInput
+	}
+	for key, value := range values {
+		name, _, nested := strings.Cut(strings.ToLower(key), ".")
+		switch name {
+		case "down":
+			return migratecli.ErrInvalidInput
+		case "up":
+			target, ok := value.(string)
+			if !ok || nested {
+				return migratecli.ErrInvalidInput
+			}
+			switch format {
+			case "json":
+				var fields struct{ Up configUpSeen }
+				if json.Unmarshal(data, &fields) != nil {
+					return migratecli.ErrInvalidInput
+				}
+			case "env", "dotenv":
+				if err := migratecli.CheckUniqueEnvKey(data, key, decode); err != nil {
+					return err
+				}
+			}
+			input.Up = append(input.Up, target)
+		}
+	}
+	return nil
+}
+
 func migrationTarget(cfg *viper.Viper, cmd *cobra.Command, args []string, automatic bool) (string, error) {
-	input := migratecli.Input{Down: cmd.Flags().Changed("down")}
+	var input migratecli.Input
 	if !automatic {
 		// GetStringArray round-trips through CSV and drops a single
 		// explicit empty value. Read the original occurrences directly.
@@ -80,9 +136,6 @@ func migrationTarget(cfg *viper.Viper, cmd *cobra.Command, args []string, automa
 		}
 		input.Up = values.GetSlice()
 	}
-	if input.Down {
-		return "", migrate.ErrDownRetired
-	}
 	if len(args) != 0 {
 		return "", migratecli.ErrInvalidInput
 	}
@@ -90,28 +143,8 @@ func migrationTarget(cfg *viper.Viper, cmd *cobra.Command, args []string, automa
 		return "", migratecli.ErrInvalidInput
 	}
 	if path := cfg.ConfigFileUsed(); path != "" {
-		file := viper.New()
-		file.SetConfigFile(path)
-		if err := file.ReadInConfig(); err != nil {
-			return "", migratecli.ErrInvalidInput
-		}
-		if file.InConfig("down") {
-			input.Down = true
-		}
-		if file.InConfig("up") {
-			if _, ok := file.Get("up").(string); !ok {
-				return "", migratecli.ErrInvalidInput
-			}
-		}
-		for _, key := range file.AllKeys() {
-			key, _, _ = strings.Cut(key, ".")
-			switch key {
-			case "down":
-				input.Down = true
-			case "up":
-				target, _ := file.Get("up").(string)
-				input.Up = append(input.Up, target)
-			}
+		if err := migrationFile(&input, path); err != nil {
+			return "", err
 		}
 	}
 	target, err := input.Target()

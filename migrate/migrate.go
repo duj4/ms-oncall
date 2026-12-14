@@ -204,8 +204,6 @@ func Up(ctx context.Context, url, targetName string) (int, error) {
 }
 
 var (
-	// ErrDownRetired is returned for every downgrade request, before opening a session.
-	ErrDownRetired    = errors.New("database downgrades are retired")
 	ErrLowerTarget    = errors.New("migration target precedes the applied prefix")
 	ErrUnknownTarget  = errors.New("unknown migration target")
 	ErrInvalidHistory = errors.New("invalid migration history")
@@ -275,12 +273,6 @@ func (connect Connector) Up(ctx context.Context, targetName string) (int, error)
 	}
 	return performMigrations(ctx, conn, history, planUpMigrations(migrations, applied, target))
 }
-
-// Down is retired. It never connects to the database.
-func Down(context.Context, string, string) (int, error) { return 0, ErrDownRetired }
-
-// Down is retired. It never invokes the connector.
-func (Connector) Down(context.Context, string) (int, error) { return 0, ErrDownRetired }
 
 func planUpMigrations(migrations []migration, appliedCount, targetIndex int) []migration {
 	return migrations[appliedCount : targetIndex+1]

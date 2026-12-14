@@ -110,7 +110,7 @@ func checkCascadeHistoryBoundary(t *testing.T, boundary bool) {
 			var service uuid.UUID
 			require.NoError(t, db.QueryRowContext(ctx, `SELECT service_id FROM integration_keys WHERE id=$1 AND type='generic'`, key).Scan(&service))
 			require.Equal(t, svc, service)
-			requireDownRetired(t, ctx, Connector(uri.Connect), "user-cmnr-delete-audit")
+			requireLowerTarget(t, ctx, Connector(uri.Connect), "user-cmnr-delete-audit")
 			if boundary {
 				m := Connector(uri.Connect)
 				c := forwardObserver(t, m)

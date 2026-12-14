@@ -90,7 +90,7 @@ func TestHumanSessionLifecycleMigration(t *testing.T) {
 	require.NoError(t, err)
 
 	// A row inserted without a digest after Up (the old writer shape)
-	// has no authenticated life under 311 and must not be opened by Down.
+	// has no authenticated life under 311 and must stay inaccessible after a rejected lower target.
 	oldWriterSession, owner := uuid.New(), uuid.New()
 	_, err = conn.Exec(ctx, `insert into users(id,name,email,role) values($1,'Synthetic session owner','','user')`, owner)
 	require.NoError(t, err)

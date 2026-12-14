@@ -287,8 +287,9 @@ func probeProtectedConsumers(t *testing.T, checks func() int32) {
 	_, err = Migrations(protectedDatabase).Up(ctx, migrate.Names()[0])
 	require.ErrorIs(t, err, pgtest.ErrInstance)
 	before := checks()
-	n, err := Migrations(protectedDatabase).Down(ctx, migrate.Names()[0])
-	require.ErrorIs(t, err, migrate.ErrDownRetired)
+	// Invalid input never reaches the connector. Valid Up and both version checks must verify the instance.
+	n, err := Migrations(protectedDatabase).Up(ctx, "unknown")
+	require.ErrorIs(t, err, migrate.ErrUnknownTarget)
 	require.Zero(t, n)
 	require.Equal(t, before, checks())
 	require.ErrorIs(t, Migrations(protectedDatabase).VerifyAll(ctx), pgtest.ErrInstance)

@@ -323,7 +323,7 @@ func TestPostgresUserDeleteSession307HistoricalCompatibility(t *testing.T) {
 	n, err = Connector(uri.Connect).Up(ctx, "")
 	require.NoError(t, err)
 	require.Zero(t, n)
-	requireDownRetired(t, ctx, Connector(uri.Connect), Names()[305])
+	requireLowerTarget(t, ctx, Connector(uri.Connect), Names()[305])
 	require.NoError(t, Connector(uri.Connect).VerifyIsLatest(ctx))
 }
 

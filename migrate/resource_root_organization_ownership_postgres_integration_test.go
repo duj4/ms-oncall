@@ -129,14 +129,14 @@ func TestPostgresResourceRootOrganizationOwnershipMigration(t *testing.T) {
 		}
 	})
 
-	t.Run("empty and populated Down refusal", func(t *testing.T) {
+	t.Run("empty and populated lower target refusal", func(t *testing.T) {
 		testDB := newPostgresTestDatabase(t, admission)
 		if count, err := Connector(testDB.Connect).Up(ctx, position281.Name); err != nil {
 			t.Fatal(err)
 		} else if count != int(position281.Position) {
 			t.Fatalf("clean chain applied %d migrations, want %d", count, int(position281.Position))
 		}
-		requireDownRetired(t, ctx, testDB.Connect, position280.Name)
+		requireLowerTarget(t, ctx, testDB.Connect, position280.Name)
 		assertResourceRootOwnershipSchema(t, ctx, testDB, true)
 		assertResourceRootOwnershipProvenance(t, ctx, testDB, position281, true)
 		requireAdvance(t, ctx, testDB.Connect, position281.Name, 0)
@@ -145,14 +145,14 @@ func TestPostgresResourceRootOrganizationOwnershipMigration(t *testing.T) {
 			t.Fatal(err)
 		}
 		organizationID := uuid.New()
-		insertResourceTestNormalOrganization(t, ctx, conn, organizationID, "down-refusal")
+		insertResourceTestNormalOrganization(t, ctx, conn, organizationID, "lower-refusal")
 		policyID := uuid.New()
-		if err := insertResourceRoot(ctx, conn, "escalation_policies", organizationID, policyID, "down-refusal"); err != nil {
+		if err := insertResourceRoot(ctx, conn, "escalation_policies", organizationID, policyID, "lower-refusal"); err != nil {
 			conn.Close(ctx)
 			t.Fatal(err)
 		}
 		for _, table := range []string{"services", "schedules", "rotations"} {
-			if err := insertResourceRoot(ctx, conn, table, organizationID, policyID, "down-refusal"); err != nil {
+			if err := insertResourceRoot(ctx, conn, table, organizationID, policyID, "lower-refusal"); err != nil {
 				conn.Close(ctx)
 				t.Fatal(err)
 			}
@@ -161,7 +161,7 @@ func TestPostgresResourceRootOrganizationOwnershipMigration(t *testing.T) {
 			t.Fatal(err)
 		}
 
-		requireDownRetired(t, ctx, testDB.Connect, position280.Name)
+		requireLowerTarget(t, ctx, testDB.Connect, position280.Name)
 		assertResourceRootOwnershipSchema(t, ctx, testDB, true)
 		assertResourceRootOwnershipProvenance(t, ctx, testDB, position281, true)
 		if count, err := Connector(testDB.Connect).Up(ctx, ""); err != nil {
@@ -174,7 +174,7 @@ func TestPostgresResourceRootOrganizationOwnershipMigration(t *testing.T) {
 		}
 	})
 
-	t.Run("Down refuses while create is uncommitted", func(t *testing.T) {
+	t.Run("lower target refused while create is uncommitted", func(t *testing.T) {
 		testDB := newPostgresTestDatabase(t, admission)
 		if count, err := Connector(testDB.Connect).Up(ctx, position281.Name); err != nil {
 			t.Fatal(err)
@@ -188,7 +188,7 @@ func TestPostgresResourceRootOrganizationOwnershipMigration(t *testing.T) {
 		}
 		defer insertConn.Close(ctx)
 		organizationID := uuid.New()
-		insertResourceTestNormalOrganization(t, ctx, insertConn, organizationID, "concurrent-down")
+		insertResourceTestNormalOrganization(t, ctx, insertConn, organizationID, "concurrent-insert")
 
 		insertTx, err := insertConn.Begin(ctx)
 		if err != nil {
@@ -203,13 +203,13 @@ func TestPostgresResourceRootOrganizationOwnershipMigration(t *testing.T) {
 		scheduleID := uuid.New()
 		if _, err := insertTx.Exec(ctx, `
 			INSERT INTO public.schedules (id, organization_id, name, description, time_zone)
-			VALUES ($1, $2, 'Concurrent Down Schedule', 'concurrent down', 'Etc/UTC')
+			VALUES ($1, $2, 'Concurrent Schedule', 'concurrent insert', 'Etc/UTC')
 		`, scheduleID, organizationID); err != nil {
 			t.Fatal(err)
 		}
 
-		// Down must finish without connecting while the real writer is still open.
-		requireDownRetired(t, ctx, testDB.Connect, position280.Name)
+		// The lower Up request must finish without modifying the schema while the real writer is still open.
+		requireLowerTarget(t, ctx, testDB.Connect, position280.Name)
 		if err := insertTx.Commit(ctx); err != nil {
 			t.Fatal(err)
 		}
@@ -219,7 +219,7 @@ func TestPostgresResourceRootOrganizationOwnershipMigration(t *testing.T) {
 			t.Fatal(err)
 		}
 		defer observer.Close(ctx)
-		requireDownRetired(t, ctx, testDB.Connect, position280.Name)
+		requireLowerTarget(t, ctx, testDB.Connect, position280.Name)
 		var persistedOrganizationID uuid.UUID
 		if err := observer.QueryRow(ctx, `SELECT organization_id FROM public.schedules WHERE id = $1`, scheduleID).Scan(&persistedOrganizationID); err != nil {
 			t.Fatal(err)

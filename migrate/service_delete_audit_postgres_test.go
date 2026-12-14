@@ -94,7 +94,7 @@ func TestPostgresServiceDeleteAuditUpgradeAndIntegrity(t *testing.T) {
 		require.ErrorAs(t, err, &pg)
 		require.Equal(t, "55000", pg.Code)
 	}
-	requireDownRetired(t, ctx, Connector(uri.Connect), "global-root-create-audit")
+	requireLowerTarget(t, ctx, Connector(uri.Connect), "global-root-create-audit")
 	n, err = Connector(uri.Connect).Up(ctx, "")
 	require.NoError(t, err)
 	require.Equal(t, len(Names())-295, n)

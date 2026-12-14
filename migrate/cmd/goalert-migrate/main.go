@@ -14,13 +14,8 @@ func parseOptions(args []string) (db string, check bool, err error) {
 	fs := flag.NewFlagSet("goalert-migrate", flag.ContinueOnError)
 	fs.StringVar(&db, "db-url", "", "Database URL (default GOALERT_DB_URL)")
 	fs.BoolVar(&check, "check", false, "Validate automatic migration input without connecting")
-	var down bool
-	fs.BoolFunc("down", "Retired. Downgrades are unsupported", func(string) error { down = true; return nil })
 	if err := migratecli.ParseToolFlags(fs, args); err != nil {
 		return "", false, err
-	}
-	if down || fs.Arg(0) == "down" {
-		return "", false, migrate.ErrDownRetired
 	}
 	if fs.NArg() > 1 || fs.NArg() == 1 && fs.Arg(0) != "up" {
 		return "", false, migratecli.ErrInvalidInput

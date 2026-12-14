@@ -73,7 +73,7 @@ func TestPostgresStatusContactUpgrade(t *testing.T) {
 	require.Contains(t, fixed, "FROM public.user_contact_methods")
 	require.Contains(t, fixed, "SET search_path TO 'pg_catalog'")
 
-	requireDownRetired(t, ctx, m, "notification-response")
+	requireLowerTarget(t, ctx, m, "notification-response")
 	require.Equal(t, fixed, definition())
 	require.Equal(t, before, snapshot())
 	require.NoError(t, m.VerifyAll(ctx))

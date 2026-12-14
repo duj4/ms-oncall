@@ -71,7 +71,11 @@ func expectedObservation(test string) string {
 	switch root {
 	case campaignRoot:
 		if i := slices.Index(campaignNames, label); i >= 0 {
-			return fmt.Sprintf("prefix=%d step=1 repeat=0 refusals=3 unchanged=4", i+1)
+			refusal := "lower"
+			if i == 0 {
+				refusal = "unknown"
+			}
+			return fmt.Sprintf("prefix=%d step=1 repeat=0 rejected=%s unchanged=2", i+1, refusal)
 		}
 	case "TestPersonalKeyExpiryAdmissionChanges":
 		if label == "final_delivery" {

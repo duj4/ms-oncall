@@ -97,7 +97,7 @@ func TestPostgresUODeleteSchemaReplayAndAtomicity(t *testing.T) {
 			require.NoError(t, db.QueryRowContext(ctx, `SELECT EXISTS(SELECT FROM pg_constraint WHERE conrelid='user_override_delete_audit_events'::regclass AND contype='f'),EXISTS(SELECT FROM pg_class c,LATERAL aclexplode(coalesce(c.relacl,acldefault('r',c.relowner))) a WHERE c.oid='user_override_delete_audit_events'::regclass AND a.grantee=0)`).Scan(&liveFK, &publicGrant))
 			require.False(t, liveFK)
 			require.False(t, publicGrant)
-			requireDownRetired(t, ctx, Connector(uri.Connect), "schedule-rotation-delete-audit")
+			requireLowerTarget(t, ctx, Connector(uri.Connect), "schedule-rotation-delete-audit")
 		})
 	}
 }
