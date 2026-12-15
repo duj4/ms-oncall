@@ -216,18 +216,47 @@ func TestPostgresDeletionEnforcementIntegrationKeyIndependent(t *testing.T) {
 }
 
 func TestPostgresDeletionEnforcementIntegrationKeyWitnessAndBudget(t *testing.T) {
-	ctx, _, db := boundedAuditDB(t, len(Names()))
-	ctx = permission.SystemContext(ctx, "KeyProfileTest")
+	base, _, db := boundedAuditDB(t, len(Names()))
+	ctx := permission.SystemContext(base, "KeyProfileTest")
 	f := keyProfileFixtureFor(t, ctx, db, integrationkey.TypeGeneric)
+	const incoming = `SELECT count(*) FROM pg_constraint WHERE contype='f' AND confrelid='public.integration_keys'::regclass`
+	require.Equal(t, 1, enforcementCount(t, ctx, db, incoming))
+	require.Equal(t, 1, enforcementCount(t, ctx, db, incoming+`
+		AND conrelid='public.integration_key_expiry_reminders'::regclass
+		AND conkey=ARRAY[(SELECT attnum FROM pg_attribute WHERE attrelid=conrelid AND attname='key_audit_id')]
+		AND confkey=ARRAY[(SELECT attnum FROM pg_attribute WHERE attrelid=confrelid AND attname='audit_resource_id')]
+		AND confdeltype='c' AND convalidated AND NOT condeferrable`))
+	require.Zero(t, enforcementCount(t, ctx, db, `SELECT count(*) FROM pg_constraint WHERE contype='f' AND conrelid='alert_logs'::regclass AND confrelid='integration_keys'::regclass`))
+
+	_, sibling := keyProfileCreate(t, ctx, db, f.service, f.org, integrationkey.TypeGeneric)
+	for _, id := range []uuid.UUID{f.safe, sibling} {
+		enforcementExec(t, ctx, db, `INSERT INTO integration_key_expiry_reminders(key_audit_id, stage, stage_end, destination_digest)
+			VALUES($1, 7, now()+interval '1 day', decode(repeat('ab',32),'hex'))`, id)
+	}
+	aid := serviceProfileAlert(t, ctx, db, f.service, "triggered")
+	logs, err := alertlog.NewStore(ctx, db, nil)
+	require.NoError(t, err)
+	source := permission.ServiceSourceContext(ctx, f.service.String(), &permission.SourceInfo{Type: permission.SourceTypeIntegrationKey, ID: f.credential.String()})
+	require.NoError(t, logs.LogTx(source, nil, int(aid), alertlog.TypeCreated, nil))
+	const history = `SELECT l.id FROM alert_logs l JOIN alerts a ON a.id=l.alert_id
+		WHERE a.id=$1 AND a.service_id=$2 AND a.status='triggered'
+		AND l.sub_integration_key_audit_id=$3 AND l.sub_integration_key_id IS NULL`
+	var logID int
+	require.NoError(t, db.QueryRowContext(ctx, history, aid, f.service, f.safe).Scan(&logID))
+	before := deletionSnapshot(t, ctx, db)
 	version := keyProfileVersion(t, ctx, db, f.safe)
 	for _, q := range []string{`UPDATE pg_temp.d09_nr_deletion_witness SET nonce=gen_random_uuid() WHERE phase='certified'`, `UPDATE pg_temp.d09_nr_deletion_witness SET xid='0' WHERE phase='certified'`, `UPDATE pg_temp.d09_nr_deletion_witness SET profile='service-only-v1' WHERE phase='certified'`, `UPDATE pg_temp.d09_nr_deletion_witness SET raw_hash='\x00' WHERE phase='certified'`, `UPDATE pg_temp.d09_nr_deletion_witness SET effective_hash='\x00' WHERE phase='certified'`} {
 		tx := nrBegin(t, ctx, db)
 		bound := keyProfileEnforce(t, ctx, tx, f, version)
-		_, err := tx.ExecContext(ctx, q)
+		res, err := tx.ExecContext(ctx, q)
 		require.NoError(t, err)
+		n, err := res.RowsAffected()
+		require.NoError(t, err)
+		require.EqualValues(t, 1, n)
 		_, err = guard.ConsumeIntegrationKey(bound, tx, []string{f.safe.String()})
 		enforceCode(t, err, ds.DeletionUnavailable)
 		require.NoError(t, tx.Rollback())
+		require.Equal(t, before, deletionSnapshot(t, ctx, db))
 	}
 	limits := collector.DefaultLimits()
 	limits.MaxQueries = 1
@@ -235,8 +264,26 @@ func TestPostgresDeletionEnforcementIntegrationKeyWitnessAndBudget(t *testing.T)
 	enforceCode(t, err, ds.DeletionPreviewLimitExceeded)
 	require.NotEqual(t, ds.DependenciesComplete, result.Collection.Completeness)
 	keyProfileNoSuccess(t, ctx, db)
-	// Inspect the actual migrated FK catalog. No table has an FK to the Key;
-	// AlertLog's subject reference is deliberately non-FK.
-	require.Zero(t, enforcementCount(t, ctx, db, `SELECT count(*) FROM pg_constraint WHERE contype='f' AND confrelid='integration_keys'::regclass`))
-	require.Zero(t, enforcementCount(t, ctx, db, `SELECT count(*) FROM pg_constraint WHERE contype='f' AND conrelid='alert_logs'::regclass AND confrelid='integration_keys'::regclass`))
+	require.Equal(t, before, deletionSnapshot(t, ctx, db))
+
+	// The same management identity must still work after the rejected attempts.
+	app := enforcementApp(t, ctx, db)
+	human := previewAdmit(t, base, db, f.actor)
+	confirm := enforcementPreview(t, human, app, keyProfilePreview(f.safe)...)
+	ok, err := app.Mutation().DeleteAll(human, keyProfileInput(f.safe), confirm)
+	require.NoError(t, err)
+	require.True(t, ok)
+	require.Zero(t, enforcementCount(t, ctx, db, `SELECT count(*) FROM integration_keys WHERE id=$1 OR audit_resource_id=$2`, f.credential, f.safe))
+	require.Zero(t, enforcementCount(t, ctx, db, `SELECT count(*) FROM integration_key_expiry_reminders WHERE key_audit_id=$1`, f.safe))
+	require.Equal(t, 1, enforcementCount(t, ctx, db, `SELECT count(*) FROM integration_key_expiry_reminders r
+		JOIN integration_keys k ON k.audit_resource_id=r.key_audit_id WHERE k.audit_resource_id=$1 AND k.service_id=$2`, sibling, f.service))
+	var retained int
+	require.NoError(t, db.QueryRowContext(ctx, history, aid, f.service, f.safe).Scan(&retained))
+	require.Equal(t, logID, retained)
+	keyProfileRetained(t, ctx, db, f)
+	require.Equal(t, 1, enforcementCount(t, ctx, db, `SELECT count(*) FROM integration_key_delete_audit_events`))
+	require.Equal(t, 1, enforcementCount(t, ctx, db, `SELECT count(*) FROM integration_key_delete_audit_events
+		WHERE root_resource_id=$1 AND parent_service_id=$2 AND target_organization_id=$3 AND actor_id=$4
+		AND actor_kind='human' AND record_kind='success_witness' AND outcome='committed'
+		AND provenance='EXPLICIT' AND deletion_mechanism='explicit_sql' AND reason_code='deleted'`, f.safe, f.service, f.org, f.actor))
 }
