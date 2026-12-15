@@ -117,19 +117,28 @@ func checkScheduleAuditBoundary(t *testing.T, boundary bool) {
 		u03SchemaAppend(t, db, e)
 	}
 	before := u03HistoryRows(t, db)
-	target, steps := "", len(Names())-307
-	if boundary {
-		target, steps = Names()[308-1], 308-307
-	}
-	n, err := Connector(uri.Connect).Up(ctx, target)
-	require.NoError(t, err)
-	require.Equal(t, steps, n)
+	m := Connector(uri.Connect)
+	c := forwardObserver(t, m)
+	requireAdvance(t, ctx, m, Names()[308-1], 1)
 	require.Equal(t, before, u03HistoryRows(t, db), "old audit rows must be byte-equivalent after 308")
+	checkForward(t, c, `SELECT NOT EXISTS(SELECT FROM escalation_policy_delete_audit_events)
+		AND count(*)=3 FROM schedule_rotation_delete_audit_events`)
+	var want audit314Rows
+	if !boundary {
+		want = readAudit314(t, c, "schedule_rotation_delete_audit_events", true, true)
+		requireAdvance(t, ctx, m, "", len(Names())-308)
+		require.True(t, want.matches(readAudit314(t, c, "schedule_rotation_delete_audit_events", false, true)))
+	}
 	for _, e := range []sraudit.Event{scheduleV1, rotationV1, updateV2} {
 		u03SchemaAppend(t, db, e)
 	}
-	require.Equal(t, before, u03HistoryRows(t, db), "exact old-event replay remains idempotent")
-	for _, e := range []sraudit.Event{sd6SchemaEvent(sraudit.Schedule), sd6SchemaEvent(sraudit.Rotation), u03SchemaEvent()} {
+	if boundary {
+		require.Equal(t, before, u03HistoryRows(t, db), "exact old-event replay remains idempotent")
+	} else {
+		require.True(t, want.matches(readAudit314(t, c, "schedule_rotation_delete_audit_events", false, true)), "exact old-event replay remains idempotent")
+	}
+	added := []sraudit.Event{sd6SchemaEvent(sraudit.Schedule), sd6SchemaEvent(sraudit.Rotation), u03SchemaEvent()}
+	for _, e := range added {
 		u03SchemaAppend(t, db, e)
 	}
 	for _, table := range []string{"schedule_rotation_delete_audit_events", "schedule_json_update_audit_events"} {
@@ -139,11 +148,20 @@ func checkScheduleAuditBoundary(t *testing.T, boundary bool) {
 			jsonWriterCode(t, err, "55000")
 		}
 	}
-	requireLowerTarget(t, ctx, Connector(uri.Connect), Names()[306])
+	requireLowerTarget(t, ctx, m, Names()[307-1])
 	if boundary {
-		requireAdvance(t, ctx, Connector(uri.Connect), target, 0)
+		requireAdvance(t, ctx, m, Names()[308-1], 0)
+	} else {
+		require.NoError(t, m.VerifyIsLatest(ctx))
+		checkForward(t, c, "SELECT bool_and(represented_human_id IS NULL) FROM schedule_rotation_delete_audit_events")
 	}
-	if !boundary {
-		require.NoError(t, Connector(uri.Connect).VerifyIsLatest(ctx))
+	checkForward(t, c, `SELECT NOT EXISTS(SELECT FROM escalation_policy_delete_audit_events)
+		AND count(*)=6 FROM schedule_rotation_delete_audit_events`)
+	for _, e := range append(added, scheduleV1, rotationV1, updateV2) {
+		checkForward(t, c, `SELECT schema_version=$2 AND root_id=$3 AND operation=$4 AND target_organization_id=$5
+			AND actor_kind='internal_system' AND actor_id IS NULL AND outcome='committed'
+			FROM schedule_rotation_delete_audit_events WHERE event_id=$1`,
+			e.EventID, e.SchemaVersion, e.RootID, e.Operation, e.TargetOrganizationID)
 	}
+	t.Log("three original events, exact replay and three distinct new events verified")
 }

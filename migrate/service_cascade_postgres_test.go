@@ -12,7 +12,6 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/stretchr/testify/require"
 	"github.com/target/goalert/service/deleteaudit"
-	"github.com/target/goalert/test/smoke/migratetest"
 	cmnraudit "github.com/target/goalert/user/cmnrdeleteaudit"
 )
 
@@ -42,89 +41,123 @@ func TestPostgresForwardCascadeHistory(t *testing.T) { checkCascadeHistoryBounda
 func checkCascadeHistoryBoundary(t *testing.T, boundary bool) {
 	for _, start := range []int{294, 295, 296} {
 		t.Run(fmt.Sprint(start), func(t *testing.T) {
-			ctx, uri, db := boundedAuditDB(t, start)
-			if start < 296 {
-				_, err := Connector(uri.Connect).Up(ctx, "user-cmnr-delete-audit")
-				require.NoError(t, err)
-			}
-			f := newBoundedFixture(t, ctx, db)
-			policy, svc, key := uuid.New(), uuid.New(), uuid.New()
-			_, err := db.ExecContext(ctx, `INSERT INTO escalation_policies(id,organization_id,name) VALUES($1,$2,'SD3 migration')`, policy, f.org)
-			require.NoError(t, err)
-			_, err = db.ExecContext(ctx, `INSERT INTO services(id,organization_id,name,escalation_policy_id) VALUES($1,$2,'SD3 migration',$3)`, svc, f.org, policy)
-			require.NoError(t, err)
-			_, err = db.ExecContext(ctx, `INSERT INTO integration_keys(id,service_id,name,type) VALUES($1,$2,'SD3 migration','generic')`, key, svc)
-			require.NoError(t, err)
-			old := serviceDeleteDBEvent()
-			cm := cmnrDBEvent()
-			tx, err := db.BeginTx(ctx, nil)
-			require.NoError(t, err)
-			require.NoError(t, appendLegacyServiceDelete(ctx, tx, old))
-			require.NoError(t, tx.Commit())
-			tx, err = db.BeginTx(ctx, nil)
-			require.NoError(t, err)
-			// Historical CMNR is unchanged by 297, including all its existing fields.
-			require.NoError(t, cmnraudit.Append(ctx, tx, cm))
-			require.NoError(t, tx.Commit())
-			var before, cmBefore string
-			require.NoError(t, db.QueryRowContext(ctx, `SELECT to_jsonb(e)::text FROM service_delete_audit_events e`).Scan(&before))
-			require.NoError(t, db.QueryRowContext(ctx, `SELECT to_jsonb(e)::text FROM user_cmnr_delete_audit_events e`).Scan(&cmBefore))
-			target, steps := "", len(Names())-296
-			if boundary {
-				target, steps = Names()[311-1], 311-296
-			}
-			n, err := Connector(uri.Connect).Up(ctx, target)
-			require.NoError(t, err)
-			require.Equal(t, steps, n)
+			checkCascadeUpgrade(t, start, false)
 			if !boundary {
-				require.NoError(t, Connector(uri.Connect).VerifyAll(ctx))
-			}
-			if !boundary {
-				require.NoError(t, Connector(uri.Connect).VerifyIsLatest(ctx))
-			}
-			var after, cmAfter string
-			var historical bool
-			require.NoError(t, db.QueryRowContext(ctx, `SELECT (to_jsonb(e)-ARRAY['effects_version','execution_id','effects'])::text,effects_version IS NULL AND execution_id IS NULL AND effects IS NULL FROM service_delete_audit_events e`).Scan(&after, &historical))
-			require.JSONEq(t, before, after)
-			require.True(t, historical)
-			// 302 adds cause columns with empty defaults; every original v1 field
-			// remains byte-for-byte equal to the historical row projection.
-			require.NoError(t, db.QueryRowContext(ctx, `SELECT (to_jsonb(e)-ARRAY['cause_root_type','cause_root_id','user_cause_witness'])::text FROM user_cmnr_delete_audit_events e`).Scan(&cmAfter))
-			require.Equal(t, cmBefore, cmAfter)
-			var safe uuid.UUID
-			require.NoError(t, db.QueryRowContext(ctx, `SELECT audit_resource_id FROM integration_keys WHERE id=$1`, key).Scan(&safe))
-			require.NotEqual(t, uuid.Nil, safe)
-			require.NotEqual(t, key, safe)
-			_, err = db.ExecContext(ctx, `UPDATE integration_keys SET name='metadata updated',audit_resource_id=audit_resource_id WHERE id=$1`, key)
-			require.NoError(t, err)
-			_, err = db.ExecContext(ctx, `UPDATE integration_keys SET audit_resource_id=gen_random_uuid() WHERE id=$1`, key)
-			var pg *pgconn.PgError
-			require.ErrorAs(t, err, &pg)
-			require.Equal(t, "55000", pg.Code)
-			newKey := uuid.New()
-			var newSafe uuid.UUID
-			require.NoError(t, db.QueryRowContext(ctx, `INSERT INTO integration_keys(id,service_id,name,type) VALUES($1,$2,'SD3 new','generic') RETURNING audit_resource_id`, newKey, svc).Scan(&newSafe))
-			require.NotEqual(t, newKey, newSafe)
-			require.NotEqual(t, safe, newSafe)
-			require.NotEqual(t, uuid.Nil, newSafe)
-			var service uuid.UUID
-			require.NoError(t, db.QueryRowContext(ctx, `SELECT service_id FROM integration_keys WHERE id=$1 AND type='generic'`, key).Scan(&service))
-			require.Equal(t, svc, service)
-			requireLowerTarget(t, ctx, Connector(uri.Connect), "user-cmnr-delete-audit")
-			if boundary {
-				m := Connector(uri.Connect)
-				c := forwardObserver(t, m)
-				before := migratetest.Capture(t, ctx, c)
-				n, err := m.Up(ctx, Names()[311])
-				require.Zero(t, n)
-				require.Contains(t, requireSQLState(t, err, "55000").Message, "requires an empty integration_keys")
-				before.RequireEqual(t, migratetest.Capture(t, ctx, c))
-			}
-			if boundary {
-				requireAdvance(t, ctx, Connector(uri.Connect), target, 0)
+				// A separate database carries the same legacy audits across
+				// 312, but creates its first key only after admission.
+				checkCascadeUpgrade(t, start, true)
 			}
 		})
 	}
+}
+
+func checkCascadeUpgrade(t *testing.T, start int, current bool) {
+	ctx, uri, db := boundedAuditDB(t, start)
+	m := Connector(uri.Connect)
+	c := forwardObserver(t, m)
+	requireAdvance(t, ctx, m, "user-cmnr-delete-audit", 296-start)
+	f := newBoundedFixture(t, ctx, db)
+	policy, svc, key := uuid.New(), uuid.New(), uuid.New()
+	_, err := db.ExecContext(ctx, `INSERT INTO escalation_policies(id,organization_id,name) VALUES($1,$2,'SD3 migration')`, policy, f.org)
+	require.NoError(t, err)
+	_, err = db.ExecContext(ctx, `INSERT INTO services(id,organization_id,name,escalation_policy_id) VALUES($1,$2,'SD3 migration',$3)`, svc, f.org, policy)
+	require.NoError(t, err)
+	const insertKey = `INSERT INTO integration_keys(id,service_id,name,type) VALUES($1,$2,'SD3 migration','generic')`
+	if !current {
+		enforcementExec(t, ctx, db, insertKey, key, svc)
+	}
+	old := serviceDeleteDBEvent()
+	cm := cmnrDBEvent()
+	tx, err := db.BeginTx(ctx, nil)
+	require.NoError(t, err)
+	require.NoError(t, appendLegacyServiceDelete(ctx, tx, old))
+	require.NoError(t, tx.Commit())
+	tx, err = db.BeginTx(ctx, nil)
+	require.NoError(t, err)
+	// Historical CMNR is unchanged by 297, including all its existing fields.
+	require.NoError(t, cmnraudit.Append(ctx, tx, cm))
+	require.NoError(t, tx.Commit())
+	// Specify every added field on the old side. In 302 the cause columns
+	// are SQL NULL, while the witness is a non-NULL jsonb null.
+	var serviceWant, cmBefore, cmWant string
+	require.NoError(t, db.QueryRowContext(ctx, `SELECT (to_jsonb(e) ||
+		'{"effects_version":null,"execution_id":null,"effects":null}'::jsonb)::text FROM service_delete_audit_events e`).Scan(&serviceWant))
+	require.NoError(t, db.QueryRowContext(ctx, `SELECT to_jsonb(e)::text, (to_jsonb(e) ||
+		'{"cause_root_type":null,"cause_root_id":null,"user_cause_witness":null}'::jsonb)::text
+		FROM user_cmnr_delete_audit_events e`).Scan(&cmBefore, &cmWant))
+	const legacyService = `SELECT to_jsonb(e)::text=$1 AND effects_version IS NULL AND execution_id IS NULL AND effects IS NULL
+		FROM service_delete_audit_events e WHERE event_id=$2`
+	requireAdvance(t, ctx, m, Names()[297-1], 1)
+	checkForward(t, c, legacyService, serviceWant, old.EventID)
+	checkForward(t, c, `SELECT to_jsonb(e)::text=$1 FROM user_cmnr_delete_audit_events e WHERE event_id=$2`, cmBefore, cm.EventID)
+	var safe uuid.UUID
+	if !current {
+		require.NoError(t, db.QueryRowContext(ctx, `SELECT audit_resource_id FROM integration_keys WHERE id=$1 AND service_id=$2`, key, svc).Scan(&safe))
+	}
+	requireAdvance(t, ctx, m, Names()[311-1], 311-297)
+	checkForward(t, c, legacyService, serviceWant, old.EventID)
+	checkForward(t, c, `SELECT to_jsonb(e)::text=$1 AND cause_root_type IS NULL AND cause_root_id IS NULL
+		AND user_cause_witness='null'::jsonb FROM user_cmnr_delete_audit_events e WHERE event_id=$2`, cmWant, cm.EventID)
+	if current {
+		sd := readAudit314(t, c, "service_delete_audit_events", true, true)
+		cmnr := readAudit314(t, c, "user_cmnr_delete_audit_events", true, false)
+		requireAdvance(t, ctx, m, Names()[312-1], 1)
+		require.NoError(t, db.QueryRowContext(ctx, insertKey+" RETURNING audit_resource_id", key, svc).Scan(&safe))
+		requireAdvance(t, ctx, m, "", len(Names())-312)
+		require.NoError(t, m.VerifyAll(ctx))
+		require.NoError(t, m.VerifyIsLatest(ctx))
+		require.True(t, sd.matches(readAudit314(t, c, "service_delete_audit_events", false, true)))
+		require.True(t, cmnr.matches(readAudit314(t, c, "user_cmnr_delete_audit_events", false, false)))
+	}
+	require.NotEqual(t, uuid.Nil, safe)
+	require.NotEqual(t, key, safe)
+	enforcementExec(t, ctx, db, `UPDATE integration_keys SET name='metadata updated',audit_resource_id=audit_resource_id WHERE id=$1`, key)
+	_, err = db.ExecContext(ctx, `UPDATE integration_keys SET audit_resource_id=gen_random_uuid() WHERE id=$1`, key)
+	require.Equal(t, "integration key audit identity is immutable", requireSQLState(t, err, "55000").Message)
+	newKey := uuid.New()
+	var newSafe uuid.UUID
+	require.NoError(t, db.QueryRowContext(ctx, `INSERT INTO integration_keys(id,service_id,name,type) VALUES($1,$2,'SD3 new','generic') RETURNING audit_resource_id`, newKey, svc).Scan(&newSafe))
+	require.NotEqual(t, newKey, newSafe)
+	require.NotEqual(t, safe, newSafe)
+	require.NotEqual(t, uuid.Nil, newSafe)
+	checkForward(t, c, `SELECT count(*)=2 AND bool_and(k.type='generic' AND s.id=$1 AND s.organization_id=$2 AND s.escalation_policy_id=$3)
+		FROM integration_keys k JOIN services s ON s.id=k.service_id
+		WHERE (k.id=$4 AND k.audit_resource_id=$5 AND k.name='metadata updated') OR (k.id=$6 AND k.audit_resource_id=$7)`,
+		svc, f.org, policy, key, safe, newKey, newSafe)
+	requireLowerTarget(t, ctx, m, "user-cmnr-delete-audit")
+	if !current {
+		requireLegacyKeyRefusal(t, ctx, m)
+		return
+	}
+	checkForward(t, c, `SELECT count(*)=2 AND bool_and(expires_at=created_at+interval '2160 hours' AND revoked_at IS NULL)
+		FROM integration_keys WHERE service_id=$1`, svc)
+	// Delete the service and record its two actual FK effects by management ID.
+	event := deleteaudit.Event{
+		EventID: uuid.New(), AttemptID: uuid.New(), RequestID: uuid.New(), ExecutionID: uuid.New(), EffectsVersion: 1,
+		ActorKind: "internal_system", AuthoritySource: "trusted_internal_system", AuthorityRole: "internal_system", OrganizationRole: "unknown",
+		ServiceID: svc, TargetOrganizationID: f.org, Outcome: "committed", Reason: "deleted", OccurredAt: time.Now(),
+	}
+	for _, id := range []uuid.UUID{safe, newSafe} {
+		event.Effects = append(event.Effects, deleteaudit.Effect{EffectID: uuid.New(), ResourceType: deleteaudit.IntegrationKey,
+			ResourceUUID: &id, OwnerOrgResolution: "not_applicable", TargetOrganizationID: f.org, Relation: "service.integration_key",
+			Change: "deleted", Provenance: "CASCADE", DeletionMechanism: "fk_cascade", Cause: "service_delete"})
+	}
+	event = event.Canonical()
+	tx = userPhaseATx(t, ctx, db)
+	var deleted uuid.UUID
+	require.NoError(t, tx.QueryRowContext(ctx, "DELETE FROM services WHERE id=$1 RETURNING id", svc).Scan(&deleted))
+	require.Equal(t, svc, deleted)
+	require.NoError(t, deleteaudit.Append(ctx, tx, event))
+	require.NoError(t, tx.Commit())
+	effects, err := json.Marshal(event.Effects)
+	require.NoError(t, err)
+	checkForward(t, c, `SELECT NOT EXISTS(SELECT FROM services WHERE id=$1)
+		AND NOT EXISTS(SELECT FROM integration_keys WHERE id IN ($2,$3) OR service_id=$1)
+		AND EXISTS(SELECT FROM service_delete_audit_events WHERE event_id=$4 AND service_id=$1 AND effects=$5::jsonb
+			AND target_organization_id=$6 AND actor_kind='internal_system' AND actor_id IS NULL AND represented_human_id IS NULL AND outcome='committed')
+		AND EXISTS(SELECT FROM service_delete_audit_events WHERE event_id=$7 AND effects IS NULL)`,
+		svc, key, newKey, event.EventID, effects, f.org, old.EventID)
+	t.Logf("%d to %d: legacy audits, stable identities and two committed cascade effects verified", start, len(Names()))
 }
 
 func TestPostgresServiceCascadePG18StrictEnvelopeAndU05Replay(t *testing.T) {

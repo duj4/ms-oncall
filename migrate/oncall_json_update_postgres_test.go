@@ -293,13 +293,13 @@ func checkOnCallAuditBoundary(t *testing.T, boundary bool) {
 	old := sd6SchemaEvent("schedule")
 	u03SchemaAppend(t, db, old)
 	historical := u03HistoryRows(t, db)
-	target := ""
-	if boundary {
-		target = Names()[308]
-	}
-	n, err := Connector(uri.Connect).Up(ctx, target)
-	require.NoError(t, err)
-	require.Equal(t, 1, n)
+	m := Connector(uri.Connect)
+	c := forwardObserver(t, m)
+	checkForward(t, c, "SELECT to_regclass('schedule_oncall_update_audit_events') IS NULL")
+	requireAdvance(t, ctx, m, "oncall-json-update-audit-v1", 1)
+	requireAdvance(t, ctx, m, Names()[309-1], 0)
+	checkForward(t, c, `SELECT count(*)=309 AND max(p.canonical_position)=309
+		FROM ms_oncall_migration_provenance p JOIN gorp_migrations g ON g.id=p.migration_id`)
 	require.Equal(t, historical, u03HistoryRows(t, db))
 	id := uuid.New()
 	b := []audit.Rule{{ID: id.String() + ":0", Channel: uuid.NewString(), Time: "09:00", Weekdays: "0111110"}}
@@ -311,6 +311,11 @@ func checkOnCallAuditBoundary(t *testing.T, boundary bool) {
 	require.NoError(t, audit.Append(ctx, tx, e))
 	require.NoError(t, audit.Append(ctx, tx, e))
 	require.NoError(t, tx.Commit())
+	checkForward(t, c, `SELECT schedule_id=$2 AND organization_id=$3 AND actor_kind='internal_system' AND actor_id IS NULL
+		AND before_rules=jsonb_build_array(jsonb_build_object('rule_id',$4::text,'channel_id',$5::text,'time','09:00','weekdays','0111110'))
+		AND after_rules='[]' AND effect_count=1
+		AND effects=jsonb_build_array(jsonb_build_object('rule_id',$4::text,'change','rule_removed','source','EXPLICIT'))
+		FROM schedule_oncall_update_audit_events WHERE event_id=$1`, e.EventID, id, e.OrganizationID, b[0].ID, b[0].Channel)
 	for name, patch := range map[string]map[string]any{
 		"version": {"schema_version": 2}, "root_delete": {"operation": "schedule.delete"}, "legacy": {"operation": "clearTemporarySchedules"}, "root_type": {"root_type": "notification_rule"},
 		"scope": {"schedule_id": uuid.NewString()}, "root_org": {"organization_id": uuid.Nil.String()}, "envelope": {"envelope_id": 0},
@@ -330,27 +335,52 @@ func checkOnCallAuditBoundary(t *testing.T, boundary bool) {
 			require.NoError(t, err)
 			tx := userPhaseATx(t, ctx, db)
 			_, err = tx.ExecContext(ctx, `INSERT INTO schedule_oncall_update_audit_events SELECT (jsonb_populate_record(NULL::schedule_oncall_update_audit_events,to_jsonb(a)||$2::jsonb)).* FROM schedule_oncall_update_audit_events a WHERE event_id=$1`, e.EventID, raw)
-			require.Error(t, err)
+			switch name {
+			case "before_missing":
+				require.Equal(t, "before_rules", requireSQLState(t, err, "23502").ColumnName)
+			case "after_missing":
+				require.Equal(t, "after_rules", requireSQLState(t, err, "23502").ColumnName)
+			default:
+				require.Equal(t, "schedule_oncall_update_audit_events", requireSQLState(t, err, "23514").TableName)
+			}
 			require.NoError(t, tx.Rollback())
 		})
 	}
 	for _, query := range []string{`UPDATE schedule_oncall_update_audit_events SET operation=operation`, `DELETE FROM schedule_oncall_update_audit_events`, `TRUNCATE schedule_oncall_update_audit_events`} {
 		tx := userPhaseATx(t, ctx, db)
 		_, err := tx.ExecContext(ctx, query)
-		require.Error(t, err)
+		require.Equal(t, "schedule JSON update audit history is append-only", requireSQLState(t, err, "55000").Message)
 		require.NoError(t, tx.Rollback())
 	}
-	requireLowerTarget(t, ctx, Connector(uri.Connect), Names()[307])
-	if boundary {
-		requireAdvance(t, ctx, Connector(uri.Connect), target, 0)
-	}
-	if !boundary {
-		require.NoError(t, Connector(uri.Connect).VerifyIsLatest(ctx))
-	}
+	requireLowerTarget(t, ctx, m, Names()[308-1])
 	require.Equal(t, historical, u03HistoryRows(t, db))
 	require.Equal(t, 1, enforcementCount(t, ctx, db, `SELECT count(*) FROM schedule_oncall_update_audit_events`))
 	// Exercise old appender after the new migration, not just old row reads.
 	u03SchemaAppend(t, db, old)
+	require.Equal(t, historical, u03HistoryRows(t, db))
+	t.Log("308 to 309: canonical prefix, rule removal, constraints and replay verified")
+	if !boundary {
+		// Continue with both audit tables populated. Both gain a nullable UUID at 314.
+		sr := readAudit314(t, c, "schedule_rotation_delete_audit_events", true, true)
+		onCall := readAudit314(t, c, "schedule_oncall_update_audit_events", true, true)
+		requireAdvance(t, ctx, m, "", len(Names())-309)
+		require.NoError(t, m.VerifyAll(ctx))
+		require.NoError(t, m.VerifyIsLatest(ctx))
+		checkRows := func() {
+			t.Helper()
+			checkForward(t, c, "SELECT NOT EXISTS(SELECT FROM escalation_policy_delete_audit_events)")
+			require.True(t, sr.matches(readAudit314(t, c, "schedule_rotation_delete_audit_events", false, true)))
+			require.True(t, onCall.matches(readAudit314(t, c, "schedule_oncall_update_audit_events", false, true)))
+		}
+		checkRows()
+		u03SchemaAppend(t, db, old)
+		tx = userPhaseATx(t, ctx, db)
+		require.NoError(t, audit.Append(ctx, tx, e))
+		require.NoError(t, tx.Commit())
+		requireLowerTarget(t, ctx, m, Names()[308-1])
+		checkRows()
+		t.Logf("309 to %d: both audit rows and exact replay verified", len(Names()))
+	}
 }
 
 // Independent SQL reconstruction must agree for mixed additions/removals,
