@@ -21,6 +21,9 @@ func TestRunprocFlags(t *testing.T) {
 		{"-f", "Procfile", "-l", "--down"},
 		{"extra", "-f", "Procfile"},
 		{"-f="},
+		{"-f=", "-f", "Procfile"},
+		{"-f", "Procfile", "-l=", "-l", "local"},
+		{"-f", "Procfile", "-l", "--down=init", "-l", "local"},
 	} {
 		_, _, err := parseFiles(args)
 		require.ErrorIs(t, err, migratecli.ErrInvalidInput)
@@ -29,6 +32,11 @@ func TestRunprocFlags(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, "Procfile.swo", file)
 	require.Equal(t, "local--down", local)
+	// Unknown words in filename slots are literal names. The standard
+	// flag package accepts repeated filenames and uses the final one.
+	_, local, err = parseFiles([]string{"-f", "Procfile", "-l", "--not-an-option", "-l", "local"})
+	require.NoError(t, err)
+	require.Equal(t, "local", local)
 	t.Setenv("GOALERT_DOWN", "")
 	for _, file := range []string{"Procfile.integration", "custom-tasks"} {
 		_, _, err = parseFiles([]string{"-f", file})

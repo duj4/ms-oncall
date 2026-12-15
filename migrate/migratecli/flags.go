@@ -4,6 +4,7 @@ import (
 	"flag"
 	"io"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/google/uuid"
@@ -23,6 +24,10 @@ func CheckValue(name, value string, known func(string) bool) error {
 		return ErrInvalidInput
 	}
 	switch name {
+	case "f", "l", "export-dir":
+		if value == "" || strings.IndexByte(value, 0) >= 0 {
+			return ErrInvalidInput
+		}
 	case "db-url", "db-url-next", "admin-db-url", "admin-id":
 		// A positional migration command is not an address or an admin ID.
 		switch value {
@@ -45,6 +50,37 @@ func CheckValue(name, value string, known func(string) bool) error {
 	return nil
 }
 
+// ExecutionMode preserves the first explicit choice for a flag that
+// changes what runs. Both flag and pflag accept equivalent bool spellings.
+type ExecutionMode struct {
+	flag.Value
+	seen, choice bool
+}
+
+func (*ExecutionMode) IsBoolFlag() bool { return true }
+func (*ExecutionMode) Type() string     { return "bool" }
+
+func (m *ExecutionMode) String() string {
+	if m.Value == nil {
+		return "false"
+	}
+	return m.Value.String()
+}
+
+func (m *ExecutionMode) Set(value string) error {
+	b, err := strconv.ParseBool(value)
+	if err != nil || m.seen && m.choice != b {
+		return ErrInvalidInput
+	}
+	if m.Value != nil {
+		if err := m.Value.Set(value); err != nil {
+			return err
+		}
+	}
+	m.seen, m.choice = true, b
+	return nil
+}
+
 // ParseToolFlags validates the standard-library flags of migration tools.
 // Discard parser diagnostics, which may echo a supplied value. Help is
 // printed only on an explicit request.
@@ -54,6 +90,11 @@ func ParseToolFlags(fs *flag.FlagSet, args []string) error {
 		return name == "h" || name == "help" || fs.Lookup(name) != nil
 	}
 	fs.VisitAll(func(f *flag.Flag) {
+		switch f.Name {
+		case "check", "no-migrate", "skip-drop", "with-rand-data":
+			f.Value = &ExecutionMode{Value: f.Value}
+			return
+		}
 		if getter, ok := f.Value.(flag.Getter); ok {
 			if _, ok := getter.Get().(string); ok {
 				f.Value = toolString{Value: f.Value, check: func(value string) error {

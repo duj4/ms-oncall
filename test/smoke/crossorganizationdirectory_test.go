@@ -425,8 +425,7 @@ func TestCrossOrganizationDirectoryMigration(t *testing.T) {
 	checkCrossOrganizationDirectoryMigration(t, "")
 }
 
-// The historical tail-count assertion is tracked separately. This branch
-// reaches the original data checks at their exact schema boundary.
+// Exercise the same data checks at the feature boundary and at the tail.
 func TestForwardCrossOrganizationDirectoryMigration(t *testing.T) {
 	checkCrossOrganizationDirectoryMigration(t, migrate.Names()[315])
 }
@@ -452,16 +451,23 @@ func checkCrossOrganizationDirectoryMigration(t *testing.T, target string) {
 	require.True(t, got, "late DDL failure must roll back the new settings table")
 	_, err = conn.Exec(ctx, "DROP TABLE on_call_directory_schedules")
 	require.NoError(t, err)
+	position := 316
+	if target == "" {
+		position = len(migrate.Names())
+	}
 	count, err = migrations.Up(ctx, target)
 	require.NoError(t, err)
-	require.Equal(t, 1, count)
+	require.Equal(t, position-315, count)
+	verifyMigrationPosition(t, migrations, position)
 	require.NoError(t, conn.QueryRow(ctx, "SELECT NOT enabled AND cardinality(allowed_work_domains)=0 AND revision=1 FROM on_call_directory_platform_settings").Scan(&got))
 	require.True(t, got)
 	requireMigrationRefusal(t, migrations, base)
-	count, err = migrations.Up(ctx, "")
+	verifyMigrationPosition(t, migrations, position)
+	count, err = migrations.ApplyAll(ctx)
 	require.NoError(t, err)
-	require.Equal(t, len(migrate.Names())-316, count)
+	require.Equal(t, len(migrate.Names())-position, count)
 	require.NoError(t, migrations.VerifyAll(ctx))
+	t.Logf("verified position=%d before and after lower refusal, applied remaining=%d", position, count)
 	schema, err := os.ReadFile("../../migrate/schema.sql")
 	require.NoError(t, err)
 	require.Equal(t, string(schema), string(canonicalSchemaThrough(t, conn, "")))

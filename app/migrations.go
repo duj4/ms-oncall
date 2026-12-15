@@ -23,15 +23,18 @@ import (
 // precedence or a subsequent assignment replaces the value.
 type migrationString struct {
 	pflag.Value
-	name string
 	root *cobra.Command
+	flag *pflag.Flag
 }
 
 func (s migrationString) Set(value string) error {
-	err := migratecli.CheckValue(s.name, value, func(option string) bool {
+	if s.flag.Name == "export-dir" && s.flag.Changed {
+		return migratecli.ErrInvalidInput
+	}
+	err := migratecli.CheckValue(s.flag.Name, value, func(option string) bool {
 		if strings.HasPrefix(option, "--") {
 			name := strings.TrimPrefix(option, "--")
-			return name == "help" || s.root.Flags().Lookup(name) != nil || s.root.PersistentFlags().Lookup(name) != nil
+			return name == "help" || name == "export-dir" || s.root.Flags().Lookup(name) != nil || s.root.PersistentFlags().Lookup(name) != nil
 		}
 		if len(option) != 2 {
 			return false
@@ -44,6 +47,13 @@ func (s migrationString) Set(value string) error {
 	return s.Value.Set(value)
 }
 
+func registerExportFlags(root, export *cobra.Command) {
+	export.Flags().String("export-dir", "migrations", "Destination dir for export. If it does not exist, it will be created.")
+	f := export.Flags().Lookup("export-dir")
+	f.Value = migrationString{f.Value, root, f}
+	export.SetFlagErrorFunc(func(*cobra.Command, error) error { return migratecli.ErrInvalidInput })
+}
+
 func registerMigrationFlags(root, sub *cobra.Command) {
 	sub.Flags().StringArray("up", nil, "Single forward target (default latest).")
 	// Let migrationTarget reject extra words without Cobra echoing them.
@@ -52,7 +62,11 @@ func registerMigrationFlags(root, sub *cobra.Command) {
 		fs.VisitAll(func(f *pflag.Flag) {
 			switch f.Value.Type() {
 			case "string", "stringSlice":
-				f.Value = migrationString{f.Value, f.Name, root}
+				f.Value = migrationString{f.Value, root, f}
+			case "bool":
+				if f.Name == "api-only" {
+					f.Value = &migratecli.ExecutionMode{Value: f.Value}
+				}
 			}
 		})
 	}
@@ -67,13 +81,21 @@ func registerMigrationFlags(root, sub *cobra.Command) {
 
 // JSON accepts duplicate keys, including escaped spellings. Its decoder
 // calls UnmarshalJSON for every occurrence before the map loses that fact.
-type configUpSeen bool
+type configCount int
 
-func (seen *configUpSeen) UnmarshalJSON([]byte) error {
-	if *seen {
-		return migratecli.ErrInvalidInput
+func (seen *configCount) UnmarshalJSON([]byte) error {
+	*seen++
+	return nil
+}
+
+type configModes []string
+
+func (m *configModes) UnmarshalJSON(raw []byte) error {
+	var value any
+	if err := json.Unmarshal(raw, &value); err != nil {
+		return err
 	}
-	*seen = true
+	*m = append(*m, fmt.Sprint(value))
 	return nil
 }
 
@@ -98,23 +120,49 @@ func migrationFile(input *migratecli.Input, path string) error {
 	if err != nil {
 		return migratecli.ErrInvalidInput
 	}
+	if format == "json" {
+		var fields struct {
+			Up        configCount
+			ExportDir configCount `json:"export-dir"`
+			APIOnly   configModes `json:"api-only"`
+		}
+		if json.Unmarshal(data, &fields) != nil || fields.Up > 1 || input.ExportDir != nil && fields.ExportDir > 1 {
+			return migratecli.ErrInvalidInput
+		}
+		if input.APIOnly != nil {
+			input.APIOnly = append(input.APIOnly, fields.APIOnly...)
+		}
+	}
 	for key, value := range values {
 		name, _, nested := strings.Cut(strings.ToLower(key), ".")
 		switch name {
 		case "down":
 			return migratecli.ErrInvalidInput
+		case "api-only":
+			if input.APIOnly == nil {
+				continue
+			}
+			if nested {
+				return migratecli.ErrInvalidInput
+			}
+			if format != "json" {
+				input.APIOnly = append(input.APIOnly, fmt.Sprint(value))
+			}
+		case "export-dir":
+			if input.ExportDir == nil {
+				continue
+			}
+			dir, ok := value.(string)
+			if !ok || nested {
+				return migratecli.ErrInvalidInput
+			}
+			input.ExportDir = append(input.ExportDir, dir)
 		case "up":
 			target, ok := value.(string)
 			if !ok || nested {
 				return migratecli.ErrInvalidInput
 			}
-			switch format {
-			case "json":
-				var fields struct{ Up configUpSeen }
-				if json.Unmarshal(data, &fields) != nil {
-					return migratecli.ErrInvalidInput
-				}
-			case "env", "dotenv":
+			if format == "env" || format == "dotenv" {
 				if err := migratecli.CheckUniqueEnvKey(data, key, decode); err != nil {
 					return err
 				}
@@ -135,6 +183,16 @@ func migrationTarget(cfg *viper.Viper, cmd *cobra.Command, args []string, automa
 			return "", migratecli.ErrInvalidInput
 		}
 		input.Up = values.GetSlice()
+	} else if dir := cmd.Flags().Lookup("export-dir"); dir != nil {
+		input.ExportDir = []string{}
+		if dir.Changed {
+			input.ExportDir = append(input.ExportDir, dir.Value.String())
+		}
+	} else {
+		input.APIOnly = []string{}
+		if mode := cmd.Flags().Lookup("api-only"); mode != nil && mode.Changed {
+			input.APIOnly = append(input.APIOnly, mode.Value.String())
+		}
 	}
 	if len(args) != 0 {
 		return "", migratecli.ErrInvalidInput
@@ -146,6 +204,9 @@ func migrationTarget(cfg *viper.Viper, cmd *cobra.Command, args []string, automa
 		if err := migrationFile(&input, path); err != nil {
 			return "", err
 		}
+	}
+	if input.ExportDir != nil {
+		input.ResolvedExportDir = cfg.GetString("export-dir")
 	}
 	target, err := input.Target()
 	if err == nil && automatic && target != "" {

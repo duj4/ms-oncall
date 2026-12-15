@@ -33,6 +33,22 @@ func TestResetFlags(t *testing.T) {
 	require.Equal(t, "x--down=example", opts.dbURL)
 }
 
+func TestResetModes(t *testing.T) {
+	t.Chdir(t.TempDir())
+	for _, mode := range []string{"check", "no-migrate", "skip-drop", "with-rand-data"} {
+		for _, args := range [][]string{{"-" + mode, "--" + mode + "=false"}, {"--" + mode + "=0", "-" + mode + "=t"}} {
+			_, err := parseOptions(args)
+			require.ErrorIs(t, err, migratecli.ErrInvalidInput)
+		}
+		_, err := parseOptions([]string{"-" + mode, "--" + mode + "=1"})
+		require.NoError(t, err)
+		opts, err := parseOptions([]string{"-" + mode + "=false", "--" + mode + "=0", "init"})
+		require.NoError(t, err)
+		require.Equal(t, "init", opts.target)
+		require.False(t, opts.skipMigrate || opts.skipDrop || opts.check || opts.genData)
+	}
+}
+
 func TestResetPositionalTarget(t *testing.T) {
 	t.Chdir(t.TempDir())
 	const admin = "00000000-0000-0000-0000-000000000001"

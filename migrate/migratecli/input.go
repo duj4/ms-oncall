@@ -18,6 +18,12 @@ var ErrInvalidInput = errors.New("invalid or conflicting migration arguments")
 // Input preserves presence and multiplicity, including empty values.
 type Input struct {
 	Up []string
+	// A non-nil slice selects the sources relevant to this command, even
+	// when no value was set on its command line or in its config file.
+	APIOnly   []string
+	ExportDir []string
+	// ResolvedExportDir is the destination the exporter will actually use.
+	ResolvedExportDir string
 }
 
 // CheckUniqueEnvKey checks a key present in a parsed environment file.
@@ -58,6 +64,74 @@ func CheckUniqueEnvKey[T any](data []byte, key string, parse func([]byte) (map[s
 	return nil
 }
 
+// Check every assignment with the same expansion rules as autoload.
+// For a repeated key, tag just one occurrence per parse so all earlier
+// assignments (including references to the key itself) are still visible.
+func checkAPIOnly(data []byte, values map[string]string, choices []string) error {
+	const key = "GOALERT_API_ONLY"
+	if env, ok := os.LookupEnv(key); ok {
+		choices = append(choices, env)
+	}
+	if value, ok := values[key]; ok {
+		choices = append(choices, value)
+		if CheckUniqueEnvKey(data, key, godotenv.UnmarshalBytes) != nil {
+			tag := key + "_"
+			for bytes.Contains(data, []byte(tag)) {
+				tag += "_"
+			}
+			for offset := 0; ; {
+				at := bytes.Index(data[offset:], []byte(key))
+				if at < 0 {
+					break
+				}
+				at += offset
+				offset = at + len(key)
+				marked := append(bytes.Clone(data[:at]), tag...)
+				parsed, err := godotenv.UnmarshalBytes(append(marked, data[offset:]...))
+				if err != nil {
+					return ErrInvalidInput
+				}
+				if choice, ok := parsed[tag]; ok {
+					choices = append(choices, choice)
+				}
+			}
+		}
+	}
+	var mode ExecutionMode
+	for _, choice := range choices {
+		if err := mode.Set(choice); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// Treat an identical autoloaded value as one source. An explicit
+// destination may neither be omitted by Viper nor silently overridden.
+func (in Input) checkExportDir(data []byte, values map[string]string) error {
+	const key = "GOALERT_EXPORT_DIR"
+	dirs := in.ExportDir
+	dir, present := os.LookupEnv(key)
+	if value, ok := values[key]; ok {
+		if err := CheckUniqueEnvKey(data, key, godotenv.UnmarshalBytes); err != nil {
+			return err
+		}
+		if present && dir != value {
+			return ErrInvalidInput
+		}
+		dir, present = value, true
+	}
+	if present {
+		dirs = append(dirs, dir)
+	}
+	// Autoload can silently lose a value that Setenv cannot represent.
+	// Never let that turn an explicit destination into the default.
+	if len(dirs) > 1 || len(dirs) == 1 && dirs[0] != in.ResolvedExportDir {
+		return ErrInvalidInput
+	}
+	return CheckValue("export-dir", in.ResolvedExportDir, func(string) bool { return false })
+}
+
 // Target reads the same working-directory file as the application, even
 // when an inherited variable would mask that file's value during autoload.
 func (in Input) Target() (string, error) {
@@ -73,8 +147,29 @@ func (in Input) Target() (string, error) {
 	if err != nil {
 		return "", ErrInvalidInput
 	}
-	if _, ok := values["GOALERT_DOWN"]; ok {
-		return "", ErrInvalidInput
+	// At EOF godotenv can return a bare declaration as a value with
+	// an empty key. Load silently loses it when setting the environment.
+	// Check the actual parsed keys so quoted text is never scanned as input.
+	for key := range values {
+		if key == "" {
+			return "", ErrInvalidInput
+		}
+		for _, part := range strings.Fields(key) {
+			if part == "GOALERT_DOWN" || key != part && (part == "GOALERT_UP" ||
+				in.APIOnly != nil && part == "GOALERT_API_ONLY" || in.ExportDir != nil && part == "GOALERT_EXPORT_DIR") {
+				return "", ErrInvalidInput
+			}
+		}
+	}
+	if in.APIOnly != nil {
+		if err := checkAPIOnly(data, values, in.APIOnly); err != nil {
+			return "", err
+		}
+	}
+	if in.ExportDir != nil {
+		if err := in.checkExportDir(data, values); err != nil {
+			return "", err
+		}
 	}
 	if value, present := values["GOALERT_UP"]; present {
 		if err := CheckUniqueEnvKey(data, "GOALERT_UP", godotenv.UnmarshalBytes); err != nil {
@@ -104,7 +199,8 @@ func (in Input) Target() (string, error) {
 // CheckAutomatic is for commands that always migrate to the tail. A target
 // from another source must not be silently ignored.
 func CheckAutomatic() error {
-	target, err := (Input{}).Target()
+	// The same preflight runs before automatic tasks can start the app.
+	target, err := (Input{APIOnly: []string{}}).Target()
 	if err != nil {
 		return err
 	}

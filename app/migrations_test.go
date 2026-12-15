@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"os"
+	"strings"
 	"testing"
 
 	"github.com/jackc/pgx/v5"
@@ -84,6 +85,12 @@ func TestMigrationSources(t *testing.T) {
 		name, file, data, target string
 		invalid                  bool
 	}{
+		{"bare-up", ".env", "GOALERT_UP", "", true},
+		{"bare-down", ".env", "export GOALERT_DOWN", "", true},
+		{"masked-bare", ".env", "GOALERT_UP=init\r\nGOALERT_DOWN", "", true},
+		{"missing-assignment", ".env", "GOALERT_UP unknown", "", true},
+		{"missing-delimiter", ".env", "GOALERT_DOWN other=value", "", true},
+		{"valid-bare-text", ".env", "NOTE='a\nGOALERT_DOWN'\r\n# GOALERT_UP", "", false},
 		{"same-line-empty", ".env", "GOALERT_UP='' GOALERT_UP=init", "", true},
 		{"same-line-unknown", ".env", "GOALERT_UP=\"unknown\"GOALERT_UP=init", "", true},
 		{"vertical-space", ".env", "GOALERT_UP=unknown\n\vGOALERT_UP=init", "", true},
@@ -101,6 +108,8 @@ func TestMigrationSources(t *testing.T) {
 		{"dotted", "config.yaml", "Up.bad: init", "", true},
 		{"toml", "config.toml", "UP='init'\nup='init'", "", true},
 		{"toml-valid", "config.toml", "UP='init'\ntext='down'", "init", false},
+		{"viper-up-eof", "config.env", "UP", "", true},
+		{"viper-down-eof", "config.env", "DOWN", "", true},
 		{"viper-dotenv", "config.env", "UP=\nUP=init", "", true},
 		{"viper-literal", "config.env", "TEXT='down UP='\nUP=init", "init", false},
 	} {
@@ -149,6 +158,153 @@ func TestMigrationOptions(t *testing.T) {
 		registerMigrationFlags(root, sub)
 		err := sub.ParseFlags([]string{"--down=" + name})
 		require.ErrorContains(t, err, "unknown flag: --down")
+	}
+}
+
+func TestMigrationExecutionSources(t *testing.T) {
+	for _, tc := range []struct {
+		name, dot, config   string
+		env                 []string
+		args                []string
+		export, bad, verify bool
+		wantDir             string
+	}{
+		{name: "first-true", dot: "GOALERT_API_ONLY=true\nGOALERT_API_ONLY=false", bad: true},
+		{name: "last-true", dot: "GOALERT_API_ONLY=false\r\nGOALERT_API_ONLY=true", bad: true},
+		{name: "middle", dot: "GOALERT_API_ONLY=1\nGOALERT_API_ONLY=0\nGOALERT_API_ONLY=T", bad: true},
+		{name: "same-line", dot: "GOALERT_API_ONLY='invalid' GOALERT_API_ONLY=false", bad: true},
+		{name: "empty", env: []string{"GOALERT_API_ONLY", ""}, bad: true},
+		{name: "inherited", dot: "GOALERT_API_ONLY=true", env: []string{"GOALERT_API_ONLY", "false"}, bad: true},
+		{name: "flag", dot: "GOALERT_API_ONLY=true", args: []string{"--api-only=false"}, bad: true},
+		{name: "source-ref", dot: "V=0\nGOALERT_API_ONLY=$V\nGOALERT_API_ONLY=$GOALERT_API_ONLY", args: []string{"--api-only=false"}},
+		{name: "equivalent", dot: "GOALERT_API_ONLY='1'\nGOALERT_API_ONLY=true", args: []string{"--api-only"}, verify: true},
+		{name: "literal", dot: "NOTE='down\nGOALERT_API_ONLY=0'\nGOALERT_API_ONLY=T", verify: true},
+		{name: "config", config: `{"api-only":true,"API-ONLY":0}`, bad: true},
+		{name: "config-equivalent", config: `{"api-only":true,"api-only":"1"}`, verify: true},
+		{name: "config-flag", config: `{"api-only":true}`, args: []string{"--api-only=0"}, bad: true},
+		{name: "export-default", export: true, wantDir: "migrations"},
+		{name: "export-ref", export: true, dot: "D=ordinary-down\nGOALERT_EXPORT_DIR=$D", wantDir: "ordinary-down"},
+		{name: "export-empty", export: true, dot: "GOALERT_EXPORT_DIR=", bad: true},
+		{name: "export-config-nul", export: true, config: "{\"export-dir\":\"copy\\u0000dir\"}", bad: true},
+		{name: "export-masked", export: true, dot: "GOALERT_EXPORT_DIR=one\nGOALERT_EXPORT_DIR=two", bad: true},
+		{name: "export-cli", export: true, env: []string{"GOALERT_EXPORT_DIR", "first"}, args: []string{"--export-dir=copy"}, bad: true},
+		{name: "export-config", export: true, config: `{"export-dir":"","export-dir":"copy"}`, bad: true},
+		{name: "export-path", export: true, config: `{"export-dir":"copy-down"}`, wantDir: "copy-down"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Chdir(t.TempDir())
+			cmd := new(cobra.Command)
+			if tc.export {
+				registerExportFlags(new(cobra.Command), cmd)
+			} else {
+				cmd.Flags().Bool("api-only", false, "")
+				registerMigrationFlags(cmd, new(cobra.Command))
+			}
+			cfg := viper.New()
+			require.NoError(t, cfg.BindPFlags(cmd.Flags()))
+			cfg.SetEnvPrefix("GOALERT")
+			cfg.SetEnvKeyReplacer(strings.NewReplacer("-", "_"))
+			cfg.AutomaticEnv()
+			if tc.config != "" {
+				require.NoError(t, os.WriteFile("config.json", []byte(tc.config), 0600))
+				cfg.SetConfigFile("config.json")
+			}
+			if tc.dot != "" {
+				require.NoError(t, os.WriteFile(".env", []byte(tc.dot), 0600))
+				values, err := godotenv.Read()
+				require.NoError(t, err)
+				for _, name := range []string{"GOALERT_API_ONLY", "GOALERT_EXPORT_DIR"} {
+					if value, ok := values[name]; ok {
+						t.Setenv(name, value)
+					}
+				}
+			}
+			if tc.env != nil {
+				t.Setenv(tc.env[0], tc.env[1])
+			}
+			require.NoError(t, cmd.ParseFlags(tc.args))
+			_, err := migrationTarget(cfg, cmd, nil, true)
+			if tc.bad {
+				require.ErrorIs(t, err, migratecli.ErrInvalidInput)
+				return
+			}
+			require.NoError(t, err)
+			if tc.export {
+				require.Equal(t, tc.wantDir, cfg.GetString("export-dir"))
+			} else {
+				require.Equal(t, tc.verify, cfg.GetBool("api-only"))
+			}
+		})
+	}
+}
+
+func TestExportDirectoryResolution(t *testing.T) {
+	for _, tc := range []struct{ name, file string }{
+		{"nul", "GOALERT_EXPORT_DIR=copy\x00"},
+		{"quoted", "GOALERT_EXPORT_DIR=\"a\x00b\""},
+		{"reference", "DIR=copy\x00\nGOALERT_EXPORT_DIR=$DIR"},
+		{"different-resolution", "GOALERT_EXPORT_DIR=copy"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Chdir(t.TempDir())
+			require.NoError(t, os.WriteFile(".env", []byte(tc.file), 0600))
+			// Restore the environment even if a future loader accepts the value.
+			for _, key := range []string{"GOALERT_EXPORT_DIR", "DIR"} {
+				t.Setenv(key, "")
+				require.NoError(t, os.Unsetenv(key))
+			}
+			require.NoError(t, godotenv.Load())
+			cmd := new(cobra.Command)
+			registerExportFlags(new(cobra.Command), cmd)
+			cfg := viper.New()
+			require.NoError(t, cfg.BindPFlags(cmd.Flags()))
+			cfg.SetEnvPrefix("GOALERT")
+			cfg.SetEnvKeyReplacer(strings.NewReplacer("-", "_"))
+			cfg.AutomaticEnv()
+			if tc.name == "different-resolution" {
+				cfg.Set("export-dir", "other")
+			}
+			_, err := migrationTarget(cfg, cmd, nil, true)
+			require.ErrorIs(t, err, migratecli.ErrInvalidInput)
+		})
+	}
+}
+
+func TestExportFlags(t *testing.T) {
+	t.Chdir(t.TempDir())
+	for _, tc := range []struct {
+		args []string
+		want string
+	}{
+		{nil, "migrations"},
+		{[]string{"--export-dir", "ordinary-down-copy"}, "ordinary-down-copy"},
+		{[]string{"--export-dir=down"}, "down"},
+		{[]string{"--export-dir"}, ""},
+		{[]string{"--export-dir="}, ""},
+		{[]string{"--export-dir", "--down"}, ""},
+		{[]string{"--export-dir", "--down=init", "--export-dir", "copy"}, ""},
+		{[]string{"--export-dir", "copy", "--export-dir=other"}, ""},
+		{[]string{"--export-dir", "--export-dir=copy"}, ""},
+		{[]string{"--export-dir", "--", "extra"}, ""},
+		{[]string{"--export-dir", "copy", "--", "--down=init"}, ""},
+		{[]string{"--export-dir", "copy", "extra"}, ""},
+	} {
+		root, cmd := new(cobra.Command), new(cobra.Command)
+		registerExportFlags(root, cmd)
+		err := cmd.ParseFlags(tc.args)
+		if err == nil {
+			cfg := viper.New()
+			require.NoError(t, cfg.BindPFlags(cmd.Flags()))
+			_, err = migrationTarget(cfg, cmd, cmd.Flags().Args(), true)
+		}
+		if tc.want == "" {
+			require.Error(t, err)
+			continue
+		}
+		require.NoError(t, err)
+		dir, err := cmd.Flags().GetString("export-dir")
+		require.NoError(t, err)
+		require.Equal(t, tc.want, dir)
 	}
 }
 
@@ -208,6 +364,9 @@ func TestMigrationFlags(t *testing.T) {
 		want  string
 	}{
 		{"root", []string{"--api-only", "-l", "local", "--experimental", "one,two"}, nil, ""},
+		{"api-conflict", []string{"--api-only", "--api-only=false"}, invalid, ""},
+		{"api-reverse", []string{"--api-only=0", "--api-only"}, invalid, ""},
+		{"api-same", []string{"--api-only=0", "--api-only=false"}, nil, ""},
 		{"unsupported", []string{"migrate", "--down=opaque"}, invalid, ""},
 		{"unsupported-empty", []string{"migrate", "--down="}, invalid, ""},
 		{"unsupported-root", []string{"--down", "migrate"}, invalid, ""},

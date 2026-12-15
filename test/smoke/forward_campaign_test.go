@@ -19,6 +19,16 @@ import (
 	"github.com/target/goalert/test/smoke/migratetest"
 )
 
+func verifyMigrationPosition(t *testing.T, m migrate.Connector, position int) {
+	t.Helper()
+	err := m.VerifyAll(t.Context())
+	if position == len(migrate.Names()) {
+		require.NoError(t, err)
+	} else {
+		require.ErrorContains(t, err, "has not been applied")
+	}
+}
+
 func requireMigrationRefusal(t *testing.T, m migrate.Connector, target string) {
 	t.Helper()
 	ctx := t.Context()
@@ -181,6 +191,8 @@ func TestFullMigrationCampaign(t *testing.T) {
 	database := admission.NewDatabase(t, "migrate_campaign_")
 	migrations := migrate.Connector(database.Connect)
 	catalog := campaignCatalog(t)
+	transitions := campaignTransitions()
+	require.Len(t, transitions, len(catalog))
 	var times ledgerTimes
 	var users, contacts, rules, versions string
 	stable := func(t *testing.T, c *pgx.Conn, expected *string, query string) {
@@ -203,10 +215,15 @@ func TestFullMigrationCampaign(t *testing.T) {
 			if i == 280 {
 				campaignCheck(t, c, "SELECT NOT EXISTS(TABLE services) AND NOT EXISTS(TABLE schedules) AND NOT EXISTS(TABLE rotations) AND NOT EXISTS(TABLE escalation_policies)")
 			}
+			tr, ok := transitions[i+1]
+			require.True(t, ok)
+			tr.check(t, c, false)
 			n, err := migrations.Up(ctx, m.name)
 			require.NoError(t, err)
 			require.Equal(t, 1, n)
 			times = checkPrefix(t, c, catalog[:i+1], times)
+			tr.check(t, c, true)
+			t.Logf("transition %d invariant=%t checked before and after Up", i+1, tr.invariant)
 			if i+1 == 48 {
 				_, err = c.Exec(ctx, renderQuery(t, campaignUsers+campaignContacts))
 				require.NoError(t, err)
@@ -311,7 +328,9 @@ func checkBusinessPrefix(t *testing.T, c *pgx.Conn, pos int) {
 // Keep all historical roots on their own forward branch. They cannot enter
 // position 281, and must never be truncated to allow the campaign to pass.
 func TestForwardLegacyRoots(t *testing.T) {
-	db := pgtest.Require(t).NewDatabase(t, "legacy_roots_")
+	admission := pgtest.Require(t)
+	checkPhoneUpgrade(t, admission.NewDatabase(t, "phone_prefix_").Connect)
+	db := admission.NewDatabase(t, "legacy_roots_")
 	ctx := t.Context()
 	m := migrate.Connector(db.Connect)
 	c, err := db.Connect(ctx)
@@ -328,6 +347,32 @@ func TestForwardLegacyRoots(t *testing.T) {
 	_, err = c.Exec(ctx, renderQuery(t, migrateInitData))
 	require.NoError(t, err)
 	campaignCheck(t, c, "SELECT count(*)=6 FROM alerts a JOIN services s ON s.id=a.service_id")
+	exec := func(sql string) {
+		t.Helper()
+		_, err := c.Exec(ctx, sql)
+		require.NoError(t, err)
+	}
+	up(61)
+	campaignCheck(t, c, "SELECT NOT EXISTS(TABLE rotation_state) AND (SELECT count(*)=2 FROM rotation_participants)")
+	up(62)
+	campaignCheck(t, c, `SELECT count(*)=1 AND bool_and(p.position=0 AND s.position=p.position AND s.shift_start=r.start_time)
+		FROM rotation_state s JOIN rotation_participants p ON p.id=s.rotation_participant_id AND p.rotation_id=s.rotation_id
+		JOIN rotations r ON r.id=s.rotation_id`)
+	up(82)
+	exec("INSERT INTO process_alerts(alert_id,client_id,deadline) SELECT min(id),gen_random_uuid(),now()+interval '1 day' FROM alerts")
+	up(83)
+	exec("UPDATE process_alerts SET deadline=now()-interval '1 day'")
+	campaignCheck(t, c, "SELECT count(*)=1 AND bool_and(deadline < now()) FROM process_alerts")
+	up(84)
+	campaignCheck(t, c, "SELECT NOT EXISTS(TABLE process_alerts)")
+	up(131)
+	campaignCheck(t, c, "SELECT NOT EXISTS(TABLE ep_step_on_call_users) AND EXISTS(SELECT FROM escalation_policy_actions WHERE user_id IS NOT NULL)")
+	up(132)
+	campaignCheck(t, c, `SELECT count(*)=1 AND bool_and(o.start_time IS NOT NULL AND o.end_time IS NULL)
+		FROM escalation_policy_actions a JOIN ep_step_on_call_users o ON a.escalation_policy_step_id=o.ep_step_id AND a.user_id=o.user_id`)
+	campaignCheck(t, c, `SELECT NOT EXISTS(SELECT FROM escalation_policy_state s JOIN escalation_policy_steps p ON p.id=s.escalation_policy_step_id
+		WHERE s.next_escalation IS DISTINCT FROM s.last_escalation + p.delay * interval '1 minute')`)
+	t.Log("nonempty transitions 62, 84, 132 verified")
 	up(247)
 	_, err = c.Exec(ctx, renderQuery(t, duplicateChannels))
 	require.NoError(t, err)
@@ -360,4 +405,26 @@ func TestForwardLegacyRoots(t *testing.T) {
 	require.ErrorAs(t, err, &pg)
 	require.Equal(t, "23502", pg.Code)
 	state.RequireEqual(t, migratetest.Capture(t, ctx, c))
+}
+
+func checkPhoneUpgrade(t *testing.T, m migrate.Connector) {
+	ctx := t.Context()
+	c, err := m(ctx)
+	require.NoError(t, err)
+	defer c.Close(ctx)
+	n, err := m.Up(ctx, migrate.Names()[19])
+	require.NoError(t, err)
+	require.Equal(t, 20, n)
+	_, err = c.Exec(ctx, `INSERT INTO users(id,name,email,role) VALUES(gen_random_uuid(),'phone fixture','','user');
+		INSERT INTO user_contact_methods(id,user_id,name,type,value)
+		SELECT gen_random_uuid(),id,k,k::enum_user_contact_method_type,v FROM users CROSS JOIN
+		(VALUES ('SMS','15550100001'),('VOICE','+15550100002'),('EMAIL','example')) sample(k,v)`)
+	require.NoError(t, err)
+	campaignCheck(t, c, "SELECT count(*)=3 AND bool_or(type='SMS' AND value='15550100001') FROM user_contact_methods")
+	n, err = m.Up(ctx, migrate.Names()[20])
+	require.NoError(t, err)
+	require.Equal(t, 1, n)
+	campaignCheck(t, c, `SELECT count(*)=3 AND bool_and(value=CASE type WHEN 'SMS' THEN '+15550100001' WHEN 'VOICE' THEN '+15550100002' ELSE 'example' END)
+		FROM user_contact_methods JOIN users ON users.id=user_id`)
+	t.Log("nonempty transition 21 verified")
 }

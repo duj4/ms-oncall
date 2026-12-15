@@ -514,12 +514,10 @@ Migration: %s (#%d)
 				l.EnableDebug()
 			}
 
-			err := viper.ReadInConfig()
-			// ignore file not found error
-			if err != nil && !isCfgNotFound(err) {
-				return errors.Wrap(err, "read config")
+			// Static export accepts no migration intent or positional words.
+			if _, err := migrationTarget(viper.GetViper(), cmd, args, true); err != nil {
+				return err
 			}
-
 			return migrate.DumpMigrations(viper.GetString("export-dir"))
 		},
 	}
@@ -943,7 +941,7 @@ func init() {
 	RootCmd.Flags().Bool("enable-secure-headers", false, "Enable secure headers (X-Frame-Options, X-Content-Type-Options, X-XSS-Protection, Content-Security-Policy).")
 
 	registerMigrationFlags(RootCmd, migrateCmd)
-	exportCmd.Flags().String("export-dir", "migrations", "Destination dir for export. If it does not exist, it will be created.")
+	registerExportFlags(RootCmd, exportCmd)
 
 	addUserCmd.Flags().String("user-id", "", "If specified, the auth entry will be created for an existing user ID. Default is to create a new user.")
 	addUserCmd.Flags().String("pass", "", "Specify new users password (if blank, prompt will be given).")
