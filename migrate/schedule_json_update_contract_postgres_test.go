@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"strings"
 	"testing"
 	"time"
 
@@ -14,31 +15,96 @@ import (
 	audit "github.com/target/goalert/schedule/jsonupdateaudit"
 )
 
+// Have PostgreSQL normalize just the published table definitions on a
+// transaction-local copy. No expectations come from the migrated catalog.
+func scheduleDeleteConstraints(t *testing.T, db *sql.DB, position int) {
+	t.Helper()
+	ctx := t.Context()
+	tx := userPhaseATx(t, ctx, db)
+	const table = "schedule_rotation_delete_audit_events"
+	ddl := func(file, marker, stmt string) {
+		t.Helper()
+		raw, err := migrationFS.ReadFile("migrations/" + file)
+		require.NoError(t, err)
+		up, _, ok := strings.Cut(string(raw), "-- +migrate Down")
+		require.True(t, ok)
+		_, rest, ok := strings.Cut(up, marker+table)
+		require.True(t, ok)
+		body, _, ok := strings.Cut(rest, ";")
+		require.True(t, ok)
+		_, err = tx.ExecContext(ctx, stmt+" pg_temp."+table+body)
+		require.NoError(t, err)
+	}
+	ddl("20261112095242-schedule-rotation-delete-audit.sql", "CREATE TABLE ", "CREATE TEMP TABLE")
+	ddl("20261115004448-schedule-target-update-delete-audit-v2.sql", "ALTER TABLE ", "ALTER TABLE")
+	definitions := func(schema string) map[string]string {
+		t.Helper()
+		var raw []byte
+		require.NoError(t, tx.QueryRowContext(ctx, `SELECT jsonb_object_agg(conname,pg_get_constraintdef(oid))
+   FROM pg_constraint WHERE conrelid=$1::regclass`, schema+"."+table).Scan(&raw))
+		var result map[string]string
+		require.NoError(t, json.Unmarshal(raw, &result))
+		return result
+	}
+	want := definitions("pg_temp")
+	// The original inventory includes the primary key alongside 22 CHECKs.
+	require.Len(t, want, 23)
+	require.Equal(t, "PRIMARY KEY (event_id)", want[table+"_pkey"])
+	if position >= 314 {
+		ddl("20261206154550-personal-graphql-api-key.sql", "ALTER TABLE public.", "ALTER TABLE")
+		updated := definitions("pg_temp")
+		for _, suffix := range []string{"actor_kind_check", "check5", "check6"} {
+			key := table + "_" + suffix
+			require.NotEqual(t, want[key], updated[key])
+			want[key] = updated[key]
+		}
+		const added = "schedule_rotation_delete_personal_key_actor"
+		require.Contains(t, updated[added], "represented_human_id")
+		want[added] = updated[added]
+		require.Len(t, want, 24)
+	}
+	require.Equal(t, want, definitions("public"))
+	// Preserve the original relation family check, including unvalidated
+	// constraints and any unexpected sibling table.
+	var count int
+	require.NoError(t, tx.QueryRowContext(ctx, `SELECT count(*) FROM pg_constraint c JOIN pg_class r ON r.oid=c.conrelid
+  WHERE r.relnamespace='public'::regnamespace AND r.relname LIKE 'schedule_rotation_delete_audit%'`).Scan(&count))
+	require.Equal(t, len(want), count)
+	require.NoError(t, tx.Rollback())
+	t.Logf("%d: verified %d Schedule/Rotation CHECK definitions and event primary key", position, len(want)-1)
+}
+
 func TestPostgresScheduleJSONMigration308AndRawConstraints(t *testing.T) {
 	ctx, uri, db := boundedAuditDB(t, 307)
-	var version, oldBefore, oldAfter string
+	var version string
 	require.NoError(t, db.QueryRowContext(ctx, `SHOW server_version`).Scan(&version))
 	require.Equal(t, "17.11", version)
-	const old = `SELECT coalesce(jsonb_agg(jsonb_build_array(c.conrelid::regclass::text,c.conname,pg_get_constraintdef(c.oid)) ORDER BY c.conrelid::regclass::text,c.conname),'[]')::text FROM pg_constraint c JOIN pg_class t ON t.oid=c.conrelid WHERE t.relname LIKE 'schedule_rotation_delete_audit%'`
-	require.NoError(t, db.QueryRowContext(ctx, old).Scan(&oldBefore))
-	n, err := Connector(uri.Connect).Up(ctx, "")
-	require.NoError(t, err)
-	require.Equal(t, len(Names())-307, n)
-	require.NoError(t, db.QueryRowContext(ctx, old).Scan(&oldAfter))
-	require.Equal(t, oldBefore, oldAfter)
-	require.NoError(t, Connector(uri.Connect).VerifyAll(ctx))
-	require.NoError(t, Connector(uri.Connect).VerifyIsLatest(ctx))
+	c := forwardObserver(t, Connector(uri.Connect))
+	checkForward(t, c, `SELECT to_regclass('schedule_json_update_audit_events') IS NULL`)
+	advanceAuditMigration(t, uri, 307, 307)
+	scheduleDeleteConstraints(t, db, 307)
+	advanceAuditMigration(t, uri, 307, 308)
+	scheduleDeleteConstraints(t, db, 308)
 	b := []audit.Coverage{{Kind: "temporary", Start: "0", End: "100"}}
 	a := []audit.Coverage{{Kind: "temporary", Start: "0", End: "30"}, {Kind: "temporary", Start: "70", End: "100"}}
 	effects, err := audit.Diff(b, a)
 	require.NoError(t, err)
+	require.Equal(t, []audit.Effect{{Coverage: audit.Coverage{Kind: "temporary", Start: "30", End: "70"}, Change: "coverage_removed", Source: "EXPLICIT"}}, effects)
 	e := audit.Event{Version: 1, EventID: uuid.New(), RequestID: uuid.New(), AttemptID: uuid.New(), ActorKind: "internal_system", AuthoritySource: "trusted_internal_system", AuthorityRole: "internal_system", OrganizationRole: "unknown", ScheduleID: uuid.New(), OrganizationID: uuid.New(), EnvelopeID: 1, Operation: audit.Clear, Mode: "clear", OccurredAt: time.Now(), Before: b, After: a, Effects: effects}
 	tx := userPhaseATx(t, ctx, db)
 	require.NoError(t, audit.Append(ctx, tx, e))
 	require.NoError(t, audit.Append(ctx, tx, e))
 	require.NoError(t, tx.Commit())
 	require.Equal(t, 1, enforcementCount(t, ctx, db, `SELECT count(*) FROM schedule_json_update_audit_events`))
-	for name, patch := range map[string]map[string]any{
+	const table = "schedule_json_update_audit_events"
+	checkForward(t, c, `SELECT schema_version=1 AND request_id=$2 AND attempt_id=$3 AND root_type='schedule'
+  AND operation='clearTemporarySchedules' AND update_mode='clear' AND schedule_id=$4 AND organization_id=$5
+  AND envelope_id=1 AND occurred_at=$6 AND actor_kind='internal_system' AND actor_id IS NULL AND home_organization_id IS NULL
+  AND authority_source='trusted_internal_system' AND authority_role='internal_system' AND organization_role='unknown'
+  AND before_coverage=$7::jsonb AND after_coverage=$8::jsonb AND effects=$9::jsonb AND effect_count=1
+  FROM schedule_json_update_audit_events WHERE event_id=$1`, e.EventID, e.RequestID, e.AttemptID, e.ScheduleID, e.OrganizationID, e.OccurredAt.UTC().Truncate(time.Microsecond), b, a, effects)
+	want := readAudit314(t, c, table, true, true)
+	cases := map[string]map[string]any{
 		"version": {"schema_version": 2}, "root_delete": {"operation": "schedule.delete"}, "root": {"root_type": "user"}, "mode": {"update_mode": "set"},
 		"actor": {"actor_kind": "human"}, "missing_actor": {"actor_id": uuid.NewString()}, "zero_identity": {"schedule_id": uuid.Nil.String()}, "empty_envelope": {"envelope_id": 0},
 		"null_before": {"before_coverage": nil}, "wrong_shape": {"before_coverage": map[string]any{}}, "null_after": {"after_coverage": nil},
@@ -51,24 +117,81 @@ func TestPostgresScheduleJSONMigration308AndRawConstraints(t *testing.T) {
 		"incomplete_projection":   {"after_coverage": []map[string]any{{"kind": "temporary", "start_ns": "0", "end_ns": "30"}}},
 		"unknown_field":           {"after_coverage": []map[string]any{{"kind": "temporary", "user_id": "", "start_ns": "0", "end_ns": "30", "secret": "synthetic-forbidden-field"}}},
 		"shift_without_temporary": {"after_coverage": []audit.Coverage{{Kind: "fixed_shift", UserID: uuid.NewString(), Start: "0", End: "30"}}},
-	} {
-		t.Run(name, func(t *testing.T) {
-			patch["event_id"] = uuid.NewString()
-			patch["attempt_id"] = uuid.NewString()
-			raw, err := json.Marshal(patch)
-			require.NoError(t, err)
-			tx := userPhaseATx(t, ctx, db)
-			_, err = tx.ExecContext(ctx, `INSERT INTO schedule_json_update_audit_events SELECT (jsonb_populate_record(NULL::schedule_json_update_audit_events,to_jsonb(a)||$2::jsonb)).* FROM schedule_json_update_audit_events a WHERE event_id=$1`, e.EventID, raw)
-			require.Error(t, err, "raw INSERT must be rejected independently of Go validation")
-			require.NoError(t, tx.Rollback())
-		})
 	}
+	const insertRaw = `INSERT INTO schedule_json_update_audit_events
+   SELECT (jsonb_populate_record(NULL::schedule_json_update_audit_events,to_jsonb(a)||$2::jsonb)).*
+   FROM schedule_json_update_audit_events a WHERE event_id=$1`
+	reject := func(t *testing.T, name string, before314 bool) {
+		t.Helper()
+		patch := cases[name]
+		tx := userPhaseATx(t, ctx, db)
+		// Prove that the same insert succeeds with only fresh identifiers,
+		// and that even this first write disappears on rollback.
+		control, err := json.Marshal(map[string]any{"event_id": uuid.NewString(), "attempt_id": uuid.NewString()})
+		require.NoError(t, err)
+		result, err := tx.ExecContext(ctx, insertRaw, e.EventID, control)
+		require.NoError(t, err)
+		n, err := result.RowsAffected()
+		require.NoError(t, err)
+		require.EqualValues(t, 1, n)
+		patch["event_id"] = uuid.NewString()
+		patch["attempt_id"] = uuid.NewString()
+		raw, err := json.Marshal(patch)
+		require.NoError(t, err)
+		_, err = tx.ExecContext(ctx, insertRaw, e.EventID, raw)
+		if name == "null_before" || name == "null_after" {
+			pg := requireSQLState(t, err, "23502")
+			require.Equal(t, table, pg.TableName)
+			require.Equal(t, strings.TrimPrefix(name, "null_")+"_coverage", pg.ColumnName)
+		} else {
+			suffix := map[string]string{
+				"version": "schema_version_check", "root_delete": "check", "root": "root_type_check", "mode": "check",
+				"actor": "check4", "missing_actor": "check4", "zero_identity": "schedule_id_check", "empty_envelope": "envelope_id_check",
+				"wrong_shape": "before_coverage_check", "invalid_range": "after_coverage_check", "outside_range": "after_coverage_check",
+				"missing_effect": "check1", "wrong_count": "check2", "duplicate_effect": "check1", "bad_source": "check1", "added_in_clear": "check3",
+				"incomplete_projection": "after_coverage_check", "unknown_field": "after_coverage_check", "shift_without_temporary": "after_coverage_check",
+			}[name]
+			pg := requireSQLState(t, err, "23514")
+			require.Equal(t, table, pg.TableName)
+			require.Equal(t, table+"_"+suffix, pg.ConstraintName, name)
+		}
+		require.NoError(t, tx.Rollback())
+		require.True(t, want.matches(readAudit314(t, c, table, before314, true)), name)
+		t.Logf("%s: valid control and rejected insert rolled back, original row unchanged", name)
+	}
+	for name := range cases {
+		t.Run(name, func(t *testing.T) { reject(t, name, true) })
+	}
+	checkConflict := func(before314 bool) {
+		t.Helper()
+		conflict := e
+		conflict.RequestID = uuid.New()
+		require.NoError(t, conflict.Validate())
+		tx := userPhaseATx(t, ctx, db)
+		require.ErrorIs(t, audit.Append(ctx, tx, conflict), audit.ErrInvalid)
+		require.NoError(t, tx.Rollback())
+		require.True(t, want.matches(readAudit314(t, c, table, before314, true)))
+	}
+	checkConflict(true)
+	advanceAuditMigration(t, uri, 308, 313)
+	scheduleDeleteConstraints(t, db, 313)
+	require.True(t, want.matches(readAudit314(t, c, table, true, true)))
+	advanceAuditMigration(t, uri, 313, 314)
+	scheduleDeleteConstraints(t, db, 314)
+	require.True(t, want.matches(readAudit314(t, c, table, false, true)))
+	advanceAuditMigration(t, uri, 314, len(Names()))
+	scheduleDeleteConstraints(t, db, len(Names()))
+	require.True(t, want.matches(readAudit314(t, c, table, false, true)))
 	tx = userPhaseATx(t, ctx, db)
-	conflict := e
-	conflict.RequestID = uuid.New()
-	require.Error(t, audit.Append(ctx, tx, conflict))
-	require.NoError(t, tx.Rollback())
-	require.Equal(t, 1, enforcementCount(t, ctx, db, `SELECT count(*) FROM schedule_json_update_audit_events`))
+	require.NoError(t, audit.Append(ctx, tx, e))
+	require.NoError(t, tx.Commit())
+	require.True(t, want.matches(readAudit314(t, c, table, false, true)))
+	checkConflict(false)
+	// Recheck the same cases at the tail without duplicating subtest names.
+	for name := range cases {
+		reject(t, name, false)
+	}
+	t.Log("exact replay, conflict rollback and coverage removal preserved through the tail")
 }
 
 func TestPostgresScheduleJSONUpdateVersionDrift(t *testing.T) {
