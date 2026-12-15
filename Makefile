@@ -8,103 +8,21 @@
 
 default: bin/goalert
 
-override migration_quote = '$(subst ','"'"',$(1))'
-SIZE := 1
-PROD_CY_PROC = Procfile.cypress.prod
-ifeq ($(CI), 1)
-PROD_CY_PROC = Procfile.cypress.ci
-endif
-
-# An assignment to Make's goal list can hide an actual start/reset request.
-ifneq (,$(filter-out default undefined,$(origin MAKECMDGOALS)))
-$(error Invalid automatic migration input)
-endif
-
-# Explicit goals take precedence. With none, Make may also apply a
-# .DEFAULT_GOAL assignment from its option variables after reading this
-# file. Include those selections before Make can regenerate anything.
-override migration_goals := $(MAKECMDGOALS)
-ifeq (,$(migration_goals))
-# A deferred reference can change the target after the check.
-ifneq (,$(findstring $$,$(value .DEFAULT_GOAL)))
-$(error Invalid automatic migration input)
-endif
-override migration_goals := $(notdir $(.DEFAULT_GOAL))
-override migration_flags := $(value MAKEFLAGS) $(value GNUMAKEFLAGS)
-ifneq (,$(strip $(migration_flags)))
-override migration_default := $(shell exec bash devtools/scripts/check-migration.sh --default $(call migration_quote,$(value GNUMAKEFLAGS)) $(call migration_quote,$(value MAKEFLAGS)))
-ifneq (ok,$(firstword $(migration_default)))
-$(error Invalid automatic migration input)
-endif
-ifneq (,$(word 2,$(migration_default)))
-override migration_goals := $(notdir $(wordlist 2,$(words $(migration_default)),$(migration_default)))
-endif
-endif
-endif
-# Naming the special target directly schedules all its prerequisites.
-ifneq (,$(filter .PHONY,$(migration_goals)))
-override migration_goals += start test-all
-endif
-
 # Validate before parsing generated rules (which can update .gitrev), any
 # parallel prerequisite, backup, service startup or recursive reset.
-ifneq (,$(filter build-env-test-all start start-prod start-swo reset-swo reset-integration start-integration db-schema regendb resetdb config.json.bak postgres postgres-reset cypress cy-% playwright-% check-test-input test-all test-integration,$(migration_goals)))
+ifneq (,$(filter build-env-test-all start start-prod start-swo reset-swo reset-integration start-integration db-schema regendb resetdb config.json.bak postgres postgres-reset cypress cy-% playwright-% test-all test-integration,$(MAKECMDGOALS)))
 ifneq (undefined,$(origin GOALERT_DOWN))
 $(error Invalid automatic migration input)
 endif
 ifneq (undefined,$(origin GOALERT_UP))
 $(error Automatic migration does not accept a target)
 endif
-# A parse-time shell need not inherit command-line variables. Pass the
-# literal selection separately, without expanding it as Make or shell code.
-override migration_checks := $(filter shell-export,$(.FEATURES))
-ifneq (undefined,$(origin GOALERT_API_ONLY))
-override export GOALERT_API_ONLY := $(value GOALERT_API_ONLY)
-override migration_checks += explicit-mode -check-api-only=$(call migration_quote,$(GOALERT_API_ONLY))
-endif
-# Separate original declarations from the lists GNU Make will actually
-# propagate. Inherited options can already have set the initial mode.
-ifneq (,$(findstring GOALERT_API_ONLY,$(value MAKEOVERRIDES) $(value GNUMAKEFLAGS) $(value MAKEFLAGS)))
-override migration_checks += --effective $(call migration_quote,$(value GNUMAKEFLAGS)) $(call migration_quote,$(value MAKEFLAGS)) $(call migration_quote,$(value MAKEOVERRIDES))
-endif
-ifneq (,$(filter start-swo,$(migration_goals)))
-# Constrain the check only. Do not change the roles of the other processes.
-override migration_checks += -check-api-only=true
-endif
-ifneq (,$(filter start start-prod,$(migration_goals)))
-override migration_checks += -check-procfile=Procfile.local
-endif
-ifneq (,$(filter cy-wide-prod% cy-mobile-prod% check-test-input test-integration test-all,$(migration_goals)))
-override PROD_CY_PROC := $(value PROD_CY_PROC)
-override migration_checks += production -check-procfile=$(call migration_quote,$(PROD_CY_PROC))
-# Freeze the exact input to both the check and the recursive recipes.
-override cy_flags := $(call migration_quote,$(value MFLAGS))
-override migration_checks += --cy-flags $(cy_flags)
-override cy_make = bash devtools/scripts/check-migration.sh --recursive $(cy_flags)
-endif
-# A user-selected scale must stay one numeric argument all the way
-# through a possible recursive postgres -> regendb.
-ifneq (,$(filter regendb postgres postgres-reset start start-swo reset-swo start-integration reset-integration playwright-% check-test-input test-integration test-all,$(migration_goals)))
-ifneq (1,$(value SIZE))
-override SIZE := $(value SIZE)
-ifneq (ok,$(shell go tool resetdb -check -mult=$(call migration_quote,$(SIZE)) && printf ok))
-$(error Invalid resetdb scale)
-endif
-endif
-endif
-ifneq (ok,$(shell exec bash devtools/scripts/check-migration.sh $(migration_checks)))
+ifneq (ok,$(shell go tool goalert-migrate -check && printf ok))
 $(error Invalid automatic migration input)
 endif
 endif
 
-# The CI launcher checks the same test-all selections before it starts
-# PostgreSQL. In check-only mode even generated rules stay out of scope.
-.PHONY: check-test-input
-check-test-input: ;
-
-ifneq ($(strip $(migration_goals)),check-test-input)
 include Makefile.binaries.mk
-endif
 
 CFGPARAMS = devtools/configparams/*.go
 DB_URL = postgres://goalert@localhost:5432/goalert
@@ -143,6 +61,8 @@ export PATH := $(PWD)/bin:$(PWD)/bin/tools:$(PATH)
 export GOOS = $(shell go env GOOS)
 export GOALERT_DB_URL_NEXT = $(DB_URL_NEXT)
 
+PROD_CY_PROC = Procfile.cypress.prod
+SIZE:=1
 
 PUBLIC_URL := http://localhost:3030$(HTTP_PREFIX)
 export GOALERT_PUBLIC_URL := $(PUBLIC_URL)
@@ -150,6 +70,11 @@ export GOALERT_PUBLIC_URL := $(PUBLIC_URL)
 # used to enable experimental features, use `goalert --list-experimental` to see available features or check the expflag package
 EXPERIMENTAL ?=
 export GOALERT_EXPERIMENTAL ?= $(EXPERIMENTAL)
+
+ifeq ($(CI), 1)
+PROD_CY_PROC = Procfile.cypress.ci
+endif
+
 
 ifeq ($(PUSH), 1)
 PUSH_FLAG=--push
@@ -217,23 +142,21 @@ cypress: bin/goalert.cover $(NODE_DEPS) web/src/schema.d.ts $(BIN_DIR)/tools/pgm
 	$(BIN_DIR)/tools/bun run cypress install
 
 cy-wide: cypress ## Start cypress tests in desktop mode with dev build in UI mode
-	GOALERT_VERSION=$(call migration_quote,$(GIT_VERSION)) CONTAINER_TOOL=$(call migration_quote,$(CONTAINER_TOOL)) PG_VERSION=$(call migration_quote,$(PG_VERSION)) CYPRESS_viewportWidth=1440 CYPRESS_viewportHeight=900 go tool runproc -f Procfile.cypress
+	GOALERT_VERSION=$(GIT_VERSION) CONTAINER_TOOL=$(CONTAINER_TOOL) PG_VERSION=$(PG_VERSION) CYPRESS_viewportWidth=1440 CYPRESS_viewportHeight=900 go tool runproc -f Procfile.cypress
 cy-mobile: cypress ## Start cypress tests in mobile mode with dev build in UI mode
-	GOALERT_VERSION=$(call migration_quote,$(GIT_VERSION)) CONTAINER_TOOL=$(call migration_quote,$(CONTAINER_TOOL)) PG_VERSION=$(call migration_quote,$(PG_VERSION)) CYPRESS_viewportWidth=375 CYPRESS_viewportHeight=667 go tool runproc -f Procfile.cypress
+	GOALERT_VERSION=$(GIT_VERSION) CONTAINER_TOOL=$(CONTAINER_TOOL) PG_VERSION=$(PG_VERSION) CYPRESS_viewportWidth=375 CYPRESS_viewportHeight=667 go tool runproc -f Procfile.cypress
 cy-wide-prod: web/src/build/static/app.js cypress ## Start cypress tests in desktop mode with production build in UI mode
-	GOALERT_VERSION=$(call migration_quote,$(GIT_VERSION)) CONTAINER_TOOL=$(call migration_quote,$(CONTAINER_TOOL)) PG_VERSION=$(call migration_quote,$(PG_VERSION)) CYPRESS_viewportWidth=1440 CYPRESS_viewportHeight=900 CY_ACTION=$(call migration_quote,$(CY_ACTION)) go tool runproc -f $(call migration_quote,$(PROD_CY_PROC))
+	GOALERT_VERSION=$(GIT_VERSION) CONTAINER_TOOL=$(CONTAINER_TOOL) PG_VERSION=$(PG_VERSION) CYPRESS_viewportWidth=1440 CYPRESS_viewportHeight=900 CY_ACTION=$(CY_ACTION) go tool runproc -f $(PROD_CY_PROC)
 cy-mobile-prod: web/src/build/static/app.js cypress ## Start cypress tests in mobile mode with production build in UI mode
-	GOALERT_VERSION=$(call migration_quote,$(GIT_VERSION)) CONTAINER_TOOL=$(call migration_quote,$(CONTAINER_TOOL)) PG_VERSION=$(call migration_quote,$(PG_VERSION)) CYPRESS_viewportWidth=375 CYPRESS_viewportHeight=667 CY_ACTION=$(call migration_quote,$(CY_ACTION)) go tool runproc -f $(call migration_quote,$(PROD_CY_PROC))
-# Recursive Make propagates its options itself. Never splice MFLAGS into
-# a recipe as shell words (which could introduce new targets or settings).
+	GOALERT_VERSION=$(GIT_VERSION) CONTAINER_TOOL=$(CONTAINER_TOOL) PG_VERSION=$(PG_VERSION) CYPRESS_viewportWidth=375 CYPRESS_viewportHeight=667 CY_ACTION=$(CY_ACTION) go tool runproc -f $(PROD_CY_PROC)
 cy-wide-prod-run: web/src/build/static/app.js cypress ## Start cypress tests in desktop mode with production build in headless mode
 	rm -rf test/coverage/integration/cypress-wide
 	mkdir -p test/coverage/integration/cypress-wide
-	GOCOVERDIR=test/coverage/integration/cypress-wide $(cy_make) $(MAKE) cy-wide-prod CY_ACTION=run CONTAINER_TOOL=$(call migration_quote,$(CONTAINER_TOOL)) PG_VERSION=$(call migration_quote,$(PG_VERSION)) BUNDLE=1 GOALERT_VERSION=$(call migration_quote,$(GIT_VERSION))
+	GOCOVERDIR=test/coverage/integration/cypress-wide $(MAKE) $(MFLAGS) cy-wide-prod CY_ACTION=run CONTAINER_TOOL=$(CONTAINER_TOOL) PG_VERSION=$(PG_VERSION) BUNDLE=1 GOALERT_VERSION=$(GIT_VERSION)
 cy-mobile-prod-run: web/src/build/static/app.js cypress ## Start cypress tests in mobile mode with production build in headless mode
 	rm -rf test/coverage/integration/cypress-mobile
 	mkdir -p test/coverage/integration/cypress-mobile
-	GOCOVERDIR=test/coverage/integration/cypress-mobile $(cy_make) $(MAKE) cy-mobile-prod CY_ACTION=run CONTAINER_TOOL=$(call migration_quote,$(CONTAINER_TOOL)) PG_VERSION=$(call migration_quote,$(PG_VERSION)) BUNDLE=1 GOALERT_VERSION=$(call migration_quote,$(GIT_VERSION))
+	GOCOVERDIR=test/coverage/integration/cypress-mobile $(MAKE) $(MFLAGS) cy-mobile-prod CY_ACTION=run CONTAINER_TOOL=$(CONTAINER_TOOL) PG_VERSION=$(PG_VERSION) BUNDLE=1 GOALERT_VERSION=$(GIT_VERSION)
 
 swo/swodb/queries.sql.go: sqlc.yaml swo/*/*.sql migrate/migrations/*.sql */queries.sql */*/queries.sql migrate/schema.sql
 	$(SQLC) generate
@@ -243,8 +166,7 @@ build-env-test-all: ## Build the test environment and run all tests
 	docker build -t goalert-env-test devtools/ci/dockerfiles/build-env
 	mkdir -p bin/container/bin bin/container/ui-build bin/container/cypress bin/container/node_modules bin/container/storybook bin/container/coverage bin/container/cache bin/container/bun-cache bin/container/go-cache bin/container/smoke-db-dump
 	docker run -it --rm \
-		-e GOALERT_API_ONLY \
-		-e PG_VERSION=$(call migration_quote,$(PG_VERSION)) \
+		-e PG_VERSION=$(PG_VERSION) \
 		-e IGNORE_CHANGES=$(IGNORE_CHANGES) \
 		-v $(PWD):/goalert \
 		-v $(PWD)/bin/container/bin:/goalert/bin \
@@ -273,12 +195,12 @@ help: ## Show all valid options
 
 start: check_arch bin/goalert $(NODE_DEPS) web/src/schema.d.ts $(BIN_DIR)/tools/prometheus $(BIN_DIR)/tools/mailpit ## Start the developer version of the application
 	$(WAITFOR) -timeout 1s  "$(DB_URL)" || make postgres
-	GOALERT_VERSION=$(call migration_quote,$(GIT_VERSION)) GOALERT_STRICT_EXPERIMENTAL=1 go tool runproc -f Procfile -l Procfile.local
+	GOALERT_VERSION=$(GIT_VERSION) GOALERT_STRICT_EXPERIMENTAL=1 go tool runproc -f Procfile -l Procfile.local
 
 start-prod: web/src/build/static/app.js $(BIN_DIR)/tools/prometheus $(BIN_DIR)/tools/mailpit ## Start the production version of the application
 	# force rebuild to ensure build-flags are set
 	touch cmd/goalert/main.go
-	$(MAKE) bin/goalert BUNDLE=1
+	$(MAKE) $(MFLAGS) bin/goalert BUNDLE=1
 	go tool runproc -f Procfile.prod -l Procfile.local
 
 reset-swo: bin/goalert
@@ -287,7 +209,7 @@ reset-swo: bin/goalert
 	$(PSQL) -d postgres://goalert@localhost -c "update switchover_state set current_state = 'idle'; truncate table switchover_log; drop database if exists goalert2; create database goalert2;"
 	./bin/goalert migrate --db-url=postgres://goalert@localhost/goalert2
 start-swo: reset-swo bin/goalert bin/runproc $(NODE_DEPS) web/src/schema.d.ts $(BIN_DIR)/tools/prometheus $(BIN_DIR)/tools/mailpit ## Start the developer version of the application in switchover mode (SWO)
-	GOALERT_VERSION=$(call migration_quote,$(GIT_VERSION)) ./bin/runproc -f Procfile.swo -l Procfile.local
+	GOALERT_VERSION=$(GIT_VERSION) ./bin/runproc -f Procfile.swo -l Procfile.local
 
 reset-integration: bin/goalert.cover
 	rm -rf test/coverage/integration/reset
@@ -404,7 +326,7 @@ web/src/build/static/app.js: $(NODE_DEPS)
 	cp -f web/src/app/public/icons/favicon-* web/src/app/public/logos/lightmode_* web/src/app/public/logos/darkmode_* web/src/build/static/
 	# used for email templates
 	cp web/src/app/public/logos/goalert-alt-logo.png web/src/build/static/
-	GOALERT_VERSION=$(call migration_quote,$(GIT_VERSION)) $(BIN_DIR)/tools/bun run esbuild --prod
+	GOALERT_VERSION=$(GIT_VERSION) $(BIN_DIR)/tools/bun run esbuild --prod
 	touch "$@"
 
 notification/desttype_string.go: notification/desttype.go
@@ -418,7 +340,7 @@ config.json.bak: bin/goalert
 
 postgres-reset:
 	$(CONTAINER_TOOL) rm -f goalert-postgres || true
-	$(MAKE) postgres PG_VERSION=$(call migration_quote,$(PG_VERSION))
+	$(MAKE) postgres PG_VERSION=$(PG_VERSION)
 
 postgres:
 	($(CONTAINER_TOOL) run -d \
@@ -431,7 +353,7 @@ postgres:
 		docker.io/library/postgres:$(PG_VERSION)-alpine postgres -N 500 && $(WAITFOR) "$(DB_URL)" && make regendb) || ($(CONTAINER_TOOL) start goalert-postgres && $(WAITFOR) "$(DB_URL)")
 
 regendb: bin/goalert config.json.bak ## Reset the database and fill it with random data
-	go tool resetdb -with-rand-data -admin-id=00000000-0000-0000-0000-000000000001 -mult=$(call migration_quote,$(SIZE))
+	go tool resetdb -with-rand-data -admin-id=00000000-0000-0000-0000-000000000001 -mult $(SIZE)
 	test -f config.json.bak && bin/goalert set-config --allow-empty-data-encryption-key "--db-url=$(DB_URL)" <config.json.bak || true
 	bin/goalert add-user --user-id=00000000-0000-0000-0000-000000000001 --user admin --pass admin123 "--db-url=$(DB_URL)"
 

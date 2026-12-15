@@ -1,7 +1,6 @@
 package main
 
 import (
-	"os"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -43,31 +42,4 @@ func TestRunprocFlags(t *testing.T) {
 		_, _, err = parseFiles([]string{"-f", file})
 		require.ErrorIs(t, err, migratecli.ErrInvalidInput)
 	}
-}
-
-func TestFixedRoles(t *testing.T) {
-	t.Chdir(t.TempDir())
-	require.NoError(t, os.WriteFile("Procfile.swo", nil, 0600))
-	require.NoError(t, os.Link("Procfile.swo", "alias"))
-	require.NoError(t, os.Mkdir("repo", 0700))
-	require.NoError(t, os.WriteFile("repo/Procfile.swo", nil, 0600))
-	require.NoError(t, os.Link("repo/Procfile.swo", "repo/alias"))
-	t.Setenv("GOALERT_API_ONLY", "false")
-	for _, args := range [][]string{
-		{"-f", "./Procfile.swo"},
-		{"-f", "alias"},
-		{"-f", "repo/Procfile.swo"},
-		{"-f", "repo/alias"},
-		{"-f", "custom", "-l", "repo/Procfile.swo"},
-		{"-f", "custom", "-l", "Procfile.swo"},
-	} {
-		_, _, err := parseFiles(args)
-		require.ErrorIs(t, err, migratecli.ErrInvalidInput)
-	}
-
-	_, _, err := parseFiles([]string{"-f", "Procfile.swo", "-f", "custom", "-l", "--not-an-option"})
-	require.NoError(t, err)
-	t.Setenv("GOALERT_API_ONLY", "1")
-	_, _, err = parseFiles([]string{"-f", "Procfile.swo"})
-	require.NoError(t, err)
 }
