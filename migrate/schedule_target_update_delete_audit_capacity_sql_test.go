@@ -6,6 +6,7 @@ import (
 	"database/sql/driver"
 	"encoding/json"
 	"errors"
+	"os"
 	"testing"
 
 	"github.com/google/uuid"
@@ -101,18 +102,30 @@ func TestScheduleTargetUpdate306CapacityPreflightNoSQL(t *testing.T) {
 }
 
 func TestPostgresScheduleTargetUpdate306SQLCapacityConstraint(t *testing.T) {
+	history, err := loadCanonicalHistory(os.DirFS("."))
+	require.NoError(t, err)
+	embedded, err := loadEmbeddedHistory()
+	require.NoError(t, err)
+	require.Equal(t, history.entries, embedded.entries)
+	require.Greater(t, len(history.entries), 306)
+	checkU03SQLCapacity(t, 306)
+	checkU03SQLCapacity(t, len(history.entries))
+}
+
+func checkU03SQLCapacity(t *testing.T, position int) {
+	t.Helper()
 	name, database := newPostgresTestDatabaseDetails(t, postgresIntegration(t))
 	db, err := database.OpenDB()
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, db.Close()) })
 	u03NativeIdentity(t, db, name)
-	n, err := Connector(database.Connect).Up(t.Context(), "")
-	require.NoError(t, err)
-	require.Equal(t, 306, n)
-	require.NoError(t, Connector(database.Connect).VerifyAll(t.Context()))
-	require.NoError(t, Connector(database.Connect).VerifyIsLatest(t.Context()))
+	advanceAuditMigration(t, database, 0, position)
 
 	e := u03OversizedCapacityEvent(t)
+	rejected := u03RecordAppend(t, e, sraudit.ErrCapacity)
+	require.Zero(t, rejected.calls)
+	require.Empty(t, rejected.query)
+	require.Empty(t, rejected.args)
 	bounded := e
 	bounded.Effects = e.Effects[:210]
 	r := u03RecordAppend(t, bounded, nil)
@@ -128,12 +141,24 @@ func TestPostgresScheduleTargetUpdate306SQLCapacityConstraint(t *testing.T) {
 	control, err := db.BeginTx(t.Context(), nil)
 	require.NoError(t, err)
 	defer func() { _ = control.Rollback() }()
-	_, err = control.ExecContext(t.Context(), r.query, args...)
+	inserted, err := control.ExecContext(t.Context(), r.query, args...)
 	require.NoError(t, err, "actual Writer SQL and all non-capacity fields are valid")
+	rows, err := inserted.RowsAffected()
+	require.NoError(t, err)
+	require.EqualValues(t, 1, rows)
+	var written int
+	require.NoError(t, control.QueryRowContext(t.Context(), `SELECT jsonb_array_length(effects)
+		FROM schedule_rotation_delete_audit_events WHERE event_id=$1 AND effects=$2::jsonb`, e.EventID, args[22]).Scan(&written))
+	require.Equal(t, 210, written)
 	require.NoError(t, control.Rollback())
+	var remaining int
+	require.NoError(t, db.QueryRowContext(t.Context(), `SELECT count(*) FROM schedule_rotation_delete_audit_events WHERE event_id=$1`, e.EventID).Scan(&remaining))
+	require.Zero(t, remaining)
+
 	// Get the oversized bytes from the same canonical projection as the Writer.
 	raw, err := json.Marshal(e.Canonical().Effects)
 	require.NoError(t, err)
+	require.Equal(t, 8388401, len(raw))
 	args[22] = string(raw)
 	var sqlBytes, count int
 	var valid bool
@@ -141,6 +166,7 @@ func TestPostgresScheduleTargetUpdate306SQLCapacityConstraint(t *testing.T) {
 	require.Equal(t, len(e.Effects), count)
 	require.Equal(t, len(raw)+27*count-1, sqlBytes)
 	require.Equal(t, 8810950, sqlBytes)
+	require.Greater(t, sqlBytes, sraudit.MaxJSONBytes)
 	require.False(t, valid)
 
 	fixture := newBoundedFixture(t, t.Context(), db)
@@ -155,13 +181,17 @@ func TestPostgresScheduleTargetUpdate306SQLCapacityConstraint(t *testing.T) {
 	deletedCount, err := deleted.RowsAffected()
 	require.NoError(t, err)
 	require.EqualValues(t, 1, deletedCount)
-	_, err = tx.ExecContext(t.Context(), `INSERT INTO schedule_rules(id,schedule_id,tgt_user_id) VALUES($1,$2,$3)`, probeID, fixture.schedule, fixture.user)
+	probe, err := tx.ExecContext(t.Context(), `INSERT INTO schedule_rules(id,schedule_id,tgt_user_id) VALUES($1,$2,$3)`, probeID, fixture.schedule, fixture.user)
 	require.NoError(t, err)
+	probeCount, err := probe.RowsAffected()
+	require.NoError(t, err)
+	require.EqualValues(t, 1, probeCount)
 	_, err = tx.ExecContext(t.Context(), r.query, args...)
 	var pg *pgconn.PgError
 	require.ErrorAs(t, err, &pg)
 	t.Logf("native rejection SQLSTATE=%s schema=%s table=%s constraint=%s validator=schedule_target_update_delete_effects_valid", pg.Code, pg.SchemaName, pg.TableName, pg.ConstraintName)
 	require.Equal(t, "23514", pg.Code)
+	require.Equal(t, "public", pg.SchemaName)
 	require.Equal(t, "schedule_rotation_delete_audit_events", pg.TableName)
 	require.Equal(t, "schedule_rotation_delete_audit_events_check1", pg.ConstraintName)
 	require.NoError(t, tx.Rollback())
@@ -169,10 +199,14 @@ func TestPostgresScheduleTargetUpdate306SQLCapacityConstraint(t *testing.T) {
 	require.NoError(t, db.QueryRowContext(t.Context(), `SELECT pg_get_constraintdef(oid) FROM pg_constraint WHERE conrelid='schedule_rotation_delete_audit_events'::regclass AND conname=$1`, pg.ConstraintName).Scan(&definition))
 	require.Contains(t, definition, "schedule_target_update_delete_effects_valid")
 	var rules, probes, witnesses, effects int
-	require.NoError(t, db.QueryRowContext(t.Context(), `SELECT (SELECT count(*) FROM schedule_rules WHERE id=$1),(SELECT count(*) FROM schedule_rules WHERE id=$2),(SELECT count(*) FROM schedule_rotation_delete_audit_events WHERE event_id=$3),(SELECT coalesce(sum(jsonb_array_length(effects)),0) FROM schedule_rotation_delete_audit_events WHERE event_id=$3)`, ruleID, probeID, e.EventID).Scan(&rules, &probes, &witnesses, &effects))
+	require.NoError(t, db.QueryRowContext(t.Context(), `SELECT
+		(SELECT count(*) FROM schedule_rules WHERE id=$1 AND schedule_id=$3 AND tgt_user_id=$4),
+		(SELECT count(*) FROM schedule_rules WHERE id=$2),
+		count(*), coalesce(sum(jsonb_array_length(effects)),0)
+		FROM schedule_rotation_delete_audit_events`, ruleID, probeID, fixture.schedule, fixture.user).Scan(&rules, &probes, &witnesses, &effects))
 	require.Equal(t, 1, rules)
 	require.Zero(t, probes)
 	require.Zero(t, witnesses)
 	require.Zero(t, effects)
-	t.Logf("fresh0->306; actual Writer INSERT bounded control PASS; N=%d C=%d D=%d; native rollback PASS; restored rule=1 business probe=0 audit row=0 partial/truncated Effects=0", count, len(raw), sqlBytes)
+	t.Logf("database=%s fresh0->%d Writer control=%d rolled back; ErrCapacity SQL calls=%d; N=%d C=%d D=%d; deleted=%d inserted=%d rollback rule=%d probe=%d audit=%d effects=%d", name, position, written, rejected.calls, count, len(raw), sqlBytes, deletedCount, probeCount, rules, probes, witnesses, effects)
 }
