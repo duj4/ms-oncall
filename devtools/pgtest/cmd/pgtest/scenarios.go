@@ -156,9 +156,8 @@ func (s *suiteSpec) requireSmokeCases() {
 func (s *suiteSpec) requireMigrationCases() {
 	names := strings.Fields
 	add := s.requireCases
-	for _, top := range names("TestPostgresAuditAppenderBoundary1Bytes TestPostgresAuditAppenderBoundary1Count") {
-		add(top, names("ep service"))
-	}
+	add("TestPostgresAuditAppenderBoundary1Count", names("ep service"), names("16383 16384 16385"))
+	add("TestPostgresAuditAppenderBoundary1Bytes", names("ep service"), names("pg-text go-compact"), names("8388607 8388608 8388609"))
 
 	for _, kind := range names("Service EP Override Rotation Schedule CM NR") {
 		roles := names("ORG_ADMIN ORG_MEMBER PLATFORM_ADMIN")

@@ -289,3 +289,72 @@ func TestCoverageComparison(t *testing.T) {
 		})
 	}
 }
+
+func TestAuditAppenderBoundaryScenarios(t *testing.T) {
+	const suite = "legacy-migration"
+	for _, kind := range []string{"Count", "Bytes"} {
+		t.Run(kind, func(t *testing.T) {
+			top := "TestPostgresAuditAppenderBoundary1" + kind
+			actions := []string{"start", "run " + top}
+			expected := []string{top}
+			// Describe the actual nesting independently of the manifest.
+			var leaf, parent string
+			for _, name := range []string{"service", "ep"} {
+				branch := top + "/" + name
+				actions = append(actions, "run "+branch)
+				expected = append(expected, branch)
+				leaves := func(group string, labels ...string) {
+					for _, label := range labels {
+						parent, leaf = group, group+"/"+label
+						expected = append(expected, leaf)
+						actions = append(actions, "run "+leaf, "pass "+leaf)
+					}
+				}
+				if kind == "Count" {
+					leaves(branch, "16383", "16384", "16385")
+				} else {
+					for _, metric := range []string{"pg-text", "go-compact"} {
+						group := branch + "/" + metric
+						expected = append(expected, group)
+						actions = append(actions, "run "+group)
+						leaves(group, "8388607", "8388608", "8388609")
+						actions = append(actions, "pass "+group)
+					}
+				}
+				actions = append(actions, "pass "+branch)
+			}
+			actions = append(actions, "pass "+top, "pass")
+			spec := suites[suite]
+			for _, node := range expected[1:] {
+				require.Equal(t, node[:strings.LastIndexByte(node, '/')], spec.parent(node))
+			}
+			complete := strings.Join(actions, "\n")
+			pair := "run " + leaf + "\npass " + leaf
+			end := "pass " + parent
+			for name, sequence := range map[string]string{
+				"complete":     complete,
+				"missing":      strings.Replace(complete, pair+"\n", "", 1),
+				"extra":        strings.Replace(complete, pair, pair+"\nrun "+parent+"/extra\npass "+parent+"/extra", 1),
+				"duplicate":    strings.Replace(complete, pair, pair+"\n"+pair, 1),
+				"wrong-parent": strings.Replace(complete, pair+"\n"+end, end+"\n"+pair, 1),
+				"unfinished":   strings.Replace(complete, pair, "run "+leaf, 1),
+				"truncated":    strings.TrimSuffix(complete, "\npass"),
+			} {
+				t.Run(name, func(t *testing.T) {
+					r := resultFixture(t, suite, top)
+					require.ElementsMatch(t, expected, r.ExpectedTests)
+					raw := eventsFor(t, suite, strings.Split(sequence, "\n")...)
+					err := parseTestResults(raw, packageID(suite), &r)
+					if name == "complete" {
+						require.NoError(t, err)
+						require.NoError(t, r.reconcile())
+						return
+					}
+					require.NotEqual(t, complete, sequence)
+					require.Error(t, err)
+					require.Error(t, r.reconcile())
+				})
+			}
+		})
+	}
+}
