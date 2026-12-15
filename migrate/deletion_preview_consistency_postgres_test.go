@@ -4,10 +4,12 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
-	"strings"
+	"os"
+	"slices"
 	"testing"
 	"time"
 
+	"github.com/99designs/gqlgen/graphql"
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 	"github.com/target/goalert/assignment"
@@ -20,7 +22,7 @@ import (
 type previewConsistencyFixture struct {
 	input graphql2.DeletionPlanInput
 	raw   []assignment.RawTarget
-	add   func()
+	add   func() ds.Resource
 	state func() string
 	actor uuid.UUID
 }
@@ -43,6 +45,12 @@ func newPreviewConsistencyFixture(t *testing.T, ctx context.Context, db *sql.DB,
 			return data
 		}
 	}
+	insert := func(kind ds.ResourceKind, query string, args ...any) ds.Resource {
+		t.Helper()
+		r := ds.Resource{Kind: kind}
+		require.NoError(t, db.QueryRowContext(ctx, query+" RETURNING id::text", args...).Scan(&r.ID))
+		return r
+	}
 	switch shape {
 	case "service_message":
 		f, g := newServiceProfileFixture(t, ctx, db), newServiceProfileFixture(t, ctx, db)
@@ -52,8 +60,8 @@ func newPreviewConsistencyFixture(t *testing.T, ctx context.Context, db *sql.DB,
 			input: graphql2.DeletionPlanInput{Operation: graphql2.DeletionOperationDeleteResources, Targets: []graphql2.DeletionResourceInput{
 				{Type: graphql2.DeletionTargetTypeService, ID: f.service.String()}, {Type: graphql2.DeletionTargetTypeService, ID: g.service.String()},
 			}}, raw: serviceProfileInput(f.service, g.service), actor: f.actor,
-			add: func() {
-				enforcementExec(t, ctx, db, `INSERT INTO outgoing_messages(service_id,channel_id,message_type,last_status,sent_at) VALUES($1,$2,'test_notification','sent',now())`, f.service, channel)
+			add: func() ds.Resource {
+				return insert(ds.ResourceOutgoingMessage, `INSERT INTO outgoing_messages(service_id,channel_id,message_type,last_status,sent_at) VALUES($1,$2,'test_notification','sent',now())`, f.service, channel)
 			},
 			state: snapshot(`SELECT jsonb_build_array(
 			 (SELECT jsonb_agg(to_jsonb(s) ORDER BY id) FROM services s WHERE id IN ($1,$2)),
@@ -65,12 +73,12 @@ func newPreviewConsistencyFixture(t *testing.T, ctx context.Context, db *sql.DB,
 		return previewConsistencyFixture{
 			input: graphql2.DeletionPlanInput{Operation: graphql2.DeletionOperationDeleteResources, Targets: scheduleProfilePreviewInput(f.schedule, g.schedule)},
 			raw:   scheduleProfileInput(f.schedule, g.schedule), actor: f.actor,
-			add: func() {
+			add: func() ds.Resource {
 				end := "NULL"
 				if shape == "schedule_history_ended" {
 					end = "now()-'1h'::interval"
 				}
-				enforcementExec(t, ctx, db, `INSERT INTO schedule_on_call_users(schedule_id,user_id,start_time,end_time) VALUES($1,$2,now()-'2h'::interval,`+end+`)`, f.schedule, f.user)
+				return insert(ds.ResourceScheduleHistory, `INSERT INTO schedule_on_call_users(schedule_id,user_id,start_time,end_time) VALUES($1,$2,now()-'2h'::interval,`+end+`)`, f.schedule, f.user)
 			},
 			state: snapshot(`SELECT jsonb_build_array(
 			 (SELECT jsonb_agg(to_jsonb(s) ORDER BY id) FROM schedules s WHERE id IN ($1,$2)),
@@ -91,8 +99,8 @@ func newPreviewConsistencyFixture(t *testing.T, ctx context.Context, db *sql.DB,
 		return previewConsistencyFixture{
 			input: graphql2.DeletionPlanInput{Operation: graphql2.DeletionOperationDeleteResources, Targets: userProfilePreview(f.user, g.user)},
 			raw:   userProfileInput(f.user, g.user), actor: actor,
-			add: func() {
-				enforcementExec(t, ctx, db, `INSERT INTO notification_policy_cycles(user_id,alert_id) VALUES($1,$2)`, f.user, aid)
+			add: func() ds.Resource {
+				return insert(ds.ResourceNotificationPolicyCycle, `INSERT INTO notification_policy_cycles(user_id,alert_id) VALUES($1,$2)`, f.user, aid)
 			},
 			state: snapshot(`SELECT jsonb_build_array(
 			 (SELECT jsonb_agg(to_jsonb(u) ORDER BY id) FROM users u WHERE id IN ($1,$2)),
@@ -110,9 +118,9 @@ func newPreviewConsistencyFixture(t *testing.T, ctx context.Context, db *sql.DB,
 	}
 }
 
-// Produce the current domain version without the native feasibility gate. This
+// Build the current domain plan without the native feasibility gate. This
 // is test evidence, never a guard or authority, and cannot bypass enforcement.
-func previewConsistencyVersion(t *testing.T, ctx context.Context, db *sql.DB, input graphql2.DeletionPlanInput) string {
+func previewConsistencyPlan(t *testing.T, ctx context.Context, db *sql.DB, input graphql2.DeletionPlanInput) ds.DeletionPlan {
 	t.Helper()
 	var targets []ds.Resource
 	var intent []ds.DestructiveChange
@@ -134,22 +142,58 @@ func previewConsistencyVersion(t *testing.T, ctx context.Context, db *sql.DB, in
 	plan, err := ds.BuildPlan(ds.PlanInput{Operation: ds.OperationDeleteResources, Targets: targets, Intent: intent, Collection: collection, ScopeFingerprint: fp}, ds.Budget{})
 	require.NoError(t, err)
 	require.True(t, plan.CanProceed(), "this scenario isolates the static native capability gap")
-	return plan.ImpactVersion()
+	return plan
+}
+
+func previewConsistencyRejection(t *testing.T, result string, allowed ...ds.ErrorCode) string {
+	t.Helper()
+	var response graphql.Response
+	require.NoError(t, json.Unmarshal([]byte(result), &response))
+	require.JSONEq(t, "null", string(response.Data), "deleteAll is non-nullable")
+	require.Len(t, response.Errors, 1)
+	code, ok := response.Errors[0].Extensions["code"].(string)
+	require.True(t, ok)
+	require.Contains(t, allowed, ds.ErrorCode(code))
+	return code
 }
 
 func TestPostgresDeletionPreviewStaticAuditConsistency(t *testing.T) {
-	base, _, db := boundedAuditDB(t, len(Names()))
+	// The original 309 was the full tail at the time, not a historical checkpoint.
+	history, err := loadCanonicalHistory(os.DirFS("."))
+	require.NoError(t, err)
+	embedded, err := loadEmbeddedHistory()
+	require.NoError(t, err)
+	require.Equal(t, history.entries, embedded.entries)
+	tail := len(history.entries)
+	name, database := newPostgresTestDatabaseDetails(t, postgresIntegration(t))
+	base, cancel := context.WithTimeout(t.Context(), 2*time.Minute)
+	t.Cleanup(cancel)
+	db, err := database.OpenDB()
+	require.NoError(t, err)
+	db.SetMaxOpenConns(4)
+	t.Cleanup(func() { require.NoError(t, db.Close()) })
+	u03NativeIdentity(t, db, name)
+	advanceAuditMigration(t, database, 0, tail)
 	ctx := permission.SystemContext(base, "PreviewConsistencyNative")
 	app := enforcementApp(t, ctx, db)
-	var version string
-	require.NoError(t, db.QueryRowContext(ctx, `SELECT current_setting('server_version')`).Scan(&version))
-	require.Equal(t, "17.11", version)
-	require.Equal(t, 309, enforcementCount(t, ctx, db, `SELECT max(canonical_position) FROM ms_oncall_migration_provenance`))
-	require.Equal(t, 309, enforcementCount(t, ctx, db, `SELECT count(*) FROM gorp_migrations`))
+	require.Equal(t, tail, enforcementCount(t, ctx, db, `SELECT max(canonical_position) FROM ms_oncall_migration_provenance`))
+	require.Equal(t, tail, enforcementCount(t, ctx, db, `SELECT count(*) FROM gorp_migrations`))
 	require.Equal(t, 3, enforcementCount(t, ctx, db, `SELECT count(*) FROM pg_constraint WHERE contype='f' AND confdeltype='c' AND (
 	 (conrelid='outgoing_messages'::regclass AND confrelid='services'::regclass) OR
 	 (conrelid='schedule_on_call_users'::regclass AND confrelid='schedules'::regclass) OR
 	 (conrelid='notification_policy_cycles'::regclass AND confrelid='users'::regclass))`))
+	for _, fk := range []struct{ child, column, parent string }{
+		{"outgoing_messages", "service_id", "services"},
+		{"schedule_on_call_users", "schedule_id", "schedules"},
+		{"notification_policy_cycles", "user_id", "users"},
+	} {
+		require.Equal(t, 1, enforcementCount(t, ctx, db, `SELECT count(*) FROM pg_constraint c
+            JOIN pg_attribute a ON a.attrelid=c.conrelid AND c.conkey=ARRAY[a.attnum]
+            JOIN pg_attribute b ON b.attrelid=c.confrelid AND c.confkey=ARRAY[b.attnum]
+            WHERE c.contype='f' AND c.confdeltype='c' AND c.conrelid=$1::regclass
+              AND a.attname=$2 AND c.confrelid=$3::regclass AND b.attname='id'`, fk.child, fk.column, fk.parent), fk.column)
+	}
+	t.Logf("database=%s tail=%d verified all three cascade foreign keys", name, tail)
 	for _, shape := range []string{"service_message", "schedule_history_open", "schedule_history_ended", "user_closed_cycle"} {
 		t.Run(shape, func(t *testing.T) {
 			f := newPreviewConsistencyFixture(t, ctx, db, shape)
@@ -157,33 +201,44 @@ func TestPostgresDeletionPreviewStaticAuditConsistency(t *testing.T) {
 			p := previewOK(t, previewHTTP(t, ctx, app, f.input, 1, nil))
 			require.True(t, p.CanProceed)
 			require.Equal(t, before, f.state(), "Preview must not write business or audit state")
+			require.Len(t, p.Targets, 2)
+			require.NotEmpty(t, p.ImpactVersion)
+			initial := previewConsistencyPlan(t, ctx, db, f.input)
+			require.Equal(t, initial.ImpactVersion(), p.ImpactVersion)
+			require.Equal(t, initial.RequiresConfirmation(), p.RequiresConfirmation)
 			confirmation := &graphql2.DeletionSafetyConfirmationInput{ExpectedImpactVersion: p.ImpactVersion, AcknowledgeImpacts: true}
-			f.add()
-			before = f.state()
-			// Characterize the original gap with a fresh domain version as
-			// well; stale-version rejection alone would not prove G04.
-			current := previewConsistencyVersion(t, ctx, db, f.input)
-			require.Contains(t, enforcementHTTP(t, ctx, app, f.raw, &graphql2.DeletionSafetyConfirmationInput{ExpectedImpactVersion: current, AcknowledgeImpacts: true}, false), string(ds.DeletionUnavailable))
-			// No success is implied by an older Preview. The actual mutation
-			// fails closed, preserving both explicit roots and their children.
-			result := enforcementHTTP(t, ctx, app, f.raw, confirmation, false)
-			require.True(t, strings.Contains(result, string(ds.DeletionUnavailable)) || strings.Contains(result, string(ds.DeletionDependencyChanged)))
-			require.Equal(t, before, f.state())
-			for _, targets := range [][]graphql2.DeletionResourceInput{f.input.Targets[:1], f.input.Targets} {
-				input := f.input
-				input.Targets = targets
-				r := previewHTTP(t, ctx, app, input, 1, nil)
-				t.Logf("%s: preview data=%t canProceed=%t; enforcement=DELETION_UNAVAILABLE", shape, r.Data.Preview != nil, r.Data.Preview != nil && r.Data.Preview.CanProceed)
-				previewRejected(t, r, string(ds.DeletionUnavailable))
-			}
-			// The same limitation is visible to the existing trusted Human
-			// authority, not just the compiled System test context.
+
+			// Establish the same Human's authority on the affected target before adding the dependency.
 			human := previewAdmit(t, base, db, f.actor)
-			input := f.input
-			input.Targets = input.Targets[:1]
-			previewRejected(t, previewHTTP(t, human, app, input, 1, nil), string(ds.DeletionUnavailable))
-			require.Contains(t, enforcementHTTP(t, human, app, f.raw[:1], nil, false), string(ds.DeletionUnavailable))
+			single := f.input
+			single.Targets = single.Targets[:1]
+			require.True(t, previewOK(t, previewHTTP(t, human, app, single, 1, nil)).CanProceed)
 			require.Equal(t, before, f.state())
+
+			added := f.add()
+			after := f.state()
+			require.NotEqual(t, before, after)
+			current := previewConsistencyPlan(t, ctx, db, f.input)
+			require.True(t, slices.ContainsFunc(current.Changes(), func(c ds.PlannedChange) bool {
+				return c.Resource == added && c.Kind == ds.ChangeDeleted
+			}), "the new dependency must be part of the planned cascade")
+			require.NotEqual(t, p.ImpactVersion, current.ImpactVersion())
+			fresh := &graphql2.DeletionSafetyConfirmationInput{ExpectedImpactVersion: current.ImpactVersion(), AcknowledgeImpacts: true}
+			require.NoError(t, current.Check(fresh.ExpectedImpactVersion, fresh.AcknowledgeImpacts))
+			freshCode := previewConsistencyRejection(t, enforcementHTTP(t, ctx, app, f.raw, fresh, false), ds.DeletionUnavailable)
+			require.Equal(t, after, f.state())
+			oldCode := previewConsistencyRejection(t, enforcementHTTP(t, ctx, app, f.raw, confirmation, false), ds.DeletionUnavailable, ds.DeletionDependencyChanged)
+			require.Equal(t, after, f.state())
+
+			for _, input := range []graphql2.DeletionPlanInput{single, f.input} {
+				previewRejected(t, previewHTTP(t, ctx, app, input, 1, nil), string(ds.DeletionUnavailable))
+				require.Equal(t, after, f.state())
+			}
+			previewRejected(t, previewHTTP(t, human, app, single, 1, nil), string(ds.DeletionUnavailable))
+			require.Equal(t, after, f.state())
+			humanCode := previewConsistencyRejection(t, enforcementHTTP(t, human, app, f.raw[:1], nil, false), ds.DeletionUnavailable)
+			require.Equal(t, after, f.state())
+			t.Logf("added=%s initial previews allowed, subsequent previews unavailable, current=%s old=%s human=%s, snapshots unchanged", shape, freshCode, oldCode, humanCode)
 		})
 	}
 }
