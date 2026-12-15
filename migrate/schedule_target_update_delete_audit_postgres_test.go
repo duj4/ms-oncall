@@ -70,84 +70,158 @@ func u03HistoryEvidence(t *testing.T, phase, rows string) {
 func TestPostgresScheduleTargetUpdate306FreshForwardCompatibility(t *testing.T) {
 	for _, start := range []int{0, 305} {
 		t.Run(fmt.Sprint(start), func(t *testing.T) {
-			name, database := newPostgresTestDatabaseDetails(t, postgresIntegration(t))
-			db, err := database.OpenDB()
-			require.NoError(t, err)
-			t.Cleanup(func() { require.NoError(t, db.Close()) })
-			u03NativeIdentity(t, db, name)
-			ep := sd5SchemaEvent()
-			updates := []epaudit.Event{ep305Event(epaudit.PolicyUpdate), ep305Event(epaudit.StepUpdate)}
-			s, r := sd6SchemaEvent(sraudit.Schedule), sd6SchemaEvent(sraudit.Rotation)
-			seed := func() {
-				ep305Append(t, t.Context(), db, ep)
-				for _, e := range updates {
-					ep305Append(t, t.Context(), db, e)
-				}
-				u03SchemaAppend(t, db, s)
-				u03SchemaAppend(t, db, r)
+			if start == 0 {
+				// Retain the uninterrupted fresh install as well as the bounded install.
+				checkScheduleTargetMigration(t, 0, true)
 			}
-			var before string
-			if start > 0 {
-				n, err := Connector(database.Connect).Up(t.Context(), Names()[304])
-				require.NoError(t, err)
-				require.Equal(t, 305, n)
-				seed()
-				before = u03HistoryRows(t, db)
-				u03HistoryEvidence(t, "before306", before)
-			}
-			n, err := Connector(database.Connect).Up(t.Context(), "")
-			require.NoError(t, err)
-			require.Equal(t, len(Names())-start, n)
-			require.NoError(t, Connector(database.Connect).VerifyAll(t.Context()))
-			require.NoError(t, Connector(database.Connect).VerifyIsLatest(t.Context()))
-			h, err := loadEmbeddedHistory()
-			require.NoError(t, err)
-			require.Len(t, assertDeterministicProvenanceState(t, t.Context(), database, h), len(Names()))
-			if start > 0 {
-				after := u03HistoryRows(t, db)
-				u03HistoryEvidence(t, "after306", after)
-				require.Equal(t, before, after, "306 must preserve complete v1/U01/U02 rows")
-			} else {
-				seed()
-			}
-			seed() // exact historical replays remain idempotent
-			// New writes by every old writer after 306, independently of replay.
-			ep.EventID, ep.AttemptID = uuid.New(), uuid.New()
-			ep305Append(t, t.Context(), db, ep)
-			for _, e := range updates {
-				e.EventID, e.AttemptID = uuid.New(), uuid.New()
-				ep305Append(t, t.Context(), db, e)
-			}
-			for _, e := range []sraudit.Event{s, r} {
-				e.EventID, e.AttemptID = uuid.New(), uuid.New()
-				u03SchemaAppend(t, db, e)
-			}
-			e := u03SchemaEvent()
-			u03SchemaAppend(t, db, e)
-			u03SchemaAppend(t, db, e)
-			var count int
-			require.NoError(t, db.QueryRow(`SELECT count(*) FROM schedule_rotation_delete_audit_events WHERE event_id=$1`, e.EventID).Scan(&count))
-			require.Equal(t, 1, count)
-			changed := e
-			changed.RequestID = uuid.New()
-			tx, err := db.BeginTx(t.Context(), nil)
-			require.NoError(t, err)
-			require.ErrorIs(t, sraudit.Append(t.Context(), tx, changed), sraudit.ErrConflict)
-			require.NoError(t, tx.Rollback())
-			for _, table := range []string{"schedule_rotation_delete_audit_events", "escalation_policy_delete_audit_events"} {
-				for _, statement := range []string{"UPDATE " + table + " SET outcome=outcome", "DELETE FROM " + table, "TRUNCATE " + table} {
-					_, err := db.ExecContext(t.Context(), statement)
-					var pg *pgconn.PgError
-					require.ErrorAs(t, err, &pg)
-					require.Equal(t, "55000", pg.Code)
-				}
-			}
-			n, err = Connector(database.Connect).Up(t.Context(), "")
-			require.NoError(t, err)
-			require.Zero(t, n)
-			t.Log("fresh/forward, 306 provenance, full historical rows, five old writers, U03 writer, idempotency, conflict, append-only and repeat Up PASS")
+			checkScheduleTargetMigration(t, start, false)
 		})
 	}
+}
+
+func checkScheduleTargetMigration(t *testing.T, start int, fresh bool) {
+	t.Helper()
+	const epTable = "escalation_policy_delete_audit_events"
+	const srTable = "schedule_rotation_delete_audit_events"
+	name, database := newPostgresTestDatabaseDetails(t, postgresIntegration(t))
+	db, err := database.OpenDB()
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, db.Close()) })
+	u03NativeIdentity(t, db, name)
+	ep := sd5SchemaEvent()
+	updates := []epaudit.Event{ep305Event(epaudit.PolicyUpdate), ep305Event(epaudit.StepUpdate)}
+	s, r := sd6SchemaEvent(sraudit.Schedule), sd6SchemaEvent(sraudit.Rotation)
+	seed := func() {
+		ep305Append(t, t.Context(), db, ep)
+		for _, e := range updates {
+			ep305Append(t, t.Context(), db, e)
+		}
+		u03SchemaAppend(t, db, s)
+		u03SchemaAppend(t, db, r)
+	}
+	m := Connector(database.Connect)
+	c := forwardObserver(t, m)
+	checkAccess := func() {
+		t.Helper()
+		checkForward(t, c, `SELECT NOT EXISTS (
+   SELECT FROM pg_class r, aclexplode(coalesce(r.relacl,acldefault('r',r.relowner))) a
+    WHERE r.oid IN ('escalation_policy_delete_audit_events'::regclass,'schedule_rotation_delete_audit_events'::regclass)
+    AND a.grantee=0) AND NOT EXISTS (
+   SELECT FROM pg_proc p, aclexplode(coalesce(p.proacl,acldefault('f',p.proowner))) a
+    WHERE p.oid='schedule_target_update_delete_effects_valid(jsonb,uuid,uuid)'::regprocedure AND a.grantee=0)`)
+	}
+	if fresh {
+		advanceAuditMigration(t, database, 0, len(Names()))
+		seed()
+	} else {
+		position := 306
+		if start == 305 {
+			position = start
+		}
+		advanceAuditMigration(t, database, 0, position)
+		seed()
+		// Build the expected projection from the five original rows only.
+		before := u03HistoryRows(t, db)
+		wantEP := readAudit314(t, c, epTable, true, true)
+		wantSR := readAudit314(t, c, srTable, true, true)
+		require.Len(t, wantEP.values, 3)
+		require.Len(t, wantSR.values, 2)
+		if start == 305 {
+			u03HistoryEvidence(t, "before306", before)
+			advanceAuditMigration(t, database, 305, 306)
+			after := u03HistoryRows(t, db)
+			u03HistoryEvidence(t, "after306", after)
+			require.Equal(t, before, after, "306 must preserve complete v1/U01/U02 rows")
+		}
+		checkAccess()
+		// Exercise U03 at its first legal prefix, leaving just the five
+		// historical rows for the subsequent upgrade.
+		trial := userPhaseATx(t, t.Context(), db)
+		u03 := u03SchemaEvent()
+		require.NoError(t, sraudit.Append(t.Context(), trial, u03))
+		require.NoError(t, sraudit.Append(t.Context(), trial, u03))
+		var persisted bool
+		require.NoError(t, trial.QueryRowContext(t.Context(), `SELECT root_id=$2 AND operation='updateScheduleTarget'
+    AND target_organization_id=$3 AND jsonb_array_length(effects)=1
+    FROM schedule_rotation_delete_audit_events WHERE event_id=$1`, u03.EventID, u03.RootID, u03.TargetOrganizationID).Scan(&persisted))
+		require.True(t, persisted)
+		require.NoError(t, trial.Rollback())
+		seed()
+		require.Equal(t, before, u03HistoryRows(t, db))
+		require.True(t, wantEP.matches(readAudit314(t, c, epTable, true, true)))
+		require.True(t, wantSR.matches(readAudit314(t, c, srTable, true, true)))
+		advanceAuditMigration(t, database, 306, len(Names()))
+		require.True(t, wantEP.matches(readAudit314(t, c, epTable, false, true)))
+		require.True(t, wantSR.matches(readAudit314(t, c, srTable, false, true)))
+	}
+	checkAccess()
+	historical := u03HistoryRows(t, db)
+	seed() // exact historical replays remain idempotent
+	require.Equal(t, historical, u03HistoryRows(t, db))
+	checkForward(t, c, `SELECT count(*)=3 AND bool_and(represented_human_id IS NULL) FROM escalation_policy_delete_audit_events`)
+	checkForward(t, c, `SELECT count(*)=2 AND bool_and(represented_human_id IS NULL) FROM schedule_rotation_delete_audit_events`)
+	checkEP := func(e epaudit.Event) {
+		t.Helper()
+		effects, err := json.Marshal(e.Canonical().Effects)
+		require.NoError(t, err)
+		checkForward(t, c, `SELECT schema_version=$2 AND operation=$3 AND root_type=$4 AND root_id=$5 AND target_organization_id=$6
+   AND effects=$8::jsonb AND parent_policy_id IS NOT DISTINCT FROM nullif($7::uuid,'00000000-0000-0000-0000-000000000000')
+   AND actor_kind='internal_system' AND actor_id IS NULL AND represented_human_id IS NULL
+   AND authority_source='trusted_internal_system' AND authority_role='internal_system' AND outcome='committed'
+   FROM escalation_policy_delete_audit_events WHERE event_id=$1`, e.EventID, e.SchemaVersion, e.Canonical().Operation, e.RootType(), e.RootID, e.TargetOrganizationID, e.ParentPolicyID, effects)
+	}
+	checkSR := func(e sraudit.Event) {
+		t.Helper()
+		effects, err := json.Marshal(e.Canonical().Effects)
+		require.NoError(t, err)
+		checkForward(t, c, `SELECT schema_version=$2 AND operation=$3 AND root_type=$4 AND root_id=$5 AND target_organization_id=$6
+   AND actor_kind='internal_system' AND actor_id IS NULL AND represented_human_id IS NULL
+   AND authority_source='trusted_internal_system' AND authority_role='internal_system' AND outcome='committed' AND effects=$7::jsonb
+   FROM schedule_rotation_delete_audit_events WHERE event_id=$1`, e.EventID, e.SchemaVersion, e.Operation, e.RootType, e.RootID, e.TargetOrganizationID, effects)
+	}
+	checkEP(ep)
+	for _, e := range updates {
+		checkEP(e)
+	}
+	checkSR(s)
+	checkSR(r)
+	// New writes by every old writer after 306, independently of replay.
+	for _, e := range append(updates, ep) {
+		e.EventID, e.AttemptID = uuid.New(), uuid.New()
+		ep305Append(t, t.Context(), db, e)
+		checkEP(e)
+	}
+	for _, e := range []sraudit.Event{s, r} {
+		e.EventID, e.AttemptID = uuid.New(), uuid.New()
+		u03SchemaAppend(t, db, e)
+		checkSR(e)
+	}
+	e := u03SchemaEvent()
+	u03SchemaAppend(t, db, e)
+	checkSR(e)
+	committed := u03HistoryRows(t, db)
+	u03SchemaAppend(t, db, e)
+	var count int
+	require.NoError(t, db.QueryRow(`SELECT count(*) FROM schedule_rotation_delete_audit_events WHERE event_id=$1`, e.EventID).Scan(&count))
+	require.Equal(t, 1, count)
+	changed := e
+	changed.RequestID = uuid.New()
+	tx := userPhaseATx(t, t.Context(), db)
+	require.ErrorIs(t, sraudit.Append(t.Context(), tx, changed), sraudit.ErrConflict)
+	require.NoError(t, tx.Rollback())
+	for _, table := range []string{"schedule_rotation_delete_audit_events", "escalation_policy_delete_audit_events"} {
+		for _, statement := range []string{"UPDATE " + table + " SET outcome=outcome", "DELETE FROM " + table, "TRUNCATE " + table} {
+			_, err := db.ExecContext(t.Context(), statement)
+			var pg *pgconn.PgError
+			require.ErrorAs(t, err, &pg)
+			require.Equal(t, "55000", pg.Code)
+		}
+	}
+	requireAdvance(t, t.Context(), m, "", 0)
+	checkForward(t, c, `SELECT count(*)=6 FROM escalation_policy_delete_audit_events`)
+	checkForward(t, c, `SELECT count(*)=5 FROM schedule_rotation_delete_audit_events`)
+	require.Equal(t, committed, u03HistoryRows(t, db))
+	t.Logf("fresh=%t start=%d: five historical writers, five new writes, U03, authority, replay, conflict rollback and append-only verified", fresh, start)
 }
 
 func u03ClosedSQL(t *testing.T, ctx context.Context, db *sql.DB, e sraudit.Event, change func(map[string]any)) error {
