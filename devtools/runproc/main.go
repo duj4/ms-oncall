@@ -21,7 +21,8 @@ func parseFiles(args []string) (string, string, error) {
 		return "", "", migratecli.ErrInvalidInput
 	}
 	// A task file can start the service under any filename.
-	if err := migratecli.CheckAutomatic(); err != nil {
+	launch := migratecli.Automatic{Procfiles: []string{*file, *localFile}}
+	if err := launch.Check(); err != nil {
 		return "", "", err
 	}
 	return *file, *localFile, nil

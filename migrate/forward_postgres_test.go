@@ -276,10 +276,30 @@ func TestPostgresForwardLocking(t *testing.T) {
 	}
 	slices.Sort(steps)
 	require.Equal(t, []int{0, 1}, steps)
-	require.NoError(t, m.VerifyAll(ctx))
-	tx, err = engine.BeginTx(ctx, nil)
+	// Close sends Terminate without waiting for PostgreSQL to release
+	// the session lock. Observe that specific backend exiting before
+	// checking that the engine can take the lock on its first attempt.
+	var pid uint32
+	verify := Connector(func(ctx context.Context) (*pgx.Conn, error) {
+		conn, err := m(ctx)
+		if err == nil {
+			pid = conn.PgConn().PID()
+		}
+		return conn, err
+	})
+	require.NoError(t, verify.VerifyAll(ctx))
+	require.NotZero(t, pid)
+	require.Eventually(t, func() bool {
+		var gone bool
+		err := c.QueryRow(ctx, `SELECT NOT EXISTS (
+			SELECT FROM pg_stat_activity WHERE datname = current_database() AND pid = $1
+		)`, pid).Scan(&gone)
+		return err == nil && gone
+	}, 5*time.Second, 20*time.Millisecond)
+	resumed, err := engine.BeginTx(ctx, nil)
 	require.NoError(t, err)
-	require.NoError(t, tx.Rollback())
+	require.NoError(t, resumed.Rollback())
+	t.Log("verification backend exited and first engine transaction succeeded")
 }
 
 func TestPostgresForwardComparisonControls(t *testing.T) {

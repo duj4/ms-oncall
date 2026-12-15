@@ -2,7 +2,7 @@
 set -ex
 PREFIX=$1
 
-go tool goalert-migrate -check
+make check-test-input BUNDLE=1 CI=1
 start_postgres $PG_VERSION
 trap "stop_postgres" EXIT
 

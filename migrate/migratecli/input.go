@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"errors"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 
@@ -199,8 +200,48 @@ func (in Input) Target() (string, error) {
 // CheckAutomatic is for commands that always migrate to the tail. A target
 // from another source must not be silently ignored.
 func CheckAutomatic() error {
-	// The same preflight runs before automatic tasks can start the app.
-	target, err := (Input{APIOnly: []string{}}).Target()
+	return (Automatic{}).Check()
+}
+
+// Automatic includes choices already known to the launcher, before any
+// prerequisite runs or task file is opened.
+type Automatic struct {
+	APIOnly   []string
+	Procfiles []string
+}
+
+// The SWO file can be selected from outside the checkout or via a link.
+// Compare file identities without opening either task file.
+func usesSWO(name string) bool {
+	path, err := filepath.EvalSymlinks(name)
+	if err != nil {
+		return false
+	}
+	file, err := os.Stat(path)
+	if err != nil {
+		return false
+	}
+	for _, dir := range []string{filepath.Dir(path), "."} {
+		swo, err := os.Stat(filepath.Join(dir, "Procfile.swo"))
+		if err == nil && os.SameFile(file, swo) {
+			return true
+		}
+	}
+	return false
+}
+
+func (a Automatic) Check() error {
+	input := Input{APIOnly: []string{}}
+	input.APIOnly = append(input.APIOnly, a.APIOnly...)
+	// ga2 through ga6 always pass --api-only. This constrains the
+	// preflight, without setting the mode of any other task.
+	for _, name := range a.Procfiles {
+		if name != "" && usesSWO(name) {
+			input.APIOnly = append(input.APIOnly, "true")
+			break
+		}
+	}
+	target, err := input.Target()
 	if err != nil {
 		return err
 	}
