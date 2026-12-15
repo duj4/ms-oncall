@@ -10,7 +10,9 @@ import (
 	"testing"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/stdlib"
 	"github.com/stretchr/testify/require"
 	pgdump "github.com/target/goalert/devtools/pgdump-lite"
 	ep "github.com/target/goalert/escalation/deleteaudit"
@@ -27,13 +29,13 @@ type boundary1Input struct {
 	capacity, unavailable error
 }
 type boundary1Kind struct {
-	name, table, validSQL string
-	build                 func(*testing.T, int, bool, int) boundary1Input
+	name, table, constraint, validSQL string
+	build                             func(*testing.T, int, bool, int) boundary1Input
 }
 
 func boundary1Kinds() []boundary1Kind {
 	return []boundary1Kind{
-		{"service", "service_delete_audit_events", "service_delete_effects_valid($1::jsonb,$2)", func(t *testing.T, n int, favorite bool, shorter int) boundary1Input {
+		{"service", "service_delete_audit_events", "service_delete_effects_envelope", "service_delete_effects_valid($1::jsonb,$2)", func(t *testing.T, n int, favorite bool, shorter int) boundary1Input {
 			e := serviceDeleteDBEvent()
 			owner, org := uuid.New(), e.TargetOrganizationID
 			for i := 0; i < n; i++ {
@@ -52,7 +54,7 @@ func boundary1Kinds() []boundary1Kind {
 			require.NoError(t, err)
 			return boundary1Input{e.EventID, raw, e.Validate, func(ctx context.Context, tx *sql.Tx) error { return svc.Append(ctx, tx, e) }, svc.ErrCapacity, svc.ErrUnavailable}
 		}},
-		{"ep", "escalation_policy_delete_audit_events", "escalation_policy_delete_effects_valid($1::jsonb,$2,$3)", func(t *testing.T, n int, favorite bool, shorter int) boundary1Input {
+		{"ep", "escalation_policy_delete_audit_events", "escalation_policy_delete_audit_events_check", "escalation_policy_delete_effects_valid($1::jsonb,$2,$3)", func(t *testing.T, n int, favorite bool, shorter int) boundary1Input {
 			e := sd5SchemaEvent()
 			owner, org := uuid.New(), e.TargetOrganizationID
 			for i := 0; i < n; i++ {
@@ -74,19 +76,42 @@ func boundary1Kinds() []boundary1Kind {
 	}
 }
 
+// Append hides database errors behind ErrUnavailable. Observe only the
+// queries made by the measured call, including the original CHECK failure.
+type boundary1Trace struct{}
+
+func (boundary1Trace) TraceQueryStart(ctx context.Context, _ *pgx.Conn, _ pgx.TraceQueryStartData) context.Context {
+	return ctx
+}
+
+func (boundary1Trace) TraceQueryEnd(ctx context.Context, _ *pgx.Conn, data pgx.TraceQueryEndData) {
+	if results, ok := ctx.Value(boundary1Trace{}).(*[]error); ok {
+		*results = append(*results, data.Err)
+	}
+}
+
 func boundary1DB(t *testing.T) (context.Context, *sql.DB) {
 	t.Helper()
-	ctx, uri, db := boundedAuditDB(t, len(Names()))
-	require.Len(t, Names(), 309)
+	// This is a fresh installation of the full catalog, not a historical prefix.
+	history, err := loadCanonicalHistory(os.DirFS("."))
+	require.NoError(t, err)
+	names := Names()
+	position := len(history.entries)
+	require.Len(t, names, position)
+	for i, entry := range history.entries {
+		require.Equal(t, entry.Name, names[i])
+	}
+	ctx, uri, db := boundedAuditDB(t, position)
+	assertDeterministicProvenanceState(t, ctx, uri, history)
 	require.NoError(t, Connector(uri.Connect).VerifyAll(ctx))
 	require.NoError(t, Connector(uri.Connect).VerifyIsLatest(ctx))
 	var applied, tail int
 	require.NoError(t, db.QueryRowContext(ctx, `SELECT count(*),max(canonical_position) FROM ms_oncall_migration_provenance`).Scan(&applied, &tail))
-	require.Equal(t, 309, applied)
-	require.Equal(t, 309, tail)
+	require.Equal(t, position, applied)
+	require.Equal(t, position, tail)
 	var up int
 	require.NoError(t, db.QueryRowContext(ctx, `SELECT count(*) FROM gorp_migrations`).Scan(&up))
-	require.Equal(t, 309, up)
+	require.Equal(t, position, up)
 	conn, err := uri.Connect(ctx)
 	require.NoError(t, err)
 	defer func() { require.NoError(t, conn.Close(ctx)) }()
@@ -96,9 +121,16 @@ func boundary1DB(t *testing.T) (context.Context, *sql.DB) {
 	require.NoError(t, err)
 	headerAndSchema := strings.SplitN(string(canonical), "\n\n", 2)
 	require.Len(t, headerAndSchema, 2)
-	require.True(t, headerAndSchema[1] == schema.String(), "fresh309 canonical schema body differs")
-	t.Logf("fresh Migration0->309; Applied UP=%d canonical tail=%d VerifyAll/Latest PASS", up, tail)
-	return ctx, db
+	require.True(t, headerAndSchema[1] == schema.String(), "fresh canonical schema body differs")
+	t.Logf("fresh UP=%d provenance=%d tail=%d (%s) schema and VerifyAll/Latest PASS", up, applied, tail, history.latest().Name)
+
+	cfg, err := uri.ConnConfig()
+	require.NoError(t, err)
+	cfg.Tracer = boundary1Trace{}
+	traced := stdlib.OpenDB(*cfg)
+	traced.SetMaxOpenConns(4)
+	t.Cleanup(func() { require.NoError(t, traced.Close()) })
+	return ctx, traced
 }
 
 func boundary1PG(t *testing.T, ctx context.Context, db *sql.DB, k boundary1Kind, in boundary1Input) (int, int, bool) {
@@ -143,10 +175,23 @@ func boundary1Persist(t *testing.T, ctx context.Context, db *sql.DB, k boundary1
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = tx.Rollback() })
 	require.NoError(t, control.append(ctx, tx))
-	if want == nil {
-		require.NoError(t, in.append(ctx, tx))
-	} else {
-		require.ErrorIs(t, in.append(ctx, tx), want)
+	var queries []error
+	err = in.append(context.WithValue(ctx, boundary1Trace{}, &queries), tx)
+	require.ErrorIs(t, err, want)
+	switch {
+	case sqlRejected:
+		require.Len(t, queries, 1)
+		var pg *pgconn.PgError
+		require.ErrorAs(t, queries[0], &pg)
+		require.Equal(t, "23514", pg.Code)
+		require.Equal(t, k.table, pg.TableName)
+		require.Equal(t, k.constraint, pg.ConstraintName)
+		t.Logf("Append SQLSTATE %s %s.%s", pg.Code, pg.TableName, pg.ConstraintName)
+	case want != nil:
+		require.Empty(t, queries, "Go must reject before persistence")
+	default:
+		require.Len(t, queries, 1)
+		require.NoError(t, queries[0])
 	}
 	var visible int
 	require.NoError(t, observer.QueryRowContext(ctx, `SELECT count(*) FROM `+k.table+` WHERE event_id IN ($1,$2)`, in.id, control.id).Scan(&visible))
@@ -168,23 +213,29 @@ func boundary1Persist(t *testing.T, ctx context.Context, db *sql.DB, k boundary1
 	}
 	var after, effects int
 	require.NoError(t, observer.QueryRowContext(ctx, `SELECT count(*) FROM `+k.table).Scan(&after))
+	require.NoError(t, observer.QueryRowContext(ctx, `SELECT count(*) FROM `+k.table+` WHERE event_id IN ($1,$2)`, in.id, control.id).Scan(&visible))
 	if want == nil {
+		require.Equal(t, 2, visible)
 		require.Equal(t, before+2, after)
 		require.NoError(t, observer.QueryRowContext(ctx, `SELECT jsonb_array_length(effects) FROM `+k.table+` WHERE event_id=$1`, in.id).Scan(&effects))
 		var decoded []json.RawMessage
 		require.NoError(t, json.Unmarshal(in.raw, &decoded))
 		require.Len(t, decoded, effects)
 		var stored int
-		require.NoError(t, observer.QueryRowContext(ctx, `SELECT octet_length(effects::text) FROM `+k.table+` WHERE event_id=$1`, in.id).Scan(&stored))
+		var identical bool
+		require.NoError(t, observer.QueryRowContext(ctx, `SELECT octet_length(effects::text), effects = $2::jsonb FROM `+k.table+` WHERE event_id=$1`, in.id, string(in.raw)).Scan(&stored, &identical))
+		require.True(t, identical)
 		var measured int
 		require.NoError(t, observer.QueryRowContext(ctx, `SELECT octet_length($1::jsonb::text)`, string(in.raw)).Scan(&measured))
 		require.Equal(t, measured, stored)
 	} else {
+		require.Zero(t, visible)
 		require.Equal(t, before, after, "no partial, false success or B2 effects rows")
 	}
 	require.NoError(t, observer.QueryRowContext(ctx, `SELECT to_jsonb(e)::text FROM `+k.table+` e WHERE event_id=$1`, seed.id).Scan(&seedAfter))
 	require.Equal(t, seedBefore, seedAfter)
 	require.NoError(t, db.PingContext(ctx))
+	t.Logf("Append queries=%d committed control+event=%d rows=%d->%d seed unchanged", len(queries), visible, before, after)
 }
 
 func TestPostgresAuditAppenderBoundary1Count(t *testing.T) {
@@ -196,6 +247,7 @@ func TestPostgresAuditAppenderBoundary1Count(t *testing.T) {
 					in := k.build(t, n, false, 0)
 					count, bytes, valid := boundary1PG(t, ctx, db, k, in)
 					require.Equal(t, n, count)
+					require.LessOrEqual(t, len(in.raw), 8388608)
 					require.LessOrEqual(t, bytes, 8388608)
 					require.Equal(t, n <= 16384, valid)
 					var want error
@@ -206,7 +258,7 @@ func TestPostgresAuditAppenderBoundary1Count(t *testing.T) {
 						require.NoError(t, in.validate())
 					}
 					boundary1Persist(t, ctx, db, k, in, want, false)
-					t.Logf("effects=%d compact=%d PG effects::text=%d SQL valid=%t; rejection=%v; count overflow PRE-PERSISTENCE; audit-only persistence/rollback verified", count, len(in.raw), bytes, valid, want)
+					t.Logf("effects=%d compact=%d PG effects::text=%d SQL valid=%t; rejection=%v; audit-only persistence/rollback verified", count, len(in.raw), bytes, valid, want)
 				})
 			}
 		})
@@ -243,6 +295,7 @@ func TestPostgresAuditAppenderBoundary1Bytes(t *testing.T) {
 							require.Less(t, shorter, n)
 							in := k.build(t, n, true, shorter)
 							count, bytes, valid := boundary1PG(t, ctx, db, k, in)
+							require.Equal(t, n, count)
 							require.Less(t, count, 16384)
 							var want error
 							sqlRejected := false
