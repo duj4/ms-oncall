@@ -1,6 +1,8 @@
 #!/bin/sh
 set -e
 
+/bin/resetdb -check
+
 export PGDATA=/var/lib/postgresql/data PGUSER=postgres DB_URL=postgresql://postgres@
 
 if ! test -f /init-db

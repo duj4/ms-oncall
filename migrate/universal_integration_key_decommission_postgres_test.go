@@ -101,14 +101,11 @@ func TestPostgresUniversalIntegrationKeyDecommission(t *testing.T) {
 		require.ErrorContains(t, err, "alert source is retired")
 	}
 	up()
-	rolledBack, err := migrations.Down(ctx, "webhook-contact-method-private")
-	require.NoError(t, err)
-	require.Equal(t, 1, rolledBack)
-	require.Equal(t, "0", dump(`SELECT count(*)::text FROM uik_config`))
-	require.Equal(t, oldTypeOrder, dump(typeOrderQuery))
-	require.Equal(t, "universal", dump(`SELECT 'universal'::enum_integration_keys_type::text`))
+	requireLowerTarget(t, ctx, migrations, "webhook-contact-method-private")
+	requireAdvance(t, ctx, migrations, retiredUIKMigration, 0)
+	require.Equal(t, "true", dump(`SELECT (to_regclass('uik_config') IS NULL)::text`))
+	require.Equal(t, strings.TrimSuffix(oldTypeOrder, ",universal"), dump(typeOrderQuery))
 	require.Equal(t, before, dump(snapshot, key, alertID, event))
-	up()
 	exec(`UPDATE alerts SET summary='Updated historical alert', source=source WHERE id=$1`, alertID)
 	require.Equal(t, "universal", dump(`SELECT source::text FROM alerts WHERE id=$1`, alertID))
 }

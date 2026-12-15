@@ -9,7 +9,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/stretchr/testify/require"
 	pgdump "github.com/target/goalert/devtools/pgdump-lite"
 )
@@ -58,12 +57,7 @@ func TestPostgresServiceUpdateAuditMigration(t *testing.T) {
 	var at290 int
 	require.NoError(t, conn.QueryRow(ctx, `SELECT count(*) FROM ms_oncall_migration_provenance`).Scan(&at290))
 	require.Equal(t, 290, at290)
-	n, err = Connector(testDB.Connect).Down(ctx, h.entries[288].Name)
-	require.Error(t, err)
-	require.Zero(t, n)
-	var originalDown *pgconn.PgError
-	require.ErrorAs(t, err, &originalDown)
-	require.Equal(t, "55000", originalDown.Code)
+	requireLowerTarget(t, ctx, Connector(testDB.Connect), h.entries[288].Name)
 	n, err = Connector(testDB.Connect).Up(ctx, h.entries[289].Name)
 	require.NoError(t, err)
 	require.Zero(t, n)
@@ -81,12 +75,7 @@ func TestPostgresServiceUpdateAuditMigration(t *testing.T) {
 	var version string
 	require.NoError(t, conn.QueryRow(ctx, `SHOW server_version`).Scan(&version))
 	t.Log("real PostgreSQL", version)
-	n, err = Connector(testDB.Connect).Down(ctx, h.entries[288].Name)
-	require.Error(t, err)
-	require.Zero(t, n)
-	var pg *pgconn.PgError
-	require.ErrorAs(t, err, &pg)
-	require.Equal(t, "55000", pg.Code)
+	requireLowerTarget(t, ctx, Connector(testDB.Connect), h.entries[288].Name)
 	require.NoError(t, Connector(testDB.Connect).VerifyAll(ctx))
 	require.NoError(t, Connector(testDB.Connect).VerifyIsLatest(ctx))
 	var after int
@@ -97,5 +86,5 @@ func TestPostgresServiceUpdateAuditMigration(t *testing.T) {
 		require.NoError(t, err)
 		require.NoError(t, os.WriteFile(path, []byte("--\n-- pgdump-lite database dump\n--\n\n"+schema.String()), 0600))
 	}
-	t.Log("289 -> explicit 290 -> latest, repeat no-op, logged storage, provenance and fail-closed Down verified")
+	t.Log("289 -> explicit 290 -> latest, repeat no-op, logged storage, provenance and lower target rejection verified")
 }

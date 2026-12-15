@@ -66,17 +66,14 @@ func TestPersonalGraphQLKeyMigration(t *testing.T) {
 		platform_admin,authority_version,name,created_at,expires_at)
 		VALUES (gen_random_uuid(),$1,decode(repeat('d1',32),'hex'),gen_random_uuid(),'ORG_MEMBER',false,1,
 			'Synthetic lifecycle',now(),now()+interval '24 hours')`, previousID)
-	_, err = migrations.Down(ctx, baseline)
-	require.ErrorContains(t, err, "downgrade would lose")
+	requireMigrationRefusal(t, migrations, baseline)
 	require.ErrorContains(t, migrations.VerifyIsLatest(ctx), "latest migration in DB is '"+migration314ID+"' but expected")
 	exec("DELETE FROM personal_graphql_api_keys")
 
-	n, err = migrations.Down(ctx, baseline)
-	require.NoError(t, err)
-	require.Equal(t, 1, n)
+	requireMigrationRefusal(t, migrations, baseline)
 	n, err = migrations.Up(ctx, migration314)
 	require.NoError(t, err)
-	require.Equal(t, 1, n)
+	require.Equal(t, 0, n)
 	require.Equal(t, canonical, canonicalSchemaThrough(t, conn, migration314ID))
 
 	exec(`INSERT INTO product_audit_events (event_id,request_id,attempt_id,operation,actor_kind,
@@ -85,8 +82,7 @@ func TestPersonalGraphQLKeyMigration(t *testing.T) {
 		VALUES (gen_random_uuid(),gen_random_uuid(),gen_random_uuid(),'personal_key.revoke','human',
 			$1,'current_local_user_organization_at_admission','org_member','ORG_MEMBER',gen_random_uuid(),
 			gen_random_uuid(),'committed','applied',now())`, previousID)
-	_, err = migrations.Down(ctx, baseline)
-	require.ErrorContains(t, err, "downgrade would lose")
+	requireMigrationRefusal(t, migrations, baseline)
 	require.ErrorContains(t, migrations.VerifyIsLatest(ctx), "latest migration in DB is '"+migration314ID+"' but expected")
 
 	freshMigrations, fresh := database()

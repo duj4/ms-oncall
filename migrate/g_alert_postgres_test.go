@@ -78,14 +78,12 @@ func TestPostgresGAlertUpgradeDedupNamespaces(t *testing.T) {
 	applied, err := migrator.Up(ctx, "alert-operations")
 	require.NoError(t, err)
 	require.Equal(t, 1, applied)
-	_, err = migrator.Down(ctx, "slack-signal-decommission")
-	require.ErrorContains(t, err, "forward-only")
+	requireLowerTarget(t, ctx, migrator, "slack-signal-decommission")
 	applied, err = migrator.Up(ctx, "notification-response")
 	require.NoError(t, err)
 	require.Equal(t, 1, applied)
-	// Exercise the notification downgrade guard before later migrations can mask it.
-	_, err = migrator.Down(ctx, "alert-operations")
-	require.ErrorContains(t, err, "Notification response authority migration is forward-only")
+	// Verify lower-target rejection at the notification boundary itself.
+	requireLowerTarget(t, ctx, migrator, "alert-operations")
 	applied, err = migrator.Up(ctx, "")
 	require.NoError(t, err)
 	require.Equal(t, len(Names())-321, applied)
@@ -103,8 +101,7 @@ func TestPostgresGAlertUpgradeDedupNamespaces(t *testing.T) {
 			WHERE service_id=$1 AND summary=$2`, fixture.service, summary).Scan(&actual))
 		require.Equal(t, wanted, actual, summary)
 	}
-	_, err = migrator.Down(ctx, "slack-signal-decommission")
-	require.ErrorContains(t, err, "forward-only")
+	requireLowerTarget(t, ctx, migrator, "slack-signal-decommission")
 	require.NoError(t, migrator.VerifyAll(ctx))
 }
 
@@ -122,9 +119,8 @@ func testGAlertNotificationLifecycle(t *testing.T, combined bool) {
 	n, err := m.Up(ctx, "notification-response")
 	require.NoError(t, err)
 	require.Equal(t, 2, n)
-	// Exercise the notification downgrade guard before later migrations can mask it.
-	_, err = m.Down(ctx, "alert-operations")
-	require.ErrorContains(t, err, "Notification response authority migration is forward-only")
+	// Verify lower-target rejection at the notification boundary itself.
+	requireLowerTarget(t, ctx, m, "alert-operations")
 	n, err = m.Up(ctx, "")
 	require.NoError(t, err)
 	require.Equal(t, len(Names())-321, n)
@@ -227,7 +223,6 @@ func testGAlertNotificationLifecycle(t *testing.T, combined bool) {
 		(SELECT count(*) FROM alert_notification_delivery_attempts),
 		(SELECT count(*) FROM alert_notification_response_results)`).Scan(&members, &attempts, &results))
 	require.Equal(t, [3]int{}, [3]int{members, attempts, results})
-	_, err = m.Down(ctx, "slack-signal-decommission")
-	require.ErrorContains(t, err, "forward-only")
+	requireLowerTarget(t, ctx, m, "slack-signal-decommission")
 	require.NoError(t, m.VerifyAll(ctx))
 }

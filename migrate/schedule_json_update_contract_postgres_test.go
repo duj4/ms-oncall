@@ -103,7 +103,13 @@ func scheduleJSONNoPartial(t *testing.T, ctx context.Context, db *sql.DB, id uui
 	require.Equal(t, old, scheduleJSONInventory(t, ctx, db, id))
 }
 
-func TestPostgresScheduleJSON308AuditCoexistence(t *testing.T) {
+func TestPostgresScheduleJSON308AuditCoexistence(t *testing.T) { checkScheduleAuditBoundary(t, false) }
+
+// Exercise the same refusal and data assertions at a compatible prefix,
+// independently of the historical tail test and its later prerequisites.
+func TestPostgresForwardScheduleAudit(t *testing.T) { checkScheduleAuditBoundary(t, true) }
+
+func checkScheduleAuditBoundary(t *testing.T, boundary bool) {
 	ctx, uri, db := boundedAuditDB(t, 307)
 	// Existing accepted v1/v2 appenders, with all their original validators.
 	scheduleV1, rotationV1, updateV2 := sd6SchemaEvent(sraudit.Schedule), sd6SchemaEvent(sraudit.Rotation), u03SchemaEvent()
@@ -111,9 +117,13 @@ func TestPostgresScheduleJSON308AuditCoexistence(t *testing.T) {
 		u03SchemaAppend(t, db, e)
 	}
 	before := u03HistoryRows(t, db)
-	n, err := Connector(uri.Connect).Up(ctx, "")
+	target, steps := "", len(Names())-307
+	if boundary {
+		target, steps = Names()[308-1], 308-307
+	}
+	n, err := Connector(uri.Connect).Up(ctx, target)
 	require.NoError(t, err)
-	require.Equal(t, len(Names())-307, n)
+	require.Equal(t, steps, n)
 	require.Equal(t, before, u03HistoryRows(t, db), "old audit rows must be byte-equivalent after 308")
 	for _, e := range []sraudit.Event{scheduleV1, rotationV1, updateV2} {
 		u03SchemaAppend(t, db, e)
@@ -129,8 +139,11 @@ func TestPostgresScheduleJSON308AuditCoexistence(t *testing.T) {
 			jsonWriterCode(t, err, "55000")
 		}
 	}
-	n, err = Connector(uri.Connect).Down(ctx, Names()[306])
-	require.Error(t, err)
-	require.Zero(t, n)
-	require.NoError(t, Connector(uri.Connect).VerifyIsLatest(ctx))
+	requireLowerTarget(t, ctx, Connector(uri.Connect), Names()[306])
+	if boundary {
+		requireAdvance(t, ctx, Connector(uri.Connect), target, 0)
+	}
+	if !boundary {
+		require.NoError(t, Connector(uri.Connect).VerifyIsLatest(ctx))
+	}
 }

@@ -28,11 +28,19 @@ func TestIntegrationKeyDeleteAudit298CanonicalHistory(t *testing.T) {
 	require.Equal(t, "25128ab8440376947a0162aa3f81926e6d6fa77b7d9b7adfc9d644127952feeb", fmt.Sprintf("%x", sha256.Sum256(prefix)))
 }
 func TestPostgresIntegrationKeyDeleteAuditSchemaAndReplay(t *testing.T) {
+	checkKeyHistoryBoundary(t, false)
+}
+
+// Exercise the same refusal and data assertions at a compatible prefix,
+// independently of the historical tail test and its later prerequisites.
+func TestPostgresForwardKeyHistory(t *testing.T) { checkKeyHistoryBoundary(t, true) }
+
+func checkKeyHistoryBoundary(t *testing.T, boundary bool) {
 	for _, start := range []int{297, 298} {
-		t.Run(fmt.Sprint(start), func(t *testing.T) { integrationKeyDeleteAuditSchemaAndReplay(t, start) })
+		t.Run(fmt.Sprint(start), func(t *testing.T) { integrationKeyDeleteAuditSchemaAndReplay(t, start, boundary) })
 	}
 }
-func integrationKeyDeleteAuditSchemaAndReplay(t *testing.T, start int) {
+func integrationKeyDeleteAuditSchemaAndReplay(t *testing.T, start int, boundary bool) {
 	ctx, uri, db := boundedAuditDB(t, start)
 	var version string
 	require.NoError(t, db.QueryRowContext(ctx, `SELECT current_setting('server_version')`).Scan(&version))
@@ -45,11 +53,19 @@ func integrationKeyDeleteAuditSchemaAndReplay(t *testing.T, start int) {
 	require.NoError(t, err)
 	var safe uuid.UUID
 	require.NoError(t, db.QueryRowContext(ctx, `INSERT INTO integration_keys(id,service_id,name,type) VALUES($1,$2,'SYNTHETIC_NAME_SECRET','generic') RETURNING audit_resource_id`, credential, svc).Scan(&safe))
-	n, err := Connector(uri.Connect).Up(ctx, "")
+	target, steps := "", len(Names())-start
+	if boundary {
+		target, steps = Names()[311-1], 311-start
+	}
+	n, err := Connector(uri.Connect).Up(ctx, target)
 	require.NoError(t, err)
-	require.Equal(t, len(Names())-start, n)
-	require.NoError(t, Connector(uri.Connect).VerifyAll(ctx))
-	require.NoError(t, Connector(uri.Connect).VerifyIsLatest(ctx))
+	require.Equal(t, steps, n)
+	if !boundary {
+		require.NoError(t, Connector(uri.Connect).VerifyAll(ctx))
+	}
+	if !boundary {
+		require.NoError(t, Connector(uri.Connect).VerifyIsLatest(ctx))
+	}
 	var unchanged uuid.UUID
 	require.NoError(t, db.QueryRowContext(ctx, `SELECT audit_resource_id FROM integration_keys WHERE id=$1`, credential).Scan(&unchanged))
 	require.Equal(t, safe, unchanged)
@@ -114,6 +130,8 @@ func integrationKeyDeleteAuditSchemaAndReplay(t *testing.T, start int) {
 	var after string
 	require.NoError(t, db.QueryRowContext(ctx, `SELECT to_jsonb(e)::text FROM integration_key_delete_audit_events e WHERE event_id=$1`, e.EventID).Scan(&after))
 	require.Equal(t, raw, after)
-	_, err = Connector(uri.Connect).Down(ctx, "service-cascade-b2-effects")
-	require.Error(t, err)
+	requireLowerTarget(t, ctx, Connector(uri.Connect), "service-cascade-b2-effects")
+	if boundary {
+		requireAdvance(t, ctx, Connector(uri.Connect), target, 0)
+	}
 }

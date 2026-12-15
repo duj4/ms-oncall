@@ -129,39 +129,30 @@ func TestPostgresResourceRootOrganizationOwnershipMigration(t *testing.T) {
 		}
 	})
 
-	t.Run("safe empty Down and populated refusal", func(t *testing.T) {
+	t.Run("empty and populated lower target refusal", func(t *testing.T) {
 		testDB := newPostgresTestDatabase(t, admission)
 		if count, err := Connector(testDB.Connect).Up(ctx, position281.Name); err != nil {
 			t.Fatal(err)
 		} else if count != int(position281.Position) {
 			t.Fatalf("clean chain applied %d migrations, want %d", count, int(position281.Position))
 		}
-		if count, err := Connector(testDB.Connect).Down(ctx, position280.Name); err != nil {
-			t.Fatal(err)
-		} else if count != 1 {
-			t.Fatalf("empty position-281 Down applied %d migrations, want 1", count)
-		}
-		assertResourceRootOwnershipSchema(t, ctx, testDB, false)
-		assertResourceRootOwnershipProvenance(t, ctx, testDB, position281, false)
-		if count, err := Connector(testDB.Connect).Up(ctx, position281.Name); err != nil {
-			t.Fatal(err)
-		} else if count != 1 {
-			t.Fatalf("position-281 reapply applied %d migrations, want 1", count)
-		}
-
+		requireLowerTarget(t, ctx, testDB.Connect, position280.Name)
+		assertResourceRootOwnershipSchema(t, ctx, testDB, true)
+		assertResourceRootOwnershipProvenance(t, ctx, testDB, position281, true)
+		requireAdvance(t, ctx, testDB.Connect, position281.Name, 0)
 		conn, err := testDB.Connect(ctx)
 		if err != nil {
 			t.Fatal(err)
 		}
 		organizationID := uuid.New()
-		insertResourceTestNormalOrganization(t, ctx, conn, organizationID, "down-refusal")
+		insertResourceTestNormalOrganization(t, ctx, conn, organizationID, "lower-refusal")
 		policyID := uuid.New()
-		if err := insertResourceRoot(ctx, conn, "escalation_policies", organizationID, policyID, "down-refusal"); err != nil {
+		if err := insertResourceRoot(ctx, conn, "escalation_policies", organizationID, policyID, "lower-refusal"); err != nil {
 			conn.Close(ctx)
 			t.Fatal(err)
 		}
 		for _, table := range []string{"services", "schedules", "rotations"} {
-			if err := insertResourceRoot(ctx, conn, table, organizationID, policyID, "down-refusal"); err != nil {
+			if err := insertResourceRoot(ctx, conn, table, organizationID, policyID, "lower-refusal"); err != nil {
 				conn.Close(ctx)
 				t.Fatal(err)
 			}
@@ -170,15 +161,7 @@ func TestPostgresResourceRootOrganizationOwnershipMigration(t *testing.T) {
 			t.Fatal(err)
 		}
 
-		count, err := Connector(testDB.Connect).Down(ctx, position280.Name)
-		if count != 0 || err == nil {
-			t.Fatalf("populated position-281 Down = (%d, %v), want zero applied and refusal", count, err)
-		}
-		var databaseError *pgconn.PgError
-		if !errors.As(err, &databaseError) || databaseError.Code != "55000" ||
-			databaseError.Message != "position-281 downgrade refused: resource rows retain Organization ownership" {
-			t.Fatalf("populated position-281 Down error = %#v / %v", databaseError, err)
-		}
+		requireLowerTarget(t, ctx, testDB.Connect, position280.Name)
 		assertResourceRootOwnershipSchema(t, ctx, testDB, true)
 		assertResourceRootOwnershipProvenance(t, ctx, testDB, position281, true)
 		if count, err := Connector(testDB.Connect).Up(ctx, ""); err != nil {
@@ -191,7 +174,7 @@ func TestPostgresResourceRootOrganizationOwnershipMigration(t *testing.T) {
 		}
 	})
 
-	t.Run("concurrent committed create forces Down refusal", func(t *testing.T) {
+	t.Run("lower target refused while create is uncommitted", func(t *testing.T) {
 		testDB := newPostgresTestDatabase(t, admission)
 		if count, err := Connector(testDB.Connect).Up(ctx, position281.Name); err != nil {
 			t.Fatal(err)
@@ -205,7 +188,7 @@ func TestPostgresResourceRootOrganizationOwnershipMigration(t *testing.T) {
 		}
 		defer insertConn.Close(ctx)
 		organizationID := uuid.New()
-		insertResourceTestNormalOrganization(t, ctx, insertConn, organizationID, "concurrent-down")
+		insertResourceTestNormalOrganization(t, ctx, insertConn, organizationID, "concurrent-insert")
 
 		insertTx, err := insertConn.Begin(ctx)
 		if err != nil {
@@ -220,93 +203,23 @@ func TestPostgresResourceRootOrganizationOwnershipMigration(t *testing.T) {
 		scheduleID := uuid.New()
 		if _, err := insertTx.Exec(ctx, `
 			INSERT INTO public.schedules (id, organization_id, name, description, time_zone)
-			VALUES ($1, $2, 'Concurrent Down Schedule', 'concurrent down', 'Etc/UTC')
+			VALUES ($1, $2, 'Concurrent Schedule', 'concurrent insert', 'Etc/UTC')
 		`, scheduleID, organizationID); err != nil {
 			t.Fatal(err)
 		}
 
-		applicationName := "resource-root-down-" + uuid.NewString()
-		down := Connector(func(ctx context.Context) (*pgx.Conn, error) {
-			conn, err := testDB.Connect(ctx)
-			if err != nil {
-				return nil, err
-			}
-			if _, err := conn.Exec(ctx, "SELECT set_config('application_name', $1, false)", applicationName); err != nil {
-				_ = conn.Close(ctx)
-				return nil, err
-			}
-			return conn, nil
-		})
-		type downResult struct {
-			count int
-			err   error
+		// The lower Up request must finish without modifying the schema while the real writer is still open.
+		requireLowerTarget(t, ctx, testDB.Connect, position280.Name)
+		if err := insertTx.Commit(ctx); err != nil {
+			t.Fatal(err)
 		}
-		downResultCh := make(chan downResult, 1)
-		downCtx, cancelDown := context.WithTimeout(ctx, 30*time.Second)
-		defer cancelDown()
-		go func() {
-			count, err := down.Down(downCtx, position280.Name)
-			downResultCh <- downResult{count: count, err: err}
-		}()
-
+		insertCommitted = true
 		observer, err := testDB.Connect(ctx)
 		if err != nil {
 			t.Fatal(err)
 		}
 		defer observer.Close(ctx)
-		lockCtx, cancelLock := context.WithTimeout(ctx, 10*time.Second)
-		defer cancelLock()
-		lockPoll := time.NewTicker(10 * time.Millisecond)
-		defer lockPoll.Stop()
-		for {
-			var waiting bool
-			err := observer.QueryRow(lockCtx, `
-				SELECT EXISTS (
-					SELECT 1
-					FROM pg_catalog.pg_locks AS l
-					JOIN pg_catalog.pg_stat_activity AS a ON a.pid = l.pid
-					WHERE a.application_name = $1
-						AND l.locktype = 'relation'
-						AND l.relation = 'public.schedules'::regclass
-						AND l.mode = 'AccessExclusiveLock'
-						AND NOT l.granted
-				)
-			`, applicationName).Scan(&waiting)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if waiting {
-				break
-			}
-			select {
-			case result := <-downResultCh:
-				t.Fatalf("position-281 Down completed before reaching the required lock boundary: (%d, %v)", result.count, result.err)
-			case <-lockCtx.Done():
-				t.Fatalf("observe blocked position-281 Down: %v", lockCtx.Err())
-			case <-lockPoll.C:
-			}
-		}
-		select {
-		case result := <-downResultCh:
-			t.Fatalf("position-281 Down did not remain blocked by the uncommitted create: (%d, %v)", result.count, result.err)
-		default:
-		}
-
-		if err := insertTx.Commit(ctx); err != nil {
-			t.Fatal(err)
-		}
-		insertCommitted = true
-
-		result := <-downResultCh
-		if result.count != 0 || result.err == nil {
-			t.Fatalf("concurrent populated position-281 Down = (%d, %v), want zero applied and refusal", result.count, result.err)
-		}
-		var databaseError *pgconn.PgError
-		if !errors.As(result.err, &databaseError) || databaseError.Code != "55000" ||
-			databaseError.Message != "position-281 downgrade refused: resource rows retain Organization ownership" {
-			t.Fatalf("concurrent populated position-281 Down error = %#v / %v", databaseError, result.err)
-		}
-
+		requireLowerTarget(t, ctx, testDB.Connect, position280.Name)
 		var persistedOrganizationID uuid.UUID
 		if err := observer.QueryRow(ctx, `SELECT organization_id FROM public.schedules WHERE id = $1`, scheduleID).Scan(&persistedOrganizationID); err != nil {
 			t.Fatal(err)

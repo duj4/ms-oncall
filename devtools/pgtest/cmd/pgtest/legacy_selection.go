@@ -40,6 +40,7 @@ func discoveredSuite(target string) suiteSpec {
 // descendant to complete successfully.
 func init() {
 	suites["legacy-app"] = suiteSpec{target: "./app", variableSubtests: true, tests: map[string][]string{
+		"TestMigrationStartup":                              nil,
 		"TestCalendarProductPolicyBeforePostgresLocks":      nil,
 		"TestCalendarProductPolicyCleanupCascades":          nil,
 		"TestCalendarProductPolicyConfigPersistence":        nil,

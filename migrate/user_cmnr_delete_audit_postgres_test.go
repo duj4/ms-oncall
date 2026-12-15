@@ -126,9 +126,7 @@ func TestPostgresCMNRDeleteAuditUpgradeReplayAndStrictSQL(t *testing.T) {
 	require.Zero(t, fks)
 	require.NoError(t, db.QueryRowContext(ctx, `SELECT count(*) FROM pg_class c,LATERAL aclexplode(c.relacl) a WHERE c.oid='user_cmnr_delete_audit_events'::regclass AND a.grantee=0`).Scan(&grants))
 	require.Zero(t, grants)
-	n, err = Connector(uri.Connect).Down(ctx, "service-delete-audit")
-	require.Error(t, err)
-	require.Zero(t, n)
+	requireLowerTarget(t, ctx, Connector(uri.Connect), "service-delete-audit")
 	require.NoError(t, db.QueryRowContext(ctx, `SELECT to_jsonb(e)::text FROM user_cmnr_delete_audit_events e`).Scan(&after))
 	require.JSONEq(t, eventBefore, after)
 	// A second EventID for an identical successful attempt/root is rejected.

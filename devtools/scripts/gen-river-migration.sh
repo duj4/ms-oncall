@@ -22,8 +22,3 @@ echo "" >>$TARGET
 echo "-- +migrate Up" >>$TARGET
 
 go tool river migrate-get --version $VERSION --up >>$TARGET
-
-echo "" >>$TARGET
-echo "-- +migrate Down" >>$TARGET
-
-go tool river migrate-get --version $VERSION --down >>$TARGET

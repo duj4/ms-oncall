@@ -64,30 +64,25 @@ func TestServiceIntegrationKeyExpiryMigration(t *testing.T) {
 	canonical := canonicalSchemaThrough(t, conn, migration313ID)
 
 	exec("INSERT INTO organization_expiry_recipients VALUES ($1, ARRAY['team@example.test'], ARRAY['team@example.test'], 1)", org)
-	_, err = migrations.Down(ctx, baseline)
-	require.ErrorContains(t, err, "downgrade would lose")
+	requireMigrationRefusal(t, migrations, baseline)
 	verify313(migrations)
 	exec("DELETE FROM organization_expiry_recipients WHERE organization_id=$1", org)
 
 	exec(`INSERT INTO integration_key_expiry_reminders (key_audit_id, stage, destination_digest, stage_end)
 		SELECT audit_resource_id, 14, decode(repeat('ab',32),'hex'), expires_at
 		FROM integration_keys WHERE id=$1`, keyID)
-	_, err = migrations.Down(ctx, baseline)
-	require.ErrorContains(t, err, "downgrade would lose")
+	requireMigrationRefusal(t, migrations, baseline)
 	verify313(migrations)
 	exec("DELETE FROM integration_key_expiry_reminders")
 	exec("INSERT INTO river_job (kind, queue, args, max_attempts) VALUES ('integration_key_expiry_scan','integration-key-expiry','{}',1)")
-	_, err = migrations.Down(ctx, baseline)
-	require.ErrorContains(t, err, "downgrade would lose")
+	requireMigrationRefusal(t, migrations, baseline)
 	verify313(migrations)
 	exec("DELETE FROM river_job WHERE queue='integration-key-expiry'")
 
-	count, err = migrations.Down(ctx, baseline)
-	require.NoError(t, err)
-	require.Equal(t, 1, count)
+	requireMigrationRefusal(t, migrations, baseline)
 	count, err = migrations.Up(ctx, migration313)
 	require.NoError(t, err)
-	require.Equal(t, 1, count)
+	require.Equal(t, 0, count)
 	require.Equal(t, canonical, canonicalSchemaThrough(t, conn, migration313ID))
 
 	exec(`INSERT INTO product_audit_events (event_id, request_id, attempt_id, operation,
@@ -95,8 +90,7 @@ func TestServiceIntegrationKeyExpiryMigration(t *testing.T) {
 		outcome, reason_code, occurred_at)
 		VALUES (gen_random_uuid(),gen_random_uuid(),gen_random_uuid(),'service.expiry_recipients.update',
 			'unknown','unknown','unknown','unknown',$1,$2,'committed','applied',now())`, serviceID, org)
-	_, err = migrations.Down(ctx, baseline)
-	require.ErrorContains(t, err, "downgrade would lose")
+	requireMigrationRefusal(t, migrations, baseline)
 	verify313(migrations)
 
 	freshMigrations, fresh := allocate()

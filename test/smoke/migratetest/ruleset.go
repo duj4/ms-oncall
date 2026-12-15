@@ -6,7 +6,6 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
-	"github.com/target/goalert/devtools/pgdump-lite"
 )
 
 // IgnoreRule is a rule to ignore differences in a snapshot.
@@ -15,24 +14,16 @@ type IgnoreRule struct {
 	MigrationName string
 	TableName     string
 	ColumnName    string
-
-	// ExtraRows will ignore extra/leftover rows in the table when migrating down.
-	ExtraRows bool
-
-	// MissingRows will ignore missing rows in the table when migrating down (e.g., table was dropped).
-	MissingRows bool
 }
 
 // RuleSet is a set of IgnoreRules.
 type RuleSet []IgnoreRule
 
 type tableRules struct {
-	AllowExtra    bool
-	AllowMissing  bool
 	IgnoreColumns []string
 }
 
-func (rs RuleSet) rulesForTable(t *testing.T, tableName string, isDown bool) tableRules {
+func (rs RuleSet) rulesForTable(t *testing.T, tableName string) tableRules {
 	t.Helper()
 
 	var r tableRules
@@ -45,37 +36,12 @@ func (rs RuleSet) rulesForTable(t *testing.T, tableName string, isDown bool) tab
 			continue
 		}
 
-		if isDown && rule.ExtraRows {
-			r.AllowExtra = true
-		}
-		if isDown && rule.MissingRows {
-			r.AllowMissing = true
-		}
 		if rule.ColumnName != "" {
 			r.IgnoreColumns = append(r.IgnoreColumns, rule.ColumnName)
 		}
 	}
 
 	return r
-}
-
-// RequireEqualDown will compare two snapshots and ignore any differences based on the rules in the RuleSet after a Down migration.
-func (rs RuleSet) RequireEqualDown(t *testing.T, expected, actual *Snapshot) {
-	t.Helper()
-
-	require.Subset(t, names(actual.Schema.Extensions), names(expected.Schema.Extensions), "Extensions were removed that shouldn't have been") // extensions can be added, but don't need to be removed
-
-	requireSameEntities(t, expected.Schema.Functions, actual.Schema.Functions, "Functions")
-	requireSameEntities(t, expected.Schema.Sequences, actual.Schema.Sequences, "Sequences")
-	requireSameEntities(t, expected.Schema.Tables, actual.Schema.Tables, "Tables")
-
-	requireSameEntitiesWith(t, expected.Schema.Enums, actual.Schema.Enums, "Enums", func(t *testing.T, e, act pgdump.Enum) {
-		t.Helper()
-
-		require.Subsetf(t, act.Values, e.Values, "Enum values from %s were removed that shouldn't have been", e.Name)
-	})
-
-	requireSameEntitiesWith(t, expected.TableData, actual.TableData, "Table Data", rs.makeRequireTableDataMatch(true))
 }
 
 type stringNameable interface {
@@ -129,7 +95,7 @@ func names[T nameable](items []T) []string {
 	return out
 }
 
-// AssertEqualUp will compare two snapshots and ignore any differences based on the rules in the RuleSet after the second Up migration.
+// RequireEqualUp will compare two snapshots and ignore any differences based on the rules in the RuleSet after the second Up migration.
 func (rs RuleSet) RequireEqualUp(t *testing.T, expected, actual *Snapshot) {
 	t.Helper()
 
@@ -140,40 +106,35 @@ func (rs RuleSet) RequireEqualUp(t *testing.T, expected, actual *Snapshot) {
 	requireSameEntities(t, expected.Schema.Extensions, actual.Schema.Extensions, "Extensions")
 	requireSameEntities(t, expected.Schema.Enums, actual.Schema.Enums, "Enums")
 
-	requireSameEntitiesWith(t, expected.TableData, actual.TableData, "Table Data", rs.makeRequireTableDataMatch(false))
+	requireSameEntitiesWith(t, expected.TableData, actual.TableData, "Table Data", rs.makeRequireTableDataMatch())
 }
 
-func (rs RuleSet) makeRequireTableDataMatch(isDown bool) func(*testing.T, TableSnapshot, TableSnapshot) {
+func (rs RuleSet) makeRequireTableDataMatch() func(*testing.T, TableSnapshot, TableSnapshot) {
 	return func(t *testing.T, exp, act TableSnapshot) {
 		t.Helper()
 
 		// ensure we're comparing apples to apples
 		require.Equalf(t, exp.Columns, act.Columns, "Table %s has wrong columns", exp.Name)
 
-		rules := rs.rulesForTable(t, exp.Name, isDown)
+		rules := rs.rulesForTable(t, exp.Name)
 		ignoreColIdx := make([]int, len(rules.IgnoreColumns))
 		for i, col := range rules.IgnoreColumns {
 			ignoreColIdx[i] = slices.Index(exp.Columns, col)
 		}
 
 		var hasErr bool
-		if !rules.AllowMissing {
-			// find any missing expected rows
-			for _, row := range exp.Rows {
-				if !containsRow(act.Rows, row, ignoreColIdx) {
-					t.Errorf("Table %s missing row: %v", exp.Name, row)
-					hasErr = true
-				}
+		// find any missing expected rows
+		for _, row := range exp.Rows {
+			if !containsRow(act.Rows, row, ignoreColIdx) {
+				t.Errorf("Table %s missing row: %v", exp.Name, row)
+				hasErr = true
 			}
 		}
-
-		if !rules.AllowExtra {
-			// find any extra rows in actual
-			for _, row := range act.Rows {
-				if !containsRow(exp.Rows, row, ignoreColIdx) {
-					t.Errorf("Table %s has extra row: %v", exp.Name, row)
-					hasErr = true
-				}
+		// find any extra rows in actual
+		for _, row := range act.Rows {
+			if !containsRow(exp.Rows, row, ignoreColIdx) {
+				t.Errorf("Table %s has extra row: %v", exp.Name, row)
+				hasErr = true
 			}
 		}
 

@@ -96,9 +96,7 @@ func TestPostgresExistingRootGlobalAuditUpgrade(t *testing.T) {
 	}
 	h, err := loadEmbeddedHistory()
 	require.NoError(t, err)
-	n, err = Connector(uri.Connect).Down(ctx, h.entries[290].Name)
-	require.Error(t, err, "downgrade must preserve immutable foreign-target audit history")
-	require.Zero(t, n)
+	requireLowerTarget(t, ctx, Connector(uri.Connect), h.entries[290].Name)
 	require.Equal(t, 3, boundedCount(t, db))
 	boundedEvidence(t, db, "global-existing-root-upgrade")
 }

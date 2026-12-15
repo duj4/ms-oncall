@@ -501,6 +501,7 @@ func parsePackage(raw []byte, packageName string, report *receipt, ordinary bool
 	released := make(map[string]bool)
 	extra := make(map[string]bool)
 	seenAttr := make(map[string]bool)
+	completedMigrations := 0
 	started := false
 	var failures []string
 	add := func(problem string) {
@@ -569,6 +570,16 @@ func parsePackage(raw []byte, packageName string, report *receipt, ordinary bool
 		parent := spec.parent(event.Test)
 		if event.Action != "output" && parent != "" && states[parent] != testRunning && states[parent] != testResumed {
 			add(fmt.Sprintf("subtest outside active selection at line %d", line))
+		}
+		if parent == campaignRoot && event.Action != "output" {
+			if completedMigrations >= len(campaignNames) || event.Test != campaignRoot+"/"+campaignNames[completedMigrations] || event.Action == "pause" || event.Action == "cont" {
+				add(fmt.Sprintf("non-contiguous campaign at line %d", line))
+			} else if event.Action == "pass" {
+				completedMigrations++
+			}
+		}
+		if event.Test == campaignRoot && (event.Action == "attr" || event.Action == "pass") && completedMigrations != len(campaignNames) {
+			add("campaign ended before the last migration")
 		}
 		switch event.Action {
 		case "run":

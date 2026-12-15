@@ -12,6 +12,7 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/stretchr/testify/require"
 	"github.com/target/goalert/service/deleteaudit"
+	"github.com/target/goalert/test/smoke/migratetest"
 	cmnraudit "github.com/target/goalert/user/cmnrdeleteaudit"
 )
 
@@ -31,6 +32,14 @@ func TestServiceCascade297CanonicalHistory(t *testing.T) {
 }
 
 func TestPostgresServiceCascadePG17HistoryAndPG19KeyIdentity(t *testing.T) {
+	checkCascadeHistoryBoundary(t, false)
+}
+
+// Exercise the same refusal and data assertions at a compatible prefix,
+// independently of the historical tail test and its later prerequisites.
+func TestPostgresForwardCascadeHistory(t *testing.T) { checkCascadeHistoryBoundary(t, true) }
+
+func checkCascadeHistoryBoundary(t *testing.T, boundary bool) {
 	for _, start := range []int{294, 295, 296} {
 		t.Run(fmt.Sprint(start), func(t *testing.T) {
 			ctx, uri, db := boundedAuditDB(t, start)
@@ -60,11 +69,19 @@ func TestPostgresServiceCascadePG17HistoryAndPG19KeyIdentity(t *testing.T) {
 			var before, cmBefore string
 			require.NoError(t, db.QueryRowContext(ctx, `SELECT to_jsonb(e)::text FROM service_delete_audit_events e`).Scan(&before))
 			require.NoError(t, db.QueryRowContext(ctx, `SELECT to_jsonb(e)::text FROM user_cmnr_delete_audit_events e`).Scan(&cmBefore))
-			n, err := Connector(uri.Connect).Up(ctx, "")
+			target, steps := "", len(Names())-296
+			if boundary {
+				target, steps = Names()[311-1], 311-296
+			}
+			n, err := Connector(uri.Connect).Up(ctx, target)
 			require.NoError(t, err)
-			require.Equal(t, len(Names())-296, n)
-			require.NoError(t, Connector(uri.Connect).VerifyAll(ctx))
-			require.NoError(t, Connector(uri.Connect).VerifyIsLatest(ctx))
+			require.Equal(t, steps, n)
+			if !boundary {
+				require.NoError(t, Connector(uri.Connect).VerifyAll(ctx))
+			}
+			if !boundary {
+				require.NoError(t, Connector(uri.Connect).VerifyIsLatest(ctx))
+			}
 			var after, cmAfter string
 			var historical bool
 			require.NoError(t, db.QueryRowContext(ctx, `SELECT (to_jsonb(e)-ARRAY['effects_version','execution_id','effects'])::text,effects_version IS NULL AND execution_id IS NULL AND effects IS NULL FROM service_delete_audit_events e`).Scan(&after, &historical))
@@ -93,8 +110,19 @@ func TestPostgresServiceCascadePG17HistoryAndPG19KeyIdentity(t *testing.T) {
 			var service uuid.UUID
 			require.NoError(t, db.QueryRowContext(ctx, `SELECT service_id FROM integration_keys WHERE id=$1 AND type='generic'`, key).Scan(&service))
 			require.Equal(t, svc, service)
-			_, err = Connector(uri.Connect).Down(ctx, "user-cmnr-delete-audit")
-			require.Error(t, err)
+			requireLowerTarget(t, ctx, Connector(uri.Connect), "user-cmnr-delete-audit")
+			if boundary {
+				m := Connector(uri.Connect)
+				c := forwardObserver(t, m)
+				before := migratetest.Capture(t, ctx, c)
+				n, err := m.Up(ctx, Names()[311])
+				require.Zero(t, n)
+				require.Contains(t, requireSQLState(t, err, "55000").Message, "requires an empty integration_keys")
+				before.RequireEqual(t, migratetest.Capture(t, ctx, c))
+			}
+			if boundary {
+				requireAdvance(t, ctx, Connector(uri.Connect), target, 0)
+			}
 		})
 	}
 }

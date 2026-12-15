@@ -148,59 +148,23 @@ func TestPostgresFoundationRollbackReapplyPreservesProvenance(t *testing.T) {
 
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
 	defer cancel()
-	if _, err := Connector(testDB.Connect).Up(ctx, ""); err != nil {
-		t.Fatal(err)
-	}
+	m := Connector(testDB.Connect)
+	requireAdvance(t, ctx, m, history.entries[273].Name, 274)
+	assertProvenanceTableAbsent(t, ctx, testDB)
+	historical := readAppliedTimes(t, ctx, testDB, history.entries[:274])
+	requireAdvance(t, ctx, m, history.entries[274].Name, 1)
+	assertAppliedTimes(t, ctx, testDB, historical)
+	requireLowerTarget(t, ctx, m, history.entries[273].Name)
+	requireAdvance(t, ctx, m, history.entries[274].Name, 0)
+	requireAdvance(t, ctx, m, "", len(history.entries)-275)
 	before := assertDeterministicProvenanceState(t, ctx, testDB, history)
-	historicalAppliedAt := readAppliedTimes(t, ctx, testDB, history.entries[:history.provenanceFoundationIndex])
-
-	target := history.entries[history.provenanceFoundationIndex-1].Name
-	count, err := Connector(testDB.Connect).Down(ctx, target)
-	if err != nil {
-		t.Fatal(err)
-	}
-	wantRollback := len(history.entries) - history.provenanceFoundationIndex
-	if count != wantRollback {
-		t.Fatalf("Foundation-plus-tail rollback count = %d, want %d", count, wantRollback)
-	}
-	conn, err := testDB.Connect(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var hasProvenance bool
-	if err := conn.QueryRow(ctx, `select to_regclass(current_schema() || '.ms_oncall_migration_provenance') is not null`).Scan(&hasProvenance); err != nil {
-		conn.Close(ctx)
-		t.Fatal(err)
-	}
-	if hasProvenance {
-		conn.Close(ctx)
-		t.Fatal("provenance table still exists after foundation rollback")
-	}
-	var appliedCount int
-	if err := conn.QueryRow(ctx, `select count(*) from gorp_migrations`).Scan(&appliedCount); err != nil {
-		conn.Close(ctx)
-		t.Fatal(err)
-	}
-	if appliedCount != history.provenanceFoundationIndex {
-		conn.Close(ctx)
-		t.Fatalf("gorp_migrations count after rollback = %d, want %d", appliedCount, history.provenanceFoundationIndex)
-	}
-	if err := conn.Close(ctx); err != nil {
-		t.Fatal(err)
-	}
-
-	count, err = Connector(testDB.Connect).Up(ctx, "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if count != wantRollback {
-		t.Fatalf("Foundation-plus-tail reapplication count = %d, want %d", count, wantRollback)
-	}
+	requireLowerTarget(t, ctx, m, history.entries[273].Name)
+	requireAdvance(t, ctx, m, "", 0)
 	after := assertDeterministicProvenanceState(t, ctx, testDB, history)
 	if !slices.Equal(after, before) {
-		t.Fatal("Foundation rollback/reapply changed immutable provenance semantics")
+		t.Fatal("immutable provenance changed")
 	}
-	assertAppliedTimes(t, ctx, testDB, historicalAppliedAt)
+	assertAppliedTimes(t, ctx, testDB, historical)
 }
 
 func TestPostgresFoundationInterruptionRollsBackAtomically(t *testing.T) {
@@ -566,6 +530,7 @@ func TestPostgresFutureBundleOriginIntegrityFailsClosed(t *testing.T) {
 	}
 }
 
+// Keep the historical selector. A gap must block even an earlier Up target.
 func TestPostgresDownRejectsDivergentHistory(t *testing.T) {
 	admission := postgresIntegration(t)
 	testDB := newPostgresTestDatabase(t, admission)
@@ -594,9 +559,16 @@ func TestPostgresDownRejectsDivergentHistory(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	_, err = Connector(testDB.Connect).Down(ctx, history.entries[0].Name)
-	if err == nil || !strings.Contains(err.Error(), "history has a gap") {
-		t.Fatalf("Down error = %v, want canonical history gap", err)
+	m := Connector(testDB.Connect)
+	requireBlocked(t, m, ErrInvalidHistory, history.entries[0].Name)
+	n, err := m.Up(ctx, "")
+	if n != 0 {
+		t.Fatalf("applied %d steps on a gap", n)
+	}
+	for _, cause := range []error{err, m.VerifyAll(ctx), m.VerifyIsLatest(ctx)} {
+		if !errors.Is(cause, ErrInvalidHistory) || !strings.Contains(cause.Error(), "history has a gap") {
+			t.Fatalf("expected history gap, got %v", cause)
+		}
 	}
 }
 
@@ -657,49 +629,21 @@ func TestPostgresOrganizationPersistenceRollbackReapply(t *testing.T) {
 	}
 	foundation := history.entries[history.provenanceFoundationIndex]
 	organizationFoundation := history.entries[276-1]
-	latest := history.latest()
-
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
-	defer cancel()
-	if _, err := Connector(testDB.Connect).Up(ctx, ""); err != nil {
-		t.Fatal(err)
-	}
-	before := readDefaultOrganizationIdentity(t, ctx, testDB)
-	if count, err := Connector(testDB.Connect).Down(ctx, foundation.Name); err != nil {
-		t.Fatal(err)
-	} else if count != len(history.entries)-history.provenanceFoundationIndex-1 {
-		t.Fatalf("Organization persistence rollback count = %d, want %d", count, len(history.entries)-history.provenanceFoundationIndex-1)
-	}
+	ctx := t.Context()
+	m := Connector(testDB.Connect)
+	requireAdvance(t, ctx, m, foundation.Name, 275)
 	assertOrganizationTablesAbsent(t, ctx, testDB)
-
-	conn, err := testDB.Connect(ctx)
-	if err != nil {
-		t.Fatal(err)
+	requireAdvance(t, ctx, m, organizationFoundation.Name, 1)
+	before := readDefaultOrganizationIdentity(t, ctx, testDB)
+	if before.ID != "296e2656-7221-53fe-bd0a-832d24ccfd03" || before.CanonicalName != "ms-oncall.default" {
+		t.Fatalf("incorrect Default: %#v", before)
 	}
-	var latestMigrationCount, latestProvenanceCount int
-	if err := conn.QueryRow(ctx, `select count(*) from gorp_migrations where id = $1`, latest.ID).Scan(&latestMigrationCount); err != nil {
-		conn.Close(ctx)
-		t.Fatal(err)
-	}
-	if err := conn.QueryRow(ctx, `select count(*) from ms_oncall_migration_provenance where migration_id = $1`, latest.ID).Scan(&latestProvenanceCount); err != nil {
-		conn.Close(ctx)
-		t.Fatal(err)
-	}
-	if err := conn.Close(ctx); err != nil {
-		t.Fatal(err)
-	}
-	if latestMigrationCount != 0 || latestProvenanceCount != 0 {
-		t.Fatalf("rollback left migration/provenance rows: %d/%d", latestMigrationCount, latestProvenanceCount)
-	}
-
-	if count, err := Connector(testDB.Connect).Up(ctx, ""); err != nil {
-		t.Fatal(err)
-	} else if count != len(history.entries)-history.provenanceFoundationIndex-1 {
-		t.Fatalf("Organization persistence reapply count = %d, want %d", count, len(history.entries)-history.provenanceFoundationIndex-1)
-	}
-	after := readDefaultOrganizationIdentity(t, ctx, testDB)
-	if after != before {
-		t.Fatalf("Organization persistence rollback/reapply changed Default identity: before=%#v after=%#v", before, after)
+	requireLowerTarget(t, ctx, m, foundation.Name)
+	requireAdvance(t, ctx, m, organizationFoundation.Name, 0)
+	requireAdvance(t, ctx, m, "", len(history.entries)-276)
+	requireLowerTarget(t, ctx, m, foundation.Name)
+	if readDefaultOrganizationIdentity(t, ctx, testDB) != before {
+		t.Fatal("Default changed")
 	}
 	assertOrganizationPersistenceProvenance(t, ctx, testDB, organizationFoundation)
 }
@@ -735,7 +679,9 @@ func TestPostgresOrganizationPersistenceRejectsPartialSchema(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if _, err := Connector(testDB.Connect).Up(ctx, ""); err == nil || !strings.Contains(err.Error(), `relation "organizations" already exists`) {
+	n, err := Connector(testDB.Connect).Up(ctx, "")
+	_ = requireSQLState(t, err, "42P07")
+	if n != 0 || !strings.Contains(err.Error(), `relation "organizations" already exists`) {
 		t.Fatalf("partial-schema Up error = %v, want fail-closed existing-relation error", err)
 	}
 	conn, err = testDB.Connect(ctx)
@@ -844,38 +790,8 @@ func TestPostgresUserOrganizationAssignmentFreshUpgradeRollbackReapply(t *testin
 		t.Fatalf("position-276 upgrade changed existing User count to %d", existingUserCount)
 	}
 
-	if count, err := Connector(upgradeDB.Connect).Down(ctx, organizationFoundation.Name); err != nil {
-		t.Fatal(err)
-	} else if count != 1 {
-		t.Fatalf("assignment rollback count = %d, want 1", count)
-	}
-	assertUserOrganizationAssignmentTable(t, ctx, upgradeDB, false, 0)
-
-	conn, err = upgradeDB.Connect(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var migrationCount, provenanceCount int
-	if err := conn.QueryRow(ctx, `SELECT count(*) FROM public.gorp_migrations WHERE id = $1`, assignmentFoundation.ID).Scan(&migrationCount); err != nil {
-		conn.Close(ctx)
-		t.Fatal(err)
-	}
-	if err := conn.QueryRow(ctx, `SELECT count(*) FROM public.ms_oncall_migration_provenance WHERE migration_id = $1`, assignmentFoundation.ID).Scan(&provenanceCount); err != nil {
-		conn.Close(ctx)
-		t.Fatal(err)
-	}
-	if err := conn.Close(ctx); err != nil {
-		t.Fatal(err)
-	}
-	if migrationCount != 0 || provenanceCount != 0 {
-		t.Fatalf("assignment rollback left migration/provenance rows: %d/%d", migrationCount, provenanceCount)
-	}
-
-	if count, err := Connector(upgradeDB.Connect).Up(ctx, assignmentFoundation.Name); err != nil {
-		t.Fatal(err)
-	} else if count != 1 {
-		t.Fatalf("assignment reapply count = %d, want 1", count)
-	}
+	requireLowerTarget(t, ctx, upgradeDB.Connect, organizationFoundation.Name)
+	requireAdvance(t, ctx, upgradeDB.Connect, assignmentFoundation.Name, 0)
 	assertUserOrganizationAssignmentTable(t, ctx, upgradeDB, true, 0)
 	assertAssignmentPersistenceProvenance(t, ctx, upgradeDB, assignmentFoundation)
 }
@@ -909,6 +825,10 @@ func TestPostgresGenerationRetirementFreshUpgradeRollbackReapply(t *testing.T) {
 	assertGenerationRetirementProvenance(t, ctx, freshDB, position279)
 	assertRetainedOrganizationAssignmentObjects(t, ctx, freshDB)
 
+	legacy := newPostgresTestDatabase(t, admission)
+	requireAdvance(t, ctx, legacy.Connect, position278.Name, 278)
+	assertGenerationRetirementProvenanceAbsent(t, ctx, legacy, position279)
+	assertRestoredHumanSecurityGenerationBehavior(t, ctx, legacy)
 	upgradeDB := newPostgresTestDatabase(t, admission)
 	if count, err := Connector(upgradeDB.Connect).Up(ctx, position278.Name); err != nil {
 		t.Fatal(err)
@@ -953,22 +873,8 @@ func TestPostgresGenerationRetirementFreshUpgradeRollbackReapply(t *testing.T) {
 	assertGenerationRetirementProvenance(t, ctx, upgradeDB, position279)
 	assertRetainedOrganizationAssignmentObjects(t, ctx, upgradeDB)
 
-	if count, err := Connector(upgradeDB.Connect).Down(ctx, position278.Name); err != nil {
-		t.Fatal(err)
-	} else if count != 1 {
-		t.Fatalf("position-279 rollback count = %d, want 1", count)
-	}
-	assertHumanSecurityGenerationCapability(t, ctx, upgradeDB, true, 0)
-	assertHumanSecurityGenerationPersistenceProvenance(t, ctx, upgradeDB, position278)
-	assertGenerationRetirementProvenanceAbsent(t, ctx, upgradeDB, position279)
-	assertRetainedOrganizationAssignmentObjects(t, ctx, upgradeDB)
-	assertRestoredHumanSecurityGenerationBehavior(t, ctx, upgradeDB)
-
-	if count, err := Connector(upgradeDB.Connect).Up(ctx, position279.Name); err != nil {
-		t.Fatal(err)
-	} else if count != 1 {
-		t.Fatalf("position-279 reapply count = %d, want 1", count)
-	}
+	requireLowerTarget(t, ctx, upgradeDB.Connect, position278.Name)
+	requireAdvance(t, ctx, upgradeDB.Connect, position279.Name, 0)
 	assertHumanSecurityGenerationCapability(t, ctx, upgradeDB, false, 0)
 	assertHumanSecurityGenerationPersistenceProvenance(t, ctx, upgradeDB, position278)
 	assertGenerationRetirementProvenance(t, ctx, upgradeDB, position279)
@@ -999,19 +905,8 @@ func TestPostgresActiveFoundationReconciliationSafeRollbackAndPopulatedRefusal(t
 	}
 	assertActiveFoundationSchema(t, ctx, freshDB, true)
 	assertActiveFoundationProvenance(t, ctx, freshDB, position280, true)
-	if count, err := Connector(freshDB.Connect).Down(ctx, position279.Name); err != nil {
-		t.Fatal(err)
-	} else if count != 1 {
-		t.Fatalf("safe position-280 rollback count = %d, want 1", count)
-	}
-	assertActiveFoundationSchema(t, ctx, freshDB, false)
-	assertActiveFoundationSafeRollbackState(t, ctx, freshDB)
-	assertActiveFoundationProvenance(t, ctx, freshDB, position280, false)
-	if count, err := Connector(freshDB.Connect).Up(ctx, position280.Name); err != nil {
-		t.Fatal(err)
-	} else if count != 1 {
-		t.Fatalf("position-280 reapply after safe rollback count = %d, want 1", count)
-	}
+	requireLowerTarget(t, ctx, freshDB.Connect, position279.Name)
+	requireAdvance(t, ctx, freshDB.Connect, position280.Name, 0)
 	assertActiveFoundationSchema(t, ctx, freshDB, true)
 	assertActiveFoundationProvenance(t, ctx, freshDB, position280, true)
 
@@ -1022,6 +917,8 @@ func TestPostgresActiveFoundationReconciliationSafeRollbackAndPopulatedRefusal(t
 		t.Fatalf("position-279 setup applied %d migrations, want %d", count, position279.Position)
 	}
 	assertActiveFoundationSchema(t, ctx, upgradeDB, false)
+	assertActiveFoundationSafeRollbackState(t, ctx, upgradeDB)
+	assertActiveFoundationProvenance(t, ctx, upgradeDB, position280, false)
 
 	conn, err := upgradeDB.Connect(ctx)
 	if err != nil {
@@ -1079,19 +976,7 @@ func TestPostgresActiveFoundationReconciliationSafeRollbackAndPopulatedRefusal(t
 	assertActiveFoundationRows(t, ctx, upgradeDB, userID, organizationID)
 	assertActiveFoundationProvenance(t, ctx, upgradeDB, position280, true)
 
-	count, err := Connector(upgradeDB.Connect).Down(ctx, position279.Name)
-	if count != 0 || err == nil {
-		t.Fatalf("populated position-280 rollback = (%d, %v), want zero applied and refusal", count, err)
-	}
-	var databaseError *pgconn.PgError
-	if !errors.As(err, &databaseError) || databaseError.Code != "55000" ||
-		databaseError.Message != "position-280 downgrade refused: current Organization or assignment rows require discarded authority state" {
-		t.Fatalf("populated position-280 rollback error = %#v / %v", databaseError, err)
-	}
-
-	// The guard is the first Down action and the migration runner wraps every
-	// direction in one transaction, so refusal leaves schema, rows, and both
-	// migration ledgers at position 280.
+	requireLowerTarget(t, ctx, upgradeDB.Connect, position279.Name)
 	assertActiveFoundationSchema(t, ctx, upgradeDB, true)
 	assertActiveFoundationRows(t, ctx, upgradeDB, userID, organizationID)
 	assertActiveFoundationProvenance(t, ctx, upgradeDB, position280, true)

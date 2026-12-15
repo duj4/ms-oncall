@@ -4,11 +4,13 @@ import (
 	"context"
 	"flag"
 	"log"
+	"os"
 	"time"
 
 	"github.com/target/goalert/alert"
 	"github.com/target/goalert/assignment"
 	"github.com/target/goalert/migrate"
+	"github.com/target/goalert/migrate/migratecli"
 	galog "github.com/target/goalert/util/log"
 	"github.com/target/goalert/util/sqlutil"
 	"github.com/target/goalert/util/timeutil"
@@ -21,64 +23,103 @@ import (
 	"github.com/pkg/errors"
 )
 
-var adminID string
-
 var logger = galog.NewLogger()
+
+type options struct {
+	adminID, dbURL, adminURL, target               string
+	seed                                           int64
+	mult                                           float64
+	genData, skipMigrate, skipDrop, verbose, check bool
+}
+
+func parseOptions(args []string) (options, error) {
+	var opts options
+	fs := flag.NewFlagSet("resetdb", flag.ContinueOnError)
+	fs.StringVar(&opts.adminID, "admin-id", "", "Generate an admin user with the given ID.")
+	fs.Int64Var(&opts.seed, "seed", 1, "Change the random seed used to generate data.")
+	fs.Float64Var(&opts.mult, "mult", 1, "Multiply base type counts (e.g., alerts, users, services).")
+	fs.BoolVar(&opts.genData, "with-rand-data", false, "Repopulates the DB with random data.")
+	fs.BoolVar(&opts.skipMigrate, "no-migrate", false, "Disables UP migration.")
+	fs.BoolVar(&opts.skipDrop, "skip-drop", false, "Skip database drop/create step.")
+	fs.StringVar(&opts.adminURL, "admin-db-url", "", "Admin DB URL to use (used to recreate DB).")
+	fs.StringVar(&opts.dbURL, "db-url", "", "DB URL to use.")
+	fs.BoolVar(&opts.verbose, "v", false, "Enable verbose logging.")
+	fs.BoolVar(&opts.check, "check", false, "Validate automatic migration input and exit")
+	if err := migratecli.ParseToolFlags(fs, args); err != nil {
+		return options{}, err
+	}
+	if err := migratecli.CheckAutomatic(); err != nil {
+		return options{}, err
+	}
+	if fs.NArg() > 1 || fs.NArg() == 1 && (opts.skipMigrate || opts.check || fs.Arg(0) == "") {
+		return options{}, migratecli.ErrInvalidInput
+	}
+	opts.target = fs.Arg(0)
+	if err := migrate.ValidateTarget(opts.target); err != nil {
+		return options{}, err
+	}
+	if opts.dbURL == "" {
+		opts.dbURL = "postgres://goalert@localhost"
+	}
+	if opts.adminURL == "" {
+		opts.adminURL = "postgres://goalert@localhost/postgres"
+	}
+	return opts, nil
+}
 
 func main() {
 	log.SetFlags(log.Lshortfile)
-	flag.StringVar(&adminID, "admin-id", "", "Generate an admin user with the given ID.")
-	seedVal := flag.Int64("seed", 1, "Change the random seed used to generate data.")
-	mult := flag.Float64("mult", 1, "Multiply base type counts (e.g., alerts, users, services).")
-	genData := flag.Bool("with-rand-data", false, "Repopulates the DB with random data.")
-	skipMigrate := flag.Bool("no-migrate", false, "Disables UP migration.")
-	skipDrop := flag.Bool("skip-drop", false, "Skip database drop/create step.")
-	adminURL := flag.String("admin-db-url", "postgres://goalert@localhost/postgres", "Admin DB URL to use (used to recreate DB).")
-	dbURL := flag.String("db-url", "postgres://goalert@localhost", "DB URL to use.")
-	verbose := flag.Bool("v", false, "Enable verbose logging.")
-	flag.Parse()
-
-	if !*verbose {
+	opts, err := parseOptions(os.Args[1:])
+	if err == flag.ErrHelp {
+		return
+	}
+	if err != nil {
+		log.Fatal(err)
+	}
+	if opts.check {
+		return
+	}
+	if !opts.verbose {
 		logger.ErrorsOnly()
 	}
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
-	cfg, err := pgx.ParseConfig(*dbURL)
+	cfg, err := pgx.ParseConfig(opts.dbURL)
 	if err != nil {
-		log.Fatal("parse db-url:", err)
+		log.Fatal("invalid database address")
 	}
 	dbName := cfg.Database
 	if dbName == "" {
 		dbName = cfg.User
 	}
 
-	if !*skipDrop {
-		err = recreateDB(ctx, *adminURL, dbName)
+	if !opts.skipDrop {
+		err = recreateDB(ctx, opts.adminURL, dbName)
 		if err != nil {
-			log.Fatal("recreate DB:", err)
+			log.Fatal("database recreation failed")
 		}
 	}
 
-	if *skipMigrate {
+	if opts.skipMigrate {
 		return
 	}
 
 	s := time.Now()
-	n, err := resetDB(ctx, *dbURL)
+	n, err := resetDB(ctx, opts.dbURL, opts.target)
 	if err != nil {
 		log.Fatalln("apply migrations:", err)
 	}
 	log.Printf("applied %d migrations in %s", n, time.Since(s).String())
 
-	if !*genData {
+	if !opts.genData {
 		return
 	}
-	dataCfg := &datagenConfig{AdminID: adminID, Seed: *seedVal}
+	dataCfg := &datagenConfig{AdminID: opts.adminID, Seed: opts.seed}
 	dataCfg.SetDefaults()
-	dataCfg.Multiply(*mult)
-	err = fillDB(ctx, dataCfg, *dbURL)
+	dataCfg.Multiply(opts.mult)
+	err = fillDB(ctx, dataCfg, opts.dbURL)
 	if err != nil {
 		log.Fatal("insert random data:", err)
 	}
@@ -333,10 +374,10 @@ func recreateDB(ctx context.Context, url, dbName string) error {
 	return err
 }
 
-func resetDB(ctx context.Context, url string) (n int, err error) {
+func resetDB(ctx context.Context, url, target string) (n int, err error) {
 	ctx = galog.WithLogger(ctx, logger)
-	if flag.Arg(0) != "" {
-		n, err = migrate.Up(ctx, url, flag.Arg(0))
+	if target != "" {
+		n, err = migrate.Up(ctx, url, target)
 	} else {
 		n, err = migrate.ApplyAll(ctx, url)
 	}
