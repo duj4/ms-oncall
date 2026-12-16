@@ -3,6 +3,7 @@ package migrate
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"fmt"
 	"testing"
 	"time"
@@ -14,9 +15,11 @@ import (
 	collector "github.com/target/goalert/deletionsafety/postgres"
 	"github.com/target/goalert/gadb"
 	"github.com/target/goalert/graphql2"
+	"github.com/target/goalert/graphql2/graphqlapp"
 	guard "github.com/target/goalert/internal/deletionguard"
 	"github.com/target/goalert/override"
 	"github.com/target/goalert/permission"
+	"github.com/target/goalert/util/sqlutil"
 )
 
 func overrideWait(t *testing.T, ctx context.Context, db *sql.DB, pid int, done <-chan error) {
@@ -37,8 +40,8 @@ func overrideWait(t *testing.T, ctx context.Context, db *sql.DB, pid int, done <
 }
 
 func TestPostgresDeletionEnforcementOverrideWriters(t *testing.T) {
-	ctx, uri, db := boundedAuditDB(t, len(Names()))
-	ctx = permission.SystemContext(ctx, "OverrideProfileTest")
+	base, uri, db := boundedAuditDB(t, len(Names()))
+	ctx := permission.SystemContext(base, "OverrideProfileTest")
 	kinds := []string{"create", "update", "foreign_override", "find_for_update", "find_unscoped", "unscoped_reparent", "delete", "reparent", "add_user", "remove_user", "start", "end", "ended_to_future", "active_to_ended", "schedule_delete", "schedule_scope", "user_role", "assignment", "assignment_scope", "remove_assignment_scope", "organization", "normal_organization", "cleanup"}
 	for _, first := range []string{"writer", "delete"} {
 		for _, kind := range kinds {
@@ -130,6 +133,17 @@ func TestPostgresDeletionEnforcementOverrideWriters(t *testing.T) {
 				app := enforcementApp(t, ctx, db)
 				confirm := enforcementPreview(t, ctx, app, overrideProfilePreviewInput(f.override)...)
 				if first == "writer" {
+					switch kind {
+					case "schedule_scope", "user_role", "assignment", "assignment_scope", "remove_assignment_scope":
+						checkOverrideWriter(t, base, ctx, db, app, f, other, kind, confirm, func() {
+							require.NoError(t, run())
+							checkWriterConflict(t, ctx, uri, func(a *graphqlapp.App) (bool, error) {
+								return a.Mutation().DeleteAll(ctx, overrideProfileInput(f.override), confirm)
+							})
+							require.NoError(t, writer.Commit())
+						})
+						return
+					}
 					require.NoError(t, run())
 					_, err = app.Mutation().DeleteAll(ctx, overrideProfileInput(f.override), confirm)
 					enforceCode(t, err, ds.DeletionUnavailable)
@@ -137,14 +151,12 @@ func TestPostgresDeletionEnforcementOverrideWriters(t *testing.T) {
 					require.NoError(t, writer.Commit())
 					_, err = app.Mutation().DeleteAll(ctx, overrideProfileInput(f.override), confirm)
 					switch kind {
-					case "create", "foreign_override", "find_for_update", "find_unscoped", "assignment", "organization", "normal_organization":
+					case "create", "foreign_override", "find_for_update", "find_unscoped", "organization", "normal_organization":
 						require.NoError(t, err)
-					case "schedule_scope", "user_role", "assignment_scope", "remove_assignment_scope":
-						enforceCode(t, err, ds.DeletionUnavailable)
+					case "delete", "schedule_delete", "cleanup":
+						enforceCode(t, err, ds.DeletionDependencyChanged)
 					default:
 						enforceCode(t, err, ds.DeletionDependencyChanged)
-					}
-					if kind != "schedule_scope" && kind != "user_role" && kind != "assignment_scope" && kind != "remove_assignment_scope" && kind != "delete" && kind != "schedule_delete" && kind != "cleanup" && kind != "create" && kind != "foreign_override" && kind != "find_for_update" && kind != "find_unscoped" && kind != "assignment" && kind != "organization" && kind != "normal_organization" {
 						fresh := enforcementPreview(t, ctx, app, overrideProfilePreviewInput(f.override)...)
 						_, err = app.Mutation().DeleteAll(ctx, overrideProfileInput(f.override), fresh)
 						require.NoError(t, err)
@@ -182,9 +194,88 @@ func TestPostgresDeletionEnforcementOverrideWriters(t *testing.T) {
 	}
 }
 
+func checkOverrideWriter(t *testing.T, base, ctx context.Context, db *sql.DB, app *graphqlapp.App, f, other scheduleProfileFixture, kind string, systemConfirm *graphql2.DeletionSafetyConfirmationInput, write func()) {
+	t.Helper()
+	actor := previewAdmit(t, base, db, f.actor)
+	input := overrideProfileInput(f.override)
+	targets := overrideProfilePreviewInput(f.override)
+	prior := enforcementPreview(t, actor, app, targets...)
+	checkHumanHome(t, ctx, db, f.actor, f.org, "user", "ORG_ADMIN")
+	checkHumanHome(t, ctx, db, f.user, f.org, "user", "ORG_ADMIN")
+	rows := writerDigest(t, ctx, db, "user_overrides")
+	write()
+	org, addOrg, removeOrg, role, orgRole := f.org, f.org, f.org, "user", "ORG_ADMIN"
+	manager := f.actor
+	switch kind {
+	case "schedule_scope":
+		org, manager = other.org, other.actor
+	case "remove_assignment_scope":
+		removeOrg, manager = other.org, f.user
+	case "assignment_scope":
+		addOrg = other.org
+	case "user_role":
+		role = "unknown"
+	case "assignment":
+		orgRole = "ORG_MEMBER"
+	}
+	checkHumanHome(t, ctx, db, f.user, addOrg, role, orgRole)
+	checkHumanHome(t, ctx, db, f.actor, removeOrg, "user", "ORG_ADMIN")
+	require.Equal(t, 1, enforcementCount(t, ctx, db, `SELECT count(*) FROM user_overrides o JOIN schedules s ON s.id=o.tgt_schedule_id
+ WHERE o.id=$1 AND s.id=$2 AND s.organization_id=$3 AND o.add_user_id=$4 AND o.remove_user_id=$5`, f.override, f.schedule, org, f.user, f.actor))
+	// System retains scope. A moved Human or parent also requires a new authorization decision.
+	ok, err := app.Mutation().DeleteAll(ctx, input, systemConfirm)
+	require.False(t, ok)
+	enforceCode(t, err, ds.DeletionDependencyChanged)
+	require.NotEqual(t, systemConfirm.ExpectedImpactVersion, enforcementPreview(t, ctx, app, targets...).ExpectedImpactVersion)
+	checkHumanHome(t, ctx, db, manager, org, "user", "ORG_ADMIN")
+	current := previewAdmit(t, base, db, manager)
+	fresh := enforcementPreview(t, current, app, targets...)
+	ok, err = app.Mutation().DeleteAll(actor, input, prior)
+	require.False(t, ok)
+	if manager == f.actor {
+		enforceCode(t, err, ds.DeletionDependencyChanged)
+		require.NotEqual(t, prior.ExpectedImpactVersion, fresh.ExpectedImpactVersion)
+	} else {
+		enforceCode(t, err, ds.DeletionUnavailable)
+		for _, denied := range []context.Context{actor, previewAdmit(t, base, db, f.actor)} {
+			_, err = app.Query().DeletionPreview(denied, previewInput(graphql2.DeletionTargetTypeUserOverride, f.override), nil, nil)
+			enforceCode(t, err, ds.DeletionUnavailable)
+			ok, err = app.Mutation().DeleteAll(denied, input, fresh)
+			require.False(t, ok)
+			enforceCode(t, err, ds.DeletionUnavailable)
+		}
+	}
+	require.Equal(t, rows, writerDigest(t, ctx, db, "user_overrides"))
+	t.Logf("stale confirmation rejected, original actor authorized=%t", manager == f.actor)
+	deleteHistoricalOverride(t, current, db, app, f, manager, org, fresh)
+}
+
+func deleteHistoricalOverride(t *testing.T, human context.Context, db *sql.DB, app *graphqlapp.App, f scheduleProfileFixture, actor, org uuid.UUID, c *graphql2.DeletionSafetyConfirmationInput) {
+	t.Helper()
+	const successes = `SELECT count(*) FROM user_override_delete_audit_events WHERE root_id=$1 AND outcome='committed'`
+	require.Zero(t, enforcementCount(t, human, db, successes, f.override))
+	retained := func() string {
+		var digest string
+		require.NoError(t, db.QueryRowContext(human, `SELECT md5(coalesce(jsonb_agg(to_jsonb(o) ORDER BY o.id)::text,'[]')) FROM user_overrides o WHERE id<>$1`, f.override).Scan(&digest))
+		return digest
+	}
+	before := retained()
+	people := admissionRows(t, human, db, "users", "user_organization_assignments", "schedules")
+	ok, err := app.Mutation().DeleteAll(human, overrideProfileInput(f.override), c)
+	require.NoError(t, err)
+	require.True(t, ok)
+	require.Zero(t, enforcementCount(t, human, db, `SELECT count(*) FROM user_overrides WHERE id=$1`, f.override))
+	require.Equal(t, before, retained())
+	require.Equal(t, people, admissionRows(t, human, db, "users", "user_organization_assignments", "schedules"))
+	require.Equal(t, 1, enforcementCount(t, human, db, successes, f.override))
+	require.Equal(t, 1, enforcementCount(t, human, db, successes+` AND actor_kind='human' AND actor_id=$2 AND target_organization_id=$3 AND parent_schedule_id=$4 AND record_kind='success_witness'`, f.override, actor, org, f.schedule))
+	overrideProfileRetained(t, human, db, f)
+	t.Log("only selected Override removed, one Human witness")
+}
+
 func TestPostgresDeletionEnforcementOverrideInvalidAndMixed(t *testing.T) {
-	ctx, _, db := boundedAuditDB(t, len(Names()))
-	ctx = permission.SystemContext(ctx, "OverrideProfileTest")
+	base, _, db := boundedAuditDB(t, len(Names()))
+	ctx := permission.SystemContext(base, "OverrideProfileTest")
 	app := enforcementApp(t, ctx, db)
 	for _, kind := range []string{"foreign_add", "foreign_remove", "missing_assignment", "unknown_user", "invalid_time", "infinite_time", "equal_users", "missing_schedule", "missing_user"} {
 		t.Run(kind, func(t *testing.T) {
@@ -229,15 +320,35 @@ func TestPostgresDeletionEnforcementOverrideInvalidAndMixed(t *testing.T) {
 				args = append(args, uuid.New())
 			}
 			_, err := tx.ExecContext(ctx, q, args...)
+			switch kind {
+			case "foreign_add", "foreign_remove", "missing_assignment", "unknown_user":
+				require.NoError(t, err)
+				// Exercise the warning and confirmation path on an upcoming Override.
+				_, err = tx.ExecContext(ctx, `UPDATE user_overrides SET start_time=$2,end_time=$3 WHERE id=$1`, f.override, f.now.Add(time.Hour), f.now.Add(2*time.Hour))
+				require.NoError(t, err)
+				require.NoError(t, tx.Commit())
+				checkHistoricalOverride(t, base, db, app, f, other, kind)
+				return
+			}
 			if foreignKey != "" {
 				require.NoError(t, err, "missing-reference fixture must reach the native oracle")
 				_, err = tx.ExecContext(ctx, `ALTER TABLE user_overrides ADD CONSTRAINT `+foreignKey+` `+definition+` NOT VALID`)
 				require.NoError(t, err)
 			}
-			if err != nil { // Existing CHECK/trigger rejection is stronger than admission.
+			if kind == "invalid_time" || kind == "equal_users" {
+				pg := sqlutil.MapError(err)
+				require.NotNil(t, pg)
+				require.Equal(t, "23514", pg.Code)
+				constraint := "user_overrides_check"
+				if kind == "equal_users" {
+					constraint += "2"
+				}
+				require.Equal(t, constraint, pg.ConstraintName)
 				require.NoError(t, tx.Rollback())
+				require.Equal(t, 1, enforcementCount(t, ctx, db, `SELECT count(*) FROM user_overrides WHERE id=$1 AND start_time<end_time AND add_user_id<>remove_user_id`, f.override))
 				return
 			}
+			require.NoError(t, err)
 			_, err = collector.Enforce(ctx, tx, overrideProfileSelectors(f.override), "", true, authorizeDeletionFixture(overrideProfileRoot(f.override)))
 			enforceCode(t, err, ds.DeletionUnavailable)
 			require.NoError(t, tx.Rollback())
@@ -254,6 +365,55 @@ func TestPostgresDeletionEnforcementOverrideInvalidAndMixed(t *testing.T) {
 	require.Contains(t, enforcementHTTP(t, ctx, app, overrideProfileInput(f.override), nil, true), `"deleteAll":true`)
 	// Ended roots need no warning confirmation on the original GraphQL API.
 	overrideProfileRetained(t, ctx, db, f)
+}
+
+func checkHistoricalOverride(t *testing.T, base context.Context, db *sql.DB, app *graphqlapp.App, f, other scheduleProfileFixture, kind string) {
+	t.Helper()
+	checkHumanHome(t, base, db, f.actor, f.org, "user", "ORG_ADMIN")
+	checkHumanHome(t, base, db, other.user, other.org, "user", "ORG_ADMIN")
+	add, remove, hidden := f.user, f.actor, f.user
+	switch kind {
+	case "foreign_add":
+		add, hidden = other.user, other.user
+	case "foreign_remove":
+		checkHumanHome(t, base, db, f.user, f.org, "user", "ORG_ADMIN")
+		remove, hidden = other.user, other.user
+	case "missing_assignment":
+		require.Zero(t, enforcementCount(t, base, db, `SELECT count(*) FROM user_organization_assignments WHERE user_id=$1`, f.user))
+	case "unknown_user":
+		checkHumanHome(t, base, db, f.user, f.org, "unknown", "ORG_ADMIN")
+	}
+	require.Equal(t, 1, enforcementCount(t, base, db, `SELECT count(*) FROM user_overrides o JOIN schedules s ON s.id=o.tgt_schedule_id
+ WHERE o.id=$1 AND s.id=$2 AND s.organization_id=$3 AND o.add_user_id=$4 AND o.remove_user_id=$5`, f.override, f.schedule, f.org, add, remove))
+	human := previewAdmit(t, base, db, f.actor)
+	before := writerDigest(t, base, db, "user_overrides")
+	checkHumanHome(t, base, db, other.actor, other.org, "user", "ORG_ADMIN")
+	parent, foreign := f.schedule.String(), other.actor.String()
+	_, err := app.Mutation().CreateUserOverride(human, graphql2.CreateUserOverrideInput{ScheduleID: &parent, Start: f.now.Add(4 * time.Hour), End: f.now.Add(5 * time.Hour), AddUserID: &foreign})
+	require.ErrorContains(t, err, "user does not exist")
+	ok, err := app.Mutation().UpdateUserOverride(human, graphql2.UpdateUserOverrideInput{ID: f.override.String(), AddUserID: &foreign})
+	require.False(t, ok)
+	require.ErrorContains(t, err, "user does not exist")
+	p, err := app.Query().DeletionPreview(human, previewInput(graphql2.DeletionTargetTypeUserOverride, f.override), nil, nil)
+	require.NoError(t, err)
+	require.True(t, p.Complete && p.CanProceed && p.RequiresConfirmation)
+	data, err := json.Marshal(p)
+	require.NoError(t, err)
+	require.NotContains(t, string(data), hidden.String())
+	require.Contains(t, string(data), f.override.String())
+	require.Contains(t, string(data), f.schedule.String())
+	c := &graphql2.DeletionSafetyConfirmationInput{ExpectedImpactVersion: p.ImpactVersion, AcknowledgeImpacts: true}
+	ok, err = app.Mutation().DeleteAll(human, overrideProfileInput(f.override), nil)
+	require.False(t, ok)
+	enforceCode(t, err, ds.DeletionConfirmationRequired)
+	for _, ids := range [][]uuid.UUID{{other.override}, {f.override, other.override}} {
+		ok, err = app.Mutation().DeleteAll(human, overrideProfileInput(ids...), c)
+		require.False(t, ok)
+		enforceCode(t, err, ds.DeletionUnavailable)
+	}
+	require.Equal(t, before, writerDigest(t, base, db, "user_overrides"))
+	require.Zero(t, enforcementCount(t, base, db, `SELECT count(*) FROM user_override_delete_audit_events WHERE root_id=$1 AND outcome='committed'`, other.override))
+	deleteHistoricalOverride(t, human, db, app, f, f.actor, f.org, c)
 }
 
 func TestPostgresDeletionEnforcementOverrideWitnessTamper(t *testing.T) {

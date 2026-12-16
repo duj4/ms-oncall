@@ -3,6 +3,7 @@ package migrate
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"github.com/target/goalert/notificationchannel"
 	"github.com/target/goalert/schedule"
@@ -665,15 +666,84 @@ func TestPostgresUpdateInducedSafetyUnsupportedScope(t *testing.T) {
 	t.Run("U03_foreign_historical_target", func(t *testing.T) {
 		f := newUpdateNativeFixture(t, ctx, db, "U03")
 		foreign := newEPProfileFixture(t, ctx, db, false)
-		enforcementExec(t, ctx, db, `INSERT INTO schedule_rules(id,schedule_id,tgt_user_id) VALUES($1,$2,$3)`, uuid.New(), f.schedule, foreign.user)
+		checkHumanHome(t, ctx, db, f.actor, f.org, "user", "ORG_ADMIN")
+		checkHumanHome(t, ctx, db, foreign.user, foreign.org, "user", "ORG_ADMIN")
+		human := previewAdmit(t, ctx, db, f.actor)
+		legacy, local := uuid.New(), uuid.New()
+		enforcementExec(t, ctx, db, `INSERT INTO schedule_rules(id,schedule_id,tgt_user_id) VALUES($1,$2,$3),($4,$5,$6)`, local, f.schedule, f.user, uuid.New(), foreign.schedule, foreign.user)
+		before := writerDigest(t, ctx, db, "schedule_rules")
+		enforcementExec(t, ctx, db, `INSERT INTO schedule_rules(id,schedule_id,tgt_user_id) VALUES($1,$2,$3)`, legacy, f.schedule, foreign.user)
 		target := assignment.NewRawTarget(assignment.UserTarget(foreign.user.String()))
 		f.target.Target = &target
-		human := previewAdmit(t, ctx, db, f.actor)
-		_, err := f.preview(human, app)
+		state := func() []string {
+			return admissionRows(t, ctx, db, "schedule_rules", "schedules", "users", "user_organization_assignments", "product_audit_events")
+		}
+		const successes = `SELECT count(*) FROM schedule_rotation_delete_audit_events WHERE outcome='committed'`
+		preview := func() *graphql2.UpdateDeletionPreview {
+			p, err := f.preview(human, app)
+			require.NoError(t, err)
+			require.True(t, p.Complete && p.CanProceed && p.RequiresConfirmation)
+			require.Len(t, p.Removed, 1)
+			require.Equal(t, legacy.String(), p.Removed[0].ID)
+			data, err := json.Marshal(p)
+			require.NoError(t, err)
+			require.NotContains(t, string(data), foreign.user.String())
+			return p
+		}
+		seeded := state()
+		p := preview()
+		for _, c := range []*graphql2.DeletionSafetyConfirmationInput{nil, {ExpectedImpactVersion: "guessed", AcknowledgeImpacts: true}} {
+			ok, err := f.mutate(human, app, c)
+			require.False(t, ok)
+			if c == nil {
+				enforceCode(t, err, ds.DeletionConfirmationRequired)
+			} else {
+				enforceCode(t, err, ds.DeletionDependencyChanged)
+			}
+		}
+		// Neither an existing foreign reference nor a local rule ID authorizes a new binding.
+		checkHumanHome(t, ctx, db, foreign.actor, foreign.org, "user", "ORG_ADMIN")
+		newTarget := assignment.NewRawTarget(assignment.UserTarget(foreign.actor.String()))
+		add := *f
+		add.target.Target = &newTarget
+		add.target.Rules = []graphql2.ScheduleRuleInput{{}}
+		_, addErr := add.mutate(human, app, nil)
+		require.ErrorContains(t, addErr, "does not exist")
+		localID := local.String()
+		for _, r := range []graphql2.ScheduleRuleInput{{}, {ID: &localID}} {
+			illegal := *f
+			illegal.target.Rules = []graphql2.ScheduleRuleInput{r}
+			ok, err := illegal.mutate(human, app, nil)
+			require.False(t, ok)
+			require.ErrorContains(t, err, "does not exist")
+		}
+		outside := *f
+		id := foreign.schedule.String()
+		outside.target.ScheduleID = &id
+		_, err := outside.preview(human, app)
 		enforceCode(t, err, ds.DeletionUnavailable)
-		_, err = f.mutate(human, app, &graphql2.DeletionSafetyConfirmationInput{ExpectedImpactVersion: "guessed", AcknowledgeImpacts: true})
-		enforceCode(t, err, ds.DeletionUnavailable)
-		require.Equal(t, 1, enforcementCount(t, ctx, db, `SELECT count(*) FROM schedule_rules WHERE schedule_id=$1 AND tgt_user_id=$2`, f.schedule, foreign.user))
+		ok, err := outside.mutate(human, app, updateNativeConfirmation(p))
+		require.Error(t, err)
+		require.False(t, ok)
+		require.Equal(t, seeded, state())
+		require.Zero(t, enforcementCount(t, ctx, db, successes))
+		enforcementExec(t, ctx, db, `UPDATE users SET role='admin' WHERE id=$1`, foreign.user)
+		seeded = state()
+		ok, err = f.mutate(human, app, updateNativeConfirmation(p))
+		require.False(t, ok)
+		enforceCode(t, err, ds.DeletionDependencyChanged)
+		require.Equal(t, seeded, state())
+		require.Zero(t, enforcementCount(t, ctx, db, successes))
+		fresh := preview()
+		require.NotEqual(t, p.ImpactVersion, fresh.ImpactVersion)
+		ok, err = f.mutate(human, app, updateNativeConfirmation(fresh))
+		require.NoError(t, err)
+		require.True(t, ok)
+		require.Equal(t, before, writerDigest(t, ctx, db, "schedule_rules"))
+		require.Equal(t, seeded[1:], state()[1:])
+		require.Equal(t, 1, enforcementCount(t, ctx, db, successes))
+		require.Equal(t, 1, enforcementCount(t, ctx, db, successes+` AND actor_id=$1 AND root_id=$2 AND target_organization_id=$3 AND effects::text LIKE '%'||$4||'%'`, f.actor, f.schedule, f.org, legacy.String()))
+		t.Log("foreign target hidden, only historical rule removed, one witness")
 	})
 }
 
