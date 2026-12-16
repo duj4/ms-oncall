@@ -21,6 +21,7 @@ import (
 	"github.com/target/goalert/gadb"
 	"github.com/target/goalert/graphql2"
 	guard "github.com/target/goalert/internal/deletionguard"
+	"github.com/target/goalert/notification/webhook"
 	"github.com/target/goalert/permission"
 	"github.com/target/goalert/schedule"
 )
@@ -284,35 +285,87 @@ func TestPostgresDeletionEnforcementScheduleJSONPeriods(t *testing.T) {
 }
 
 func TestPostgresDeletionEnforcementScheduleOnCallRules(t *testing.T) {
-	ctx, _, db := boundedAuditDB(t, len(Names()))
-	ctx = permission.SystemContext(ctx, "ScheduleProfileTest")
-	app := enforcementApp(t, ctx, db)
+	base, _, db := boundedAuditDB(t, len(Names()))
+	ctx := permission.SystemContext(base, "ScheduleProfileTest")
+	app := onCallNativeApp(t, ctx, db, newUserPhaseAFixture(t, ctx, db))
 	f := newScheduleProfileFixture(t, ctx, db, true)
 	scheduleProfileData(t, ctx, db, f, scheduleProfileJSON(f))
-	for _, id := range []uuid.UUID{f.channel, uuid.New()} {
-		enforcementExec(t, ctx, db, `INSERT INTO notification_channels(id,name,type,value) VALUES($1,($1::uuid)::text,'WEBHOOK',($1::uuid)::text)`, id)
+	checkHumanHome(t, ctx, db, f.actor, f.org, "user", "ORG_ADMIN")
+	human := previewAdmit(t, base, db, f.actor)
+	first := "https://first.test.invalid/"
+	replacement := "https://replacement.test.invalid/"
+	var stale *graphql2.DeletionSafetyConfirmationInput
+	var cfg config.Config
+	cfg.Webhook.Enable = true
+	var channels []uuid.UUID
+	for i, wire := range []map[string]any{
+		onCallWire(f.schedule, onCallRuleWire("", first, "", nil)),
+		onCallWire(f.schedule, onCallRuleWire("", replacement, "", nil)),
+		onCallWire(f.schedule),
+		onCallWire(f.schedule, onCallRuleWire("", first, "09:00", []bool{true, true, true, true, true, true, true})),
+	} {
 		old := scheduleProfileVersion(t, ctx, db, f.schedule)
-		require.NoError(t, app.ScheduleStore.SetOnCallNotificationRulesScoped(ctx, nil, f.schedule, []schedule.OnCallNotificationRule{{ChannelID: id}}, &f.org))
+		before := onCallInventory(t, ctx, db, f.schedule)
+		p, errs := onCallHTTP(t, human, app, wire, false)
+		require.Empty(t, errs)
+		require.True(t, p.Complete && p.CanProceed)
+		require.Equal(t, i == 1 || i == 2, p.RequiresConfirmation)
+		if p.RequiresConfirmation {
+			err := app.ScheduleStore.SetOnCallNotificationRulesScoped(human, nil, f.schedule, []schedule.OnCallNotificationRule{}, &f.org)
+			enforceCode(t, err, ds.DeletionConfirmationRequired)
+			_, errs = onCallHTTP(t, human, app, wire, true)
+			require.Len(t, errs, 1)
+			input := graphql2.SetScheduleOnCallNotificationRulesInput{ScheduleID: f.schedule.String(), Rules: []graphql2.OnCallNotificationRuleInput{}}
+			if i == 1 {
+				input.Rules = append(input.Rules, graphql2.OnCallNotificationRuleInput{Dest: webhook.NewWebhookDest(replacement)})
+			}
+			ok, err := app.Mutation().SetScheduleOnCallNotificationRules(cfg.Context(human), input)
+			require.False(t, ok)
+			enforceCode(t, err, ds.DeletionConfirmationRequired)
+			if i == 1 {
+				clear, errs := onCallHTTP(t, human, app, onCallWire(f.schedule), false)
+				require.Empty(t, errs)
+				stale = updateNativeConfirmation(clear)
+			} else {
+				input.Confirmation = stale
+				ok, err = app.Mutation().SetScheduleOnCallNotificationRules(cfg.Context(human), input)
+				require.False(t, ok)
+				enforceCode(t, err, ds.DeletionDependencyChanged)
+			}
+			wire["confirmation"] = scheduleJSONConfirm(p)
+		}
+		require.Equal(t, before, onCallInventory(t, ctx, db, f.schedule))
+		_, errs = onCallHTTP(t, human, app, wire, true)
+		require.Empty(t, errs)
+		rules, err := app.ScheduleStore.OnCallNotificationRules(human, nil, f.schedule)
+		require.NoError(t, err)
+		if i == 2 {
+			require.Empty(t, rules)
+		} else {
+			require.Len(t, rules, 1)
+			channels = append(channels, rules[0].ChannelID)
+		}
+		require.Equal(t, i+1, enforcementCount(t, ctx, db, `SELECT count(*) FROM schedule_oncall_update_audit_events WHERE schedule_id=$1 AND organization_id=$2 AND actor_id=$3`, f.schedule, f.org, f.actor))
 		tx := nrBegin(t, ctx, db)
-		_, err := collector.Enforce(ctx, tx, scheduleProfileSelectors(f.schedule), old, true, authorizeDeletionFixture(scheduleProfileRoot(f.schedule)))
+		_, err = collector.Enforce(ctx, tx, scheduleProfileSelectors(f.schedule), old, true, authorizeDeletionFixture(scheduleProfileRoot(f.schedule)))
 		enforceCode(t, err, ds.DeletionDependencyChanged)
 		require.NoError(t, tx.Rollback())
 	}
-	old := scheduleProfileVersion(t, ctx, db, f.schedule)
-	require.NoError(t, app.ScheduleStore.SetOnCallNotificationRulesScoped(ctx, nil, f.schedule, []schedule.OnCallNotificationRule{}, &f.org))
-	tx := nrBegin(t, ctx, db)
-	_, err := collector.Enforce(ctx, tx, scheduleProfileSelectors(f.schedule), old, true, authorizeDeletionFixture(scheduleProfileRoot(f.schedule)))
-	enforceCode(t, err, ds.DeletionDependencyChanged)
-	require.NoError(t, tx.Rollback())
-	// A timed rule has the same ownership. Its exact safe configuration is
-	// captured by frozen B2; the channel is retained.
-	enforcementExec(t, ctx, db, `UPDATE schedule_data SET data=jsonb_set(data,'{V1,OnCallNotificationRules}',jsonb_build_array(jsonb_build_object('ID',$2::text,'ChannelID',$3::uuid,'Time','09:00:00','WeekdayFilter','1111111'))) WHERE schedule_id=$1`, f.schedule, f.schedule.String()+":0", f.channel)
+	require.NotEqual(t, channels[0], channels[1])
+	require.Equal(t, channels[0], channels[2])
+	require.Equal(t, 1, enforcementCount(t, ctx, db, `SELECT count(*) FROM schedule_oncall_update_audit_events WHERE schedule_id=$1 AND after_rules->0->>'time'='09:00' AND after_rules->0->>'weekdays'='1111111'`, f.schedule))
+	// A retained Channel has no organization scope. Keep the original
+	// System deletion path separate from Human rule configuration.
+	_, err := app.Query().DeletionPreview(human, previewInput(graphql2.DeletionTargetTypeSchedule, f.schedule), nil, nil)
+	enforceCode(t, err, ds.DeletionUnavailable)
 	confirm := enforcementPreview(t, ctx, app, scheduleProfilePreviewInput(f.schedule)...)
 	ok, err := app.Mutation().DeleteAll(ctx, scheduleProfileInput(f.schedule), confirm)
 	require.NoError(t, err)
 	require.True(t, ok)
-	require.Equal(t, 1, enforcementCount(t, ctx, db, `SELECT count(*) FROM schedule_rotation_delete_audit_events e CROSS JOIN LATERAL jsonb_array_elements(e.effects) f WHERE root_id=$1 AND f->>'resource_type'='on_call_notification_rule' AND f#>>'{on_call_rule,time}'='09:00:00' AND f#>>'{on_call_rule,weekdays}'='1111111'`, f.schedule))
-	require.Equal(t, 1, enforcementCount(t, ctx, db, `SELECT count(*) FROM notification_channels WHERE id=$1`, f.channel))
+	require.Zero(t, enforcementCount(t, ctx, db, `SELECT count(*) FROM schedules WHERE id=$1`, f.schedule))
+	require.Equal(t, 1, enforcementCount(t, ctx, db, `SELECT count(*) FROM schedule_rotation_delete_audit_events e CROSS JOIN LATERAL jsonb_array_elements(e.effects) f WHERE root_id=$1 AND actor_kind='internal_system' AND outcome='committed' AND f->>'resource_type'='on_call_notification_rule' AND f#>>'{on_call_rule,time}'='09:00' AND f#>>'{on_call_rule,weekdays}'='1111111'`, f.schedule))
+	require.Equal(t, 2, enforcementCount(t, ctx, db, `SELECT count(*) FROM notification_channels WHERE id IN ($1,$2)`, channels[0], channels[1]))
+	t.Log("set, replace, clear, timed rule and Schedule deletion audited, both channels retained")
 }
 
 func TestPostgresDeletionEnforcementScheduleWitnessTamper(t *testing.T) {

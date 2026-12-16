@@ -20,6 +20,7 @@ import (
 	ds "github.com/target/goalert/deletionsafety"
 	pgdump "github.com/target/goalert/devtools/pgdump-lite"
 	"github.com/target/goalert/executioncontext"
+	"github.com/target/goalert/graphql2"
 	"github.com/target/goalert/organization"
 	"github.com/target/goalert/permission"
 	audit "github.com/target/goalert/user/deleteaudit"
@@ -486,7 +487,7 @@ func TestPostgresUserDeleteSessionIdentityUserAdmission(t *testing.T) {
 	base, _, db := boundedAuditDB(t, len(Names()))
 	system := permission.SystemContext(base, "SessionContractFix1")
 	f, actor := newUserPhaseAFixture(t, system, db), newUserPhaseAFixture(t, system, db)
-	_, _ = sessionIdentityCreate(t, system, db, f, 1)
+	locators, safe := sessionIdentityCreate(t, system, db, f, 1)
 	enforcementExec(t, system, db, `UPDATE users SET role='admin' WHERE id=$1`, actor.user)
 	actorSessions, _ := sessionIdentityCreate(t, system, db, actor, 1)
 	human := permission.UserSourceContext(base, actor.user.String(), permission.RoleAdmin, &permission.SourceInfo{Type: permission.SourceTypeAuthProvider, ID: actorSessions[0].String()})
@@ -500,11 +501,17 @@ func TestPostgresUserDeleteSessionIdentityUserAdmission(t *testing.T) {
 	human = executioncontext.WithExecutionContext(human, ec)
 	app := enforcementApp(t, system, db)
 	app.UserStore = f.users
-	for name, ctx := range map[string]context.Context{
-		"system":      system,
-		"human_admin": human,
-	} {
+	require.NotEqual(t, actor.org, f.org)
+	state := func() []string {
+		return admissionRows(t, base, db, "users", "auth_user_sessions", "user_organization_assignments", "auth_subjects", "user_delete_audit_effects")
+	}
+	for _, name := range []string{"system", "human_admin"} {
 		t.Run(name, func(t *testing.T) {
+			ctx := system
+			if name == "human_admin" {
+				ctx = human
+			}
+			before := state()
 			for _, ids := range [][]uuid.UUID{{f.user}, {uuid.New()}, {f.user, f.user}} {
 				var raw []assignment.RawTarget
 				var targets []string
@@ -512,14 +519,14 @@ func TestPostgresUserDeleteSessionIdentityUserAdmission(t *testing.T) {
 					raw = append(raw, assignment.RawTarget{Type: assignment.TargetTypeUser, ID: id.String()})
 					targets = append(targets, id.String())
 				}
-				_, err := app.Mutation().DeleteAll(ctx, raw, nil)
+				ok, err := app.Mutation().DeleteAll(ctx, raw, nil)
 				if ids[0] != f.user {
 					require.NoError(t, err)
-				} else if name == "system" {
-					enforceCode(t, err, ds.DeletionConfirmationRequired)
+					require.True(t, ok)
 				} else {
-					enforceCode(t, err, ds.DeletionUnavailable)
-				} // Foreign Home stays denied.
+					require.False(t, ok)
+					enforceCode(t, err, ds.DeletionConfirmationRequired)
+				}
 				for _, audited := range []bool{false, true} {
 					tx := userPhaseATx(t, ctx, db)
 					if audited {
@@ -531,9 +538,73 @@ func TestPostgresUserDeleteSessionIdentityUserAdmission(t *testing.T) {
 					require.NoError(t, tx.Rollback())
 				}
 			}
+			require.Equal(t, before, state())
+			require.Equal(t, 1, enforcementCount(t, system, db, `SELECT count(*) FROM users WHERE id=$1`, f.user))
+			require.Equal(t, 1, enforcementCount(t, system, db, `SELECT count(*) FROM auth_user_sessions WHERE user_id=$1`, f.user))
+			const successes = `SELECT count(*) FROM user_delete_audit_events WHERE outcome='committed'`
+			require.Zero(t, enforcementCount(t, system, db, successes))
+			if name == "system" {
+				return
+			}
+			checkHumanHome(t, base, db, actor.user, actor.org, "admin", "ORG_MEMBER")
+			checkHumanHome(t, base, db, f.user, f.org, "user", "ORG_MEMBER")
+			targets := userProfileInput(f.user)
+			c := enforcementPreview(t, human, app, userProfilePreview(f.user)...)
+			deny := func(subject context.Context, id uuid.UUID) {
+				t.Helper()
+				before := state()
+				ok, err := app.Mutation().DeleteAll(subject, userProfileInput(id), c)
+				require.False(t, ok)
+				if !permission.IsPermissionError(err) {
+					enforceCode(t, err, ds.DeletionUnavailable)
+				}
+				require.Equal(t, before, state())
+				require.Zero(t, enforcementCount(t, system, db, successes))
+			}
+			// The exact PA confirmation cannot substitute for current authority,
+			// even with the original session, requester and cached PA context.
+			enforcementExec(t, base, db, `UPDATE users SET role='user' WHERE id=$1`, actor.user)
+			checkHumanHome(t, base, db, actor.user, actor.org, "user", "ORG_MEMBER")
+			deny(human, f.user)
+			deny(permission.UserContext(base, actor.user.String(), permission.RoleAdmin), f.user)
+			deny(previewAdmit(t, base, db, actor.user), f.user)
+			admin := newUserPhaseAFixture(t, system, db)
+			enforcementExec(t, base, db, `UPDATE user_organization_assignments SET effective_organization_id=$2,effective_normal_organization_id=$2,organization_role='ORG_ADMIN' WHERE user_id=$1`, admin.user, f.org)
+			checkHumanHome(t, base, db, admin.user, f.org, "user", "ORG_ADMIN")
+			deny(previewAdmit(t, base, db, admin.user), f.user)
+			enforcementExec(t, base, db, `UPDATE users SET role='admin' WHERE id=$1`, actor.user)
+			defaultUser := newUserPhaseAFixture(t, system, db)
+			enforcementExec(t, base, db, `UPDATE user_organization_assignments SET effective_organization_id=$2,effective_organization_classification='DEFAULT',effective_normal_organization_id=NULL,organization_role='NONE',mapping_outcome='ZERO',matched_count=0 WHERE user_id=$1`, defaultUser.user, organization.DefaultOrganizationID)
+			checkHumanHome(t, base, db, defaultUser.user, uuid.MustParse(organization.DefaultOrganizationID), "user", "NONE")
+			_, err := app.Query().DeletionPreview(human, previewInput(graphql2.DeletionTargetTypeUser, defaultUser.user), nil, nil)
+			enforceCode(t, err, ds.DeletionUnavailable)
+			deny(human, defaultUser.user)
+			ok, err := app.Mutation().DeleteAll(human, userProfileInput(defaultUser.user), nil)
+			require.False(t, ok)
+			enforceCode(t, err, ds.DeletionUnavailable)
+			checkHumanHome(t, base, db, actor.user, actor.org, "admin", "ORG_MEMBER")
+			checkHumanHome(t, base, db, f.user, f.org, "user", "ORG_MEMBER")
+			c = enforcementPreview(t, human, app, userProfilePreview(f.user)...)
+			ok, err = app.Mutation().DeleteAll(human, userProfileInput(f.user, f.user), c)
+			require.NoError(t, err)
+			require.True(t, ok)
+			require.Zero(t, enforcementCount(t, base, db, `SELECT count(*) FROM users WHERE id=$1`, f.user))
+			for _, table := range []string{"auth_user_sessions", "user_organization_assignments", "auth_subjects"} {
+				require.Zero(t, enforcementCount(t, base, db, `SELECT count(*) FROM `+table+` WHERE user_id=$1`, f.user))
+			}
+			require.Equal(t, 1, enforcementCount(t, base, db, `SELECT count(*) FROM auth_user_sessions WHERE user_id=$1 AND id=$2`, actor.user, actorSessions[0]))
+			require.Equal(t, 1, enforcementCount(t, base, db, successes))
+			var persisted []byte
+			require.NoError(t, db.QueryRowContext(base, `SELECT to_jsonb(e)||jsonb_build_object('effects',(SELECT jsonb_agg(to_jsonb(f)) FROM user_delete_audit_effects f WHERE f.event_id=e.event_id))
+ FROM user_delete_audit_events e WHERE root_id=$1 AND actor_id=$2 AND actor_kind='human' AND authority_role='platform_admin'
+ AND home_organization_id=$3 AND target_organization_id=$4 AND record_kind='success_witness' AND outcome='committed'`, f.user, actor.user, actor.org, f.org).Scan(&persisted))
+			sessionIdentityNoLeak(t, persisted, append(locators, actorSessions...))
+			require.Equal(t, 1, enforcementCount(t, base, db, `SELECT count(*) FROM user_delete_audit_effects f JOIN user_delete_audit_events e USING(event_id) WHERE e.root_id=$1 AND resource_type='user_session' AND resource_key=$2 AND payload#>>'{before,version}'='2' AND payload#>>'{before,audit_resource_id}'=$2 AND NOT((payload->'before') ? 'id')`, f.user, safe[0].String()))
+			ok, err = app.Mutation().DeleteAll(human, targets, nil)
+			require.NoError(t, err)
+			require.True(t, ok)
+			require.Equal(t, 1, enforcementCount(t, base, db, successes))
+			t.Log("current PA only, one cross-Normal User witness with safe session identity")
 		})
 	}
-	require.Equal(t, 1, enforcementCount(t, system, db, `SELECT count(*) FROM users WHERE id=$1`, f.user))
-	require.Equal(t, 1, enforcementCount(t, system, db, `SELECT count(*) FROM auth_user_sessions WHERE user_id=$1`, f.user))
-	require.Zero(t, enforcementCount(t, system, db, `SELECT count(*) FROM user_delete_audit_events WHERE outcome='committed'`))
 }

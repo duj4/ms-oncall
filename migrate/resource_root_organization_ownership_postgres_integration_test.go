@@ -16,8 +16,10 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/stretchr/testify/require"
 	"github.com/target/goalert/alert/alertlog"
 	"github.com/target/goalert/assignment"
+	ds "github.com/target/goalert/deletionsafety"
 	"github.com/target/goalert/escalation"
 	"github.com/target/goalert/gadb"
 	"github.com/target/goalert/graphql2"
@@ -456,11 +458,20 @@ func TestPostgresResourceRootOrganizationScopedCRUD(t *testing.T) {
 	organizationStore := organization.NewStore(db)
 	organizationA := createResourceTestOrganization(t, ctx, organizationStore, "scoped-a")
 	organizationB := createResourceTestOrganization(t, ctx, organizationStore, "scoped-b")
-	storeUserID := uuid.New()
-	if _, err := db.ExecContext(ctx, `INSERT INTO public.users (id, name, email, role) VALUES ($1, 'Scoped Root Store User', '', 'admin')`, storeUserID); err != nil {
-		t.Fatal(err)
+	system := permission.SystemContext(ctx, "ScopedRootFixture")
+	app := enforcementApp(t, system, db)
+	admin := newUserPhaseAFixture(t, system, db)
+	storeUserID := admin.user
+	enforcementExec(t, ctx, db, `UPDATE user_organization_assignments SET effective_organization_id=$2,effective_normal_organization_id=$2,organization_role='ORG_ADMIN' WHERE user_id=$1`, storeUserID, organizationA.ID)
+	checkHumanHome(t, ctx, db, storeUserID, organizationA.ID, "user", "ORG_ADMIN")
+	storeContext := previewAdmit(t, ctx, db, storeUserID)
+	// Foreign seeds and unscoped lookups are internal fixture operations.
+	creator := func(org uuid.UUID) context.Context {
+		if org == organizationA.ID {
+			return storeContext
+		}
+		return system
 	}
-	storeContext := permission.UserContext(ctx, storeUserID.String(), permission.RoleAdmin)
 
 	serviceStore, err := service.NewStore(ctx, db)
 	if err != nil {
@@ -505,7 +516,7 @@ func TestPostgresResourceRootOrganizationScopedCRUD(t *testing.T) {
 			name:         "service",
 			supportsOnly: true,
 			create: func(organizationID uuid.UUID, name string) (scopedRootObservation, error) {
-				policy, err := policyStore.CreatePolicyTx(storeContext, nil, &escalation.Policy{
+				policy, err := policyStore.CreatePolicyTx(creator(organizationID), nil, &escalation.Policy{
 					OrganizationID: organizationID,
 					Name:           "Support Policy " + name,
 					Description:    "support",
@@ -514,7 +525,7 @@ func TestPostgresResourceRootOrganizationScopedCRUD(t *testing.T) {
 				if err != nil {
 					return scopedRootObservation{}, err
 				}
-				value, err := serviceStore.CreateServiceTx(storeContext, nil, &service.Service{
+				value, err := serviceStore.CreateServiceTx(creator(organizationID), nil, &service.Service{
 					OrganizationID:     organizationID,
 					Name:               name,
 					Description:        "scoped service",
@@ -526,7 +537,11 @@ func TestPostgresResourceRootOrganizationScopedCRUD(t *testing.T) {
 				return observeService(*value), nil
 			},
 			get: func(id string, organizationID *uuid.UUID) (scopedRootObservation, error) {
-				value, err := serviceStore.FindOne(storeContext, id, organizationID)
+				readCtx := storeContext
+				if organizationID == nil {
+					readCtx = system
+				}
+				value, err := serviceStore.FindOne(readCtx, id, organizationID)
 				if err != nil {
 					return scopedRootObservation{}, err
 				}
@@ -572,7 +587,7 @@ func TestPostgresResourceRootOrganizationScopedCRUD(t *testing.T) {
 				return observeService(*value), nil
 			},
 			update: func(id, name string, modelOrganizationID uuid.UUID, organizationID *uuid.UUID) error {
-				value, err := serviceStore.FindOne(storeContext, id, nil)
+				value, err := serviceStore.FindOne(system, id, nil)
 				if err != nil {
 					return err
 				}
@@ -590,7 +605,7 @@ func TestPostgresResourceRootOrganizationScopedCRUD(t *testing.T) {
 		{
 			name: "schedule",
 			create: func(organizationID uuid.UUID, name string) (scopedRootObservation, error) {
-				value, err := scheduleStore.Create(storeContext, &schedule.Schedule{
+				value, err := scheduleStore.Create(creator(organizationID), &schedule.Schedule{
 					OrganizationID: organizationID,
 					Name:           name,
 					Description:    "scoped schedule",
@@ -602,7 +617,11 @@ func TestPostgresResourceRootOrganizationScopedCRUD(t *testing.T) {
 				return observeSchedule(*value), nil
 			},
 			get: func(id string, organizationID *uuid.UUID) (scopedRootObservation, error) {
-				value, err := scheduleStore.FindOne(storeContext, id, organizationID)
+				readCtx := storeContext
+				if organizationID == nil {
+					readCtx = system
+				}
+				value, err := scheduleStore.FindOne(readCtx, id, organizationID)
 				if err != nil {
 					return scopedRootObservation{}, err
 				}
@@ -647,7 +666,7 @@ func TestPostgresResourceRootOrganizationScopedCRUD(t *testing.T) {
 				return observeSchedule(*value), nil
 			},
 			update: func(id, name string, modelOrganizationID uuid.UUID, organizationID *uuid.UUID) error {
-				value, err := scheduleStore.FindOne(storeContext, id, nil)
+				value, err := scheduleStore.FindOne(system, id, nil)
 				if err != nil {
 					return err
 				}
@@ -665,7 +684,7 @@ func TestPostgresResourceRootOrganizationScopedCRUD(t *testing.T) {
 		{
 			name: "rotation",
 			create: func(organizationID uuid.UUID, name string) (scopedRootObservation, error) {
-				value, err := rotationStore.CreateRotationTx(storeContext, nil, &rotation.Rotation{
+				value, err := rotationStore.CreateRotationTx(creator(organizationID), nil, &rotation.Rotation{
 					OrganizationID: organizationID,
 					Name:           name,
 					Description:    "scoped rotation",
@@ -679,7 +698,11 @@ func TestPostgresResourceRootOrganizationScopedCRUD(t *testing.T) {
 				return observeRotation(*value), nil
 			},
 			get: func(id string, organizationID *uuid.UUID) (scopedRootObservation, error) {
-				value, err := rotationStore.FindRotation(storeContext, id, organizationID)
+				readCtx := storeContext
+				if organizationID == nil {
+					readCtx = system
+				}
+				value, err := rotationStore.FindRotation(readCtx, id, organizationID)
 				if err != nil {
 					return scopedRootObservation{}, err
 				}
@@ -724,7 +747,7 @@ func TestPostgresResourceRootOrganizationScopedCRUD(t *testing.T) {
 				return observeRotation(*value), nil
 			},
 			update: func(id, name string, modelOrganizationID uuid.UUID, organizationID *uuid.UUID) error {
-				value, err := rotationStore.FindRotation(storeContext, id, nil)
+				value, err := rotationStore.FindRotation(system, id, nil)
 				if err != nil {
 					return err
 				}
@@ -742,7 +765,7 @@ func TestPostgresResourceRootOrganizationScopedCRUD(t *testing.T) {
 		{
 			name: "policy",
 			create: func(organizationID uuid.UUID, name string) (scopedRootObservation, error) {
-				value, err := policyStore.CreatePolicyTx(storeContext, nil, &escalation.Policy{
+				value, err := policyStore.CreatePolicyTx(creator(organizationID), nil, &escalation.Policy{
 					OrganizationID: organizationID,
 					Name:           name,
 					Description:    "scoped policy",
@@ -754,7 +777,11 @@ func TestPostgresResourceRootOrganizationScopedCRUD(t *testing.T) {
 				return observePolicy(*value), nil
 			},
 			get: func(id string, organizationID *uuid.UUID) (scopedRootObservation, error) {
-				value, err := policyStore.FindOnePolicyTx(storeContext, nil, id, organizationID)
+				readCtx := storeContext
+				if organizationID == nil {
+					readCtx = system
+				}
+				value, err := policyStore.FindOnePolicyTx(readCtx, nil, id, organizationID)
 				if err != nil {
 					return scopedRootObservation{}, err
 				}
@@ -799,7 +826,7 @@ func TestPostgresResourceRootOrganizationScopedCRUD(t *testing.T) {
 				return observePolicy(*value), nil
 			},
 			update: func(id, name string, modelOrganizationID uuid.UUID, organizationID *uuid.UUID) error {
-				value, err := policyStore.FindOnePolicyTx(storeContext, nil, id, nil)
+				value, err := policyStore.FindOnePolicyTx(system, nil, id, nil)
 				if err != nil {
 					return err
 				}
@@ -935,25 +962,67 @@ func TestPostgresResourceRootOrganizationScopedCRUD(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if err := adapter.delete(nil, []string{deleteCross.ID}, &organizationA.ID); !errors.Is(err, sql.ErrNoRows) {
-				t.Fatalf("scoped cross delete error = %v, want sql.ErrNoRows", err)
+			profile := map[string]struct {
+				typ               assignment.TargetType
+				preview           graphql2.DeletionTargetType
+				table, audit, key string
+			}{
+				"service":  {assignment.TargetTypeService, graphql2.DeletionTargetTypeService, "services", "service_delete_audit_events", "service_id"},
+				"policy":   {assignment.TargetTypeEscalationPolicy, graphql2.DeletionTargetTypeEscalationPolicy, "escalation_policies", "escalation_policy_delete_audit_events", "root_id"},
+				"schedule": {assignment.TargetTypeSchedule, graphql2.DeletionTargetTypeSchedule, "schedules", "schedule_rotation_delete_audit_events", "root_id"},
+				"rotation": {assignment.TargetTypeRotation, graphql2.DeletionTargetTypeRotation, "rotations", "schedule_rotation_delete_audit_events", "root_id"},
+			}[adapter.name]
+			raw := func(ids ...string) []assignment.RawTarget {
+				var targets []assignment.RawTarget
+				for _, id := range ids {
+					targets = append(targets, assignment.RawTarget{Type: profile.typ, ID: id})
+				}
+				return targets
 			}
-			if _, err := adapter.get(deleteCross.ID, nil); err != nil {
-				t.Fatalf("cross delete removed resource: %v", err)
-			}
-
+			count := `SELECT count(*) FROM ` + profile.audit + ` WHERE outcome='committed' AND ` + profile.key + `=$1`
 			missingID := uuid.NewString()
-			if err := adapter.delete(nil, []string{missingID}, &organizationA.ID); !errors.Is(err, sql.ErrNoRows) {
-				t.Fatalf("scoped missing delete error = %v, want sql.ErrNoRows", err)
+			for _, id := range []string{deleteOwn.ID, deleteCross.ID, missingID} {
+				before := writerDigest(t, ctx, db, profile.table)
+				enforceCode(t, adapter.delete(nil, []string{id}, &organizationA.ID), ds.DeletionUnavailable)
+				tx := nrBegin(t, storeContext, db)
+				enforceCode(t, adapter.delete(tx, []string{id}, &organizationA.ID), ds.DeletionUnavailable)
+				require.Equal(t, before, writerDigest(t, ctx, tx, profile.table))
+				require.NoError(t, tx.Rollback())
+				require.Equal(t, before, writerDigest(t, ctx, db, profile.table))
 			}
-
+			before := writerDigest(t, ctx, db, profile.table)
+			_, err = app.Query().DeletionPreview(storeContext, previewInput(profile.preview, uuid.MustParse(deleteCross.ID)), nil, nil)
+			enforceCode(t, err, ds.DeletionUnavailable)
+			ok, err := app.Mutation().DeleteAll(storeContext, raw(deleteCross.ID), nil)
+			require.False(t, ok)
+			enforceCode(t, err, ds.DeletionUnavailable)
+			// Missing selectors have no effective target in the protected entry.
+			ok, err = app.Mutation().DeleteAll(storeContext, raw(missingID), nil)
+			require.NoError(t, err)
+			require.True(t, ok)
+			require.Equal(t, before, writerDigest(t, ctx, db, profile.table))
+			for _, id := range []string{deleteOwn.ID, deleteCross.ID, missingID} {
+				require.Zero(t, enforcementCount(t, ctx, db, count, id))
+			}
+			remove := func(actor context.Context, ids ...string) {
+				t.Helper()
+				id := uuid.MustParse(ids[0])
+				c := enforcementPreview(t, actor, app, graphql2.DeletionResourceInput{Type: profile.preview, ID: id.String()})
+				ok, err := app.Mutation().DeleteAll(actor, raw(ids...), c)
+				require.NoError(t, err)
+				require.True(t, ok)
+				require.Equal(t, 1, enforcementCount(t, ctx, db, count, id))
+				if permission.System(actor) {
+					require.Equal(t, 1, enforcementCount(t, ctx, db, count+` AND actor_kind='internal_system' AND target_organization_id=$2`, id, organizationB.ID))
+				} else {
+					require.Equal(t, 1, enforcementCount(t, ctx, db, count+` AND actor_id=$2 AND home_organization_id=$3 AND target_organization_id=$3`, id, storeUserID, organizationA.ID))
+				}
+			}
 			canonicalDuplicate, err := adapter.create(organizationA.ID, prefix+" Canonical Duplicate")
 			if err != nil {
 				t.Fatal(err)
 			}
-			if err := adapter.delete(nil, []string{canonicalDuplicate.ID, canonicalDuplicate.ID}, &organizationA.ID); err != nil {
-				t.Fatalf("scoped canonical duplicate delete: %v", err)
-			}
+			remove(storeContext, canonicalDuplicate.ID, canonicalDuplicate.ID)
 			if _, err := adapter.get(canonicalDuplicate.ID, nil); !errors.Is(err, sql.ErrNoRows) {
 				t.Fatalf("canonical duplicate delete lookup error = %v, want sql.ErrNoRows", err)
 			}
@@ -971,9 +1040,7 @@ func TestPostgresResourceRootOrganizationScopedCRUD(t *testing.T) {
 			if lowerCaseID == upperCaseID {
 				t.Fatal("generated UUIDs contained no case-variant hexadecimal characters")
 			}
-			if err := adapter.delete(nil, []string{lowerCaseID, upperCaseID}, &organizationA.ID); err != nil {
-				t.Fatalf("scoped case-variant duplicate delete: %v", err)
-			}
+			remove(storeContext, lowerCaseID, upperCaseID)
 			if _, err := adapter.get(caseVariantDuplicate.ID, nil); !errors.Is(err, sql.ErrNoRows) {
 				t.Fatalf("case-variant duplicate delete lookup error = %v, want sql.ErrNoRows", err)
 			}
@@ -991,16 +1058,12 @@ func TestPostgresResourceRootOrganizationScopedCRUD(t *testing.T) {
 			if lowerCaseID == upperCaseID {
 				t.Fatal("generated UUIDs contained no case-variant hexadecimal characters")
 			}
-			if err := adapter.delete(nil, []string{lowerCaseID, upperCaseID}, nil); err != nil {
-				t.Fatalf("unscoped internal case-variant duplicate delete: %v", err)
-			}
+			remove(system, lowerCaseID, upperCaseID)
 			if _, err := adapter.get(internalDuplicate.ID, nil); !errors.Is(err, sql.ErrNoRows) {
 				t.Fatalf("internal case-variant duplicate delete lookup error = %v, want sql.ErrNoRows", err)
 			}
 
-			if err := adapter.delete(nil, []string{deleteOwn.ID}, &organizationA.ID); err != nil {
-				t.Fatal(err)
-			}
+			remove(storeContext, deleteOwn.ID)
 			if _, err := adapter.get(deleteOwn.ID, nil); !errors.Is(err, sql.ErrNoRows) {
 				t.Fatalf("own delete lookup error = %v, want sql.ErrNoRows", err)
 			}
@@ -1021,14 +1084,21 @@ func TestPostgresResourceRootOrganizationScopedCRUD(t *testing.T) {
 			if err := tx.Rollback(); err != nil {
 				t.Fatal(err)
 			}
-			if !errors.Is(deleteErr, sql.ErrNoRows) {
-				t.Fatalf("mixed scoped delete error = %v, want sql.ErrNoRows", deleteErr)
+			enforceCode(t, deleteErr, ds.DeletionUnavailable)
+			before = writerDigest(t, ctx, db, profile.table)
+			c := enforcementPreview(t, storeContext, app, graphql2.DeletionResourceInput{Type: profile.preview, ID: mixedOwn.ID})
+			ok, err = app.Mutation().DeleteAll(storeContext, raw(mixedOwn.ID, mixedCross.ID), c)
+			require.False(t, ok)
+			enforceCode(t, err, ds.DeletionUnavailable)
+			require.Equal(t, before, writerDigest(t, ctx, db, profile.table))
+			for _, v := range []scopedRootObservation{mixedOwn, mixedCross, deleteCross, crossMiddle} {
+				got, err := adapter.get(v.ID, nil)
+				require.NoError(t, err)
+				require.Equal(t, v, got)
+				require.Zero(t, enforcementCount(t, ctx, db, count, v.ID))
 			}
-			for _, value := range []scopedRootObservation{mixedOwn, mixedCross} {
-				if _, err := adapter.get(value.ID, nil); err != nil {
-					t.Fatalf("mixed delete did not roll back %s: %v", value.ID, err)
-				}
-			}
+			t.Log("unguarded and foreign deletes denied, scoped deletes audited, mixed batch atomic")
+
 		})
 	}
 
