@@ -210,13 +210,71 @@ func TestPostgresDeletionEnforcementNRFailClosed(t *testing.T) {
 		{Type: assignment.TargetTypeSchedule, ID: f.schedule.String()},
 		{Type: assignment.TargetTypeRotation, ID: f.rotation.String()},
 		{Type: assignment.TargetTypeContactMethod, ID: f.cm.String()},
-		{Type: assignment.TargetTypeIntegrationKey, ID: f.key.String()},
+		{Type: assignment.TargetTypeIntegrationKey, ID: f.keyAudit.String()},
 		{Type: assignment.TargetTypeUserOverride, ID: f.override.String()},
 		{Type: assignment.TargetTypeUserSession, ID: f.session.String()},
 		{Type: assignment.TargetTypeCalendarSubscription, ID: uuid.NewString()},
 		{Type: assignment.TargetTypeHeartbeatMonitor, ID: uuid.NewString()},
 	}
 	before := deletionSnapshot(t, ctx, db)
+	require.True(t, f.keyAudit != uuid.Nil && f.keyAudit != f.key)
+	key, err := app.Query().DeletionPreview(ctx, previewInput(graphql2.DeletionTargetTypeIntegrationKey, f.keyAudit), nil, nil)
+	require.NoError(t, err)
+	require.True(t, key.CanProceed)
+	require.NotEmpty(t, key.ImpactVersion)
+	require.NotEqual(t, "guessed", key.ImpactVersion)
+	invalid, err := app.Query().DeletionPreview(ctx, previewInput(graphql2.DeletionTargetTypeIntegrationKey, f.key), nil, nil)
+	require.Nil(t, invalid)
+	enforceCode(t, err, ds.DeletionUnavailable)
+	require.Equal(t, before, deletionSnapshot(t, ctx, db))
+
+	// A rejected mutation may only append observations for the requested families.
+	audits := map[assignment.TargetType]string{
+		assignment.TargetTypeUser:             "user_delete_audit_events",
+		assignment.TargetTypeService:          "service_delete_audit_events",
+		assignment.TargetTypeEscalationPolicy: "escalation_policy_delete_audit_events",
+		assignment.TargetTypeSchedule:         "schedule_rotation_delete_audit_events",
+		assignment.TargetTypeRotation:         "schedule_rotation_delete_audit_events",
+		assignment.TargetTypeContactMethod:    "user_cmnr_delete_audit_events",
+		assignment.TargetTypeNotificationRule: "user_cmnr_delete_audit_events",
+		assignment.TargetTypeIntegrationKey:   "integration_key_delete_audit_events",
+		assignment.TargetTypeUserOverride:     "user_override_delete_audit_events",
+		assignment.TargetTypeUserSession:      "user_session_revoke_audit_events",
+	}
+	counts := make(map[string]int)
+	reject := func(batch []assignment.RawTarget, confirmation *graphql2.DeletionSafetyConfirmationInput, expected ds.ErrorCode) {
+		t.Helper()
+		prior := deletionSnapshot(t, ctx, db)
+		ok, err := app.Mutation().DeleteAll(ctx, batch, confirmation)
+		require.False(t, ok)
+		enforceCode(t, err, expected)
+		current := deletionSnapshot(t, ctx, db)
+		seen := make(map[string]bool)
+		for _, target := range batch {
+			table := audits[target.Type]
+			// CM and NR share one pre-execution attempt. Schedule and Rotation each record one.
+			if table == "" || (table == "user_cmnr_delete_audit_events" && seen[table]) {
+				continue
+			}
+			counts[table]++
+			seen[table] = true
+		}
+		for table := range seen {
+			reason := "invalid_fields"
+			if table == "user_session_revoke_audit_events" {
+				reason = "invalid_input"
+			}
+			query := "SELECT count(*) FROM " + pgx.Identifier{table}.Sanitize()
+			require.Equal(t, counts[table], enforcementCount(t, ctx, db, query), table)
+			require.Equal(t, counts[table], enforcementCount(t, ctx, db, query+` WHERE outcome='validation_failed' AND reason_code=$1`, reason), table)
+			delete(prior, table)
+			delete(current, table)
+		}
+		require.Equal(t, prior, current)
+	}
+	guessed := &graphql2.DeletionSafetyConfirmationInput{ExpectedImpactVersion: "guessed", AcknowledgeImpacts: true}
+	reject(keyProfileInput(f.key), guessed, ds.DeletionUnavailable)
+	reject(append(nrInput(f.nr), keyProfileInput(f.key)...), guessed, ds.DeletionUnavailable)
 	for _, root := range roots {
 		batches := [][]assignment.RawTarget{append(nrInput(f.nr), root)}
 		// Pure Session revocation uses SD9; the NR + Session batch stays rejected.
@@ -224,8 +282,6 @@ func TestPostgresDeletionEnforcementNRFailClosed(t *testing.T) {
 			batches = append(batches, []assignment.RawTarget{root})
 		}
 		for _, batch := range batches {
-			ok, err := app.Mutation().DeleteAll(ctx, batch, &graphql2.DeletionSafetyConfirmationInput{ExpectedImpactVersion: "guessed", AcknowledgeImpacts: true})
-			require.False(t, ok)
 			expected := ds.DeletionUnavailable
 			if len(batch) == 1 && root.Type == assignment.TargetTypeRotation {
 				expected = ds.DeletionBlocked // Complete Rotation closure retains its real external blockers.
@@ -233,18 +289,15 @@ func TestPostgresDeletionEnforcementNRFailClosed(t *testing.T) {
 			if len(batch) == 1 && (root.Type == assignment.TargetTypeUserOverride || root.Type == assignment.TargetTypeIntegrationKey) {
 				expected = ds.DeletionDependencyChanged // Native roots reject the guessed version.
 			}
-			enforceCode(t, err, expected)
+			reject(batch, guessed, expected)
 		}
 	}
 	for _, batch := range [][]assignment.RawTarget{{roots[1], roots[2]}, {roots[3], roots[4]}, {roots[0], roots[5], nrInput(f.nr)[0]}, {roots[4], roots[2]}} {
-		ok, err := app.Mutation().DeleteAll(ctx, batch, nil)
-		require.False(t, ok)
-		enforceCode(t, err, ds.DeletionUnavailable)
+		reject(batch, nil, ds.DeletionUnavailable)
 	}
 	// Unsupported status bundle / Calendar do not enable a root.
 	enforcementExec(t, ctx, db, `INSERT INTO labels(key,value,tgt_schedule_id) VALUES('synthetic','unsupported',$1)`, f.schedule)
-	_, err := app.Mutation().DeleteAll(ctx, []assignment.RawTarget{roots[3]}, nil)
-	enforceCode(t, err, ds.DeletionUnavailable)
+	reject([]assignment.RawTarget{roots[3]}, nil, ds.DeletionUnavailable)
 	after := deletionSnapshot(t, ctx, db)
 	for table, hash := range before {
 		if !strings.Contains(table, "audit") && table != "labels" {
@@ -252,26 +305,62 @@ func TestPostgresDeletionEnforcementNRFailClosed(t *testing.T) {
 		}
 	}
 	nrNoSuccess(t, ctx, db)
+	// Verify all nine selectors resolve to live rows in the same fixture.
+	require.Equal(t, 1, enforcementCount(t, ctx, db, `SELECT count(*) FROM users u
+		JOIN user_contact_methods cm ON cm.user_id=u.id JOIN user_notification_rules nr ON nr.contact_method_id=cm.id AND nr.user_id=u.id
+		JOIN user_overrides o ON o.add_user_id=u.id JOIN schedules s ON s.id=o.tgt_schedule_id
+		JOIN rotations r ON r.organization_id=s.organization_id JOIN services svc ON svc.organization_id=s.organization_id
+		JOIN escalation_policies p ON p.id=svc.escalation_policy_id JOIN integration_keys k ON k.service_id=svc.id
+		WHERE u.id=$1 AND cm.id=$2 AND nr.id=$3 AND o.id=$4 AND s.id=$5 AND r.id=$6 AND svc.id=$7 AND p.id=$8
+			AND k.audit_resource_id=$9 AND k.id=$10`, f.user, f.cm, f.nr, f.override, f.schedule, f.rotation, f.service, f.policy, f.keyAudit, f.key))
+
 	// All legacy and audited root Stores retain their Guard, even under System.
-	tx := nrBegin(t, ctx, db)
-	for name, call := range map[string]func() error{
-		"service":  func() error { return app.ServiceStore.DeleteManyTx(ctx, tx, []string{f.service.String()}, nil) },
-		"policy":   func() error { return app.PolicyStore.DeleteManyPoliciesTx(ctx, tx, []string{f.policy.String()}, nil) },
-		"schedule": func() error { return app.ScheduleStore.DeleteManyTx(ctx, tx, []string{f.schedule.String()}, nil) },
-		"rotation": func() error { return app.RotationStore.DeleteManyTx(ctx, tx, []string{f.rotation.String()}, nil) },
-		"cm":       func() error { return app.CMStore.Delete(ctx, tx, f.cm.String()) },
-		"nr":       func() error { return app.NRStore.DeleteTx(ctx, tx, f.nr.String()) },
-		"key":      func() error { return app.IntKeyStore.DeleteMany(ctx, tx, []string{f.key.String()}, nil) },
-		"override": func() error { return app.OverrideStore.DeleteUserOverrideTx(ctx, tx, f.override.String()) },
-		"user":     func() error { return app.UserStore.DeleteManyTx(ctx, tx, []string{f.user.String()}) },
+	for name, call := range map[string]func(*sql.Tx) error{
+		"service": func(tx *sql.Tx) error {
+			return app.ServiceStore.DeleteManyTx(ctx, tx, []string{f.service.String()}, nil)
+		},
+		"policy": func(tx *sql.Tx) error {
+			return app.PolicyStore.DeleteManyPoliciesTx(ctx, tx, []string{f.policy.String()}, nil)
+		},
+		"schedule": func(tx *sql.Tx) error {
+			return app.ScheduleStore.DeleteManyTx(ctx, tx, []string{f.schedule.String()}, nil)
+		},
+		"rotation": func(tx *sql.Tx) error {
+			return app.RotationStore.DeleteManyTx(ctx, tx, []string{f.rotation.String()}, nil)
+		},
+		"cm":       func(tx *sql.Tx) error { return app.CMStore.Delete(ctx, tx, f.cm.String()) },
+		"nr":       func(tx *sql.Tx) error { return app.NRStore.DeleteTx(ctx, tx, f.nr.String()) },
+		"key":      func(tx *sql.Tx) error { return app.IntKeyStore.DeleteMany(ctx, tx, []string{f.keyAudit.String()}, nil) },
+		"override": func(tx *sql.Tx) error { return app.OverrideStore.DeleteUserOverrideTx(ctx, tx, f.override.String()) },
+		"user":     func(tx *sql.Tx) error { return app.UserStore.DeleteManyTx(ctx, tx, []string{f.user.String()}) },
 	} {
-		t.Run(name, func(t *testing.T) { enforceCode(t, call(), ds.DeletionUnavailable) })
+		t.Run(name, func(t *testing.T) {
+			tx := nrBegin(t, ctx, db)
+			enforceCode(t, call(tx), ds.DeletionUnavailable)
+			if name == "key" {
+				enforceCode(t, app.IntKeyStore.DeleteMany(ctx, tx, []string{f.key.String()}, nil), ds.DeletionUnavailable)
+			}
+			// A public row write needs a transaction ID. Check before rollback,
+			// alongside the row digests, so rollback cannot conceal a change.
+			var noXID bool
+			require.NoError(t, tx.QueryRowContext(ctx, `SELECT pg_current_xact_id_if_assigned() IS NULL`).Scan(&noXID))
+			require.True(t, noXID)
+			for table, want := range after {
+				var got string
+				query := `SELECT md5(COALESCE(jsonb_agg(v ORDER BY v::text)::text,'[]'))
+					FROM (SELECT to_jsonb(t) v FROM ` + pgx.Identifier{"public", table}.Sanitize() + ` t) rows`
+				require.NoError(t, tx.QueryRowContext(ctx, query).Scan(&got))
+				require.Equal(t, want, got, table)
+			}
+			require.NoError(t, tx.Rollback())
+			require.Equal(t, after, deletionSnapshot(t, ctx, db))
+		})
 	}
-	require.NoError(t, tx.Rollback())
 	// Read-only Preview still supports non-NR roots, including an unbypassable BLOCK.
 	p, err := app.Query().DeletionPreview(ctx, previewInput(graphql2.DeletionTargetTypeService, f.service), nil, nil)
 	require.NoError(t, err)
 	require.False(t, p.CanProceed)
+	require.Equal(t, after, deletionSnapshot(t, ctx, db))
 }
 
 func TestPostgresDeletionEnforcementNRGuardLifecycle(t *testing.T) {
