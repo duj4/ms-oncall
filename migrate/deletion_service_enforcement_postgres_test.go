@@ -588,7 +588,7 @@ type serviceProfileWrite struct {
 	run  func(context.Context, *sql.Tx) error
 }
 
-func serviceProfileRelatedWrites(t *testing.T, ctx context.Context, db *sql.DB, f serviceProfileFixture) []serviceProfileWrite {
+func serviceProfileRelatedWrites(t *testing.T, ctx context.Context, db *sql.DB, f serviceProfileFixture) ([]matrixWrite, int64, int64, uuid.UUID) {
 	t.Helper()
 	aid := serviceProfileAlert(t, ctx, db, f.service, "closed")
 	var key uuid.UUID
@@ -605,122 +605,165 @@ func serviceProfileRelatedWrites(t *testing.T, ctx context.Context, db *sql.DB, 
 	enforcementExec(t, ctx, db, `INSERT INTO escalation_policies(id,organization_id,name) VALUES($1,$2,($1::uuid)::text)`, retargetPolicy, f.org)
 	channel := uuid.New()
 	enforcementExec(t, ctx, db, `INSERT INTO notification_channels(id,name,type,value,dest) VALUES($1,($1::uuid)::text,'WEBHOOK',($1::uuid)::text,jsonb_build_object('type','synthetic','id',($1::uuid)::text))`, channel)
-	sqlWrite := func(name, q string, args ...any) serviceProfileWrite {
-		return serviceProfileWrite{name, func(c context.Context, tx *sql.Tx) error { _, err := tx.ExecContext(c, q, args...); return err }}
-	}
-	return []serviceProfileWrite{
-		sqlWrite("service_update", `UPDATE services SET name=name WHERE id=$1`, f.service),
-		sqlWrite("service_policy_retarget", `UPDATE services SET escalation_policy_id=$2 WHERE id=$1`, f.service, retargetPolicy),
-		sqlWrite("policy_update", `UPDATE escalation_policies SET name=name WHERE id=$1`, f.policy),
-		sqlWrite("step_update", `UPDATE escalation_policy_steps SET delay=delay WHERE id=$1`, f.step),
-		sqlWrite("action_update", `UPDATE escalation_policy_actions SET user_id=user_id WHERE escalation_policy_step_id=$1`, f.step),
-		sqlWrite("step_insert", `INSERT INTO escalation_policy_steps(escalation_policy_id,step_number) VALUES($1,1)`, f.policy),
-		sqlWrite("action_insert", `INSERT INTO escalation_policy_actions(escalation_policy_step_id,user_id) VALUES($1,$2)`, f.step, f.actor),
-		sqlWrite("policy_new_service_reference", `INSERT INTO services(organization_id,name,escalation_policy_id) VALUES($1,$2,$3)`, f.org, uuid.NewString(), f.policy),
-		sqlWrite("key_insert", `INSERT INTO integration_keys(service_id,name,type) VALUES($1,'new synthetic','generic')`, f.service),
-		sqlWrite("key_update", `UPDATE integration_keys SET name='updated synthetic' WHERE audit_resource_id=$1`, key),
-		sqlWrite("key_retarget", `UPDATE integration_keys SET service_id=$2 WHERE audit_resource_id=$1`, key, other.service),
-		sqlWrite("favorite_insert", `INSERT INTO user_favorites(user_id,tgt_service_id) VALUES($1,$2)`, f.actor, f.service),
-		sqlWrite("favorite_owner", `UPDATE user_favorites SET user_id=$2 WHERE id=$1`, favorite, f.actor),
-		sqlWrite("favorite_delete", `DELETE FROM user_favorites WHERE id=$1`, favorite),
-		sqlWrite("alert_summary", `UPDATE alerts SET summary='synthetic updated' WHERE id=$1`, aid),
-		sqlWrite("closed_alert_insert", `INSERT INTO alerts(service_id,summary,status) VALUES($1,'synthetic','closed')`, f.service),
-		sqlWrite("cycle_state", `UPDATE notification_policy_cycles SET repeat_count=repeat_count+1 WHERE id=$1`, cycle),
-		sqlWrite("cycle_insert", `INSERT INTO notification_policy_cycles(user_id,alert_id) VALUES($1,$2)`, f.actor, aid),
-		sqlWrite("execution_state", `UPDATE escalation_policy_state SET loop_count=loop_count+1 WHERE id=$1`, state),
-		sqlWrite("execution_delete", `DELETE FROM escalation_policy_state WHERE id=$1`, state),
-		sqlWrite("alert_metadata", `INSERT INTO alert_data(alert_id,metadata) VALUES($1,'{}')`, aid),
-		sqlWrite("alert_subscription", `INSERT INTO alert_status_subscriptions(alert_id,channel_id,last_alert_status) VALUES($1,$2,'closed')`, aid, channel),
-		sqlWrite("message_insert", `INSERT INTO outgoing_messages(service_id,channel_id,message_type) VALUES($1,$2,'test_notification')`, f.service, channel),
-		{"log_alert", func(c context.Context, tx *sql.Tx) error {
-			return gadb.New(tx).AlertLog_InsertMany(c, gadb.AlertLog_InsertManyParams{AlertIds: []int64{aid}, Event: gadb.EnumAlertLogEventClosed, Message: "synthetic"})
-		}},
-		{"log_key", func(c context.Context, tx *sql.Tx) error {
-			var credential uuid.UUID
-			// Test-internal selector only; never put this value in evidence or output.
-			if err := tx.QueryRowContext(c, `SELECT id FROM integration_keys WHERE audit_resource_id=$1`, key).Scan(&credential); err != nil {
-				return err
+	logWrite := func(name string, id int64) matrixWrite {
+		return matrixWrite{name, func(c context.Context, tx *sql.Tx) (int64, error) {
+			args := gadb.AlertLog_InsertManyParams{AlertIds: []int64{id}, Event: gadb.EnumAlertLogEventClosed, Message: "synthetic"}
+			if name == "log_key" {
+				// Test-internal selector only; never put this value in evidence or output.
+				var credential uuid.UUID
+				if err := tx.QueryRowContext(c, `SELECT id FROM integration_keys WHERE audit_resource_id=$1`, key).Scan(&credential); err != nil {
+					return 0, err
+				}
+				args.SubIntegrationKeyID = uuid.NullUUID{UUID: credential, Valid: true}
 			}
-			return gadb.New(tx).AlertLog_InsertMany(c, gadb.AlertLog_InsertManyParams{AlertIds: []int64{externalAid}, Event: gadb.EnumAlertLogEventClosed, SubIntegrationKeyID: uuid.NullUUID{UUID: credential, Valid: true}, Message: "synthetic"})
-		}},
-		sqlWrite("owner_user", `UPDATE users SET name=name WHERE id=$1`, f.user),
-		sqlWrite("owner_assignment", `UPDATE user_organization_assignments SET organization_role=organization_role WHERE user_id=$1`, f.user),
-		sqlWrite("organization", `UPDATE organizations SET display_name=display_name WHERE id=$1`, f.org),
+			if err := gadb.New(tx).AlertLog_InsertMany(c, args); err != nil {
+				return 0, err
+			}
+			var n int64
+			err := tx.QueryRowContext(c, `SELECT count(*) FROM alert_logs WHERE alert_id=$1 AND xmin=pg_current_xact_id()::xid`, id).Scan(&n)
+			return n, err
+		}}
+	}
+	return []matrixWrite{
+		matrixSQL("service_update", `UPDATE services SET name=name WHERE id=$1`, f.service),
+		matrixSQL("service_policy_retarget", `UPDATE services SET escalation_policy_id=$2 WHERE id=$1`, f.service, retargetPolicy),
+		matrixSQL("policy_update", `UPDATE escalation_policies SET name=name WHERE id=$1`, f.policy),
+		matrixSQL("step_update", `UPDATE escalation_policy_steps SET delay=delay WHERE id=$1`, f.step),
+		matrixSQL("action_update", `UPDATE escalation_policy_actions SET user_id=user_id WHERE escalation_policy_step_id=$1`, f.step),
+		matrixSQL("step_insert", `INSERT INTO escalation_policy_steps(escalation_policy_id,step_number) VALUES($1,1)`, f.policy),
+		matrixSQL("action_insert", `INSERT INTO escalation_policy_actions(escalation_policy_step_id,user_id) VALUES($1,$2)`, f.step, f.actor),
+		matrixSQL("policy_new_service_reference", `INSERT INTO services(organization_id,name,escalation_policy_id) VALUES($1,$2,$3)`, f.org, uuid.NewString(), f.policy),
+		matrixSQL("key_insert", `INSERT INTO integration_keys(service_id,name,type) VALUES($1,'new synthetic','generic')`, f.service),
+		matrixSQL("key_update", `UPDATE integration_keys SET name='updated synthetic' WHERE audit_resource_id=$1`, key),
+		matrixSQL("key_retarget", `UPDATE integration_keys SET service_id=$2 WHERE audit_resource_id=$1`, key, other.service),
+		matrixSQL("favorite_insert", `INSERT INTO user_favorites(user_id,tgt_service_id) VALUES($1,$2)`, f.actor, f.service),
+		matrixSQL("favorite_owner", `UPDATE user_favorites SET user_id=$2 WHERE id=$1`, favorite, f.actor),
+		matrixSQL("favorite_delete", `DELETE FROM user_favorites WHERE id=$1`, favorite),
+		matrixSQL("alert_summary", `UPDATE alerts SET summary='synthetic updated' WHERE id=$1`, aid),
+		matrixSQL("closed_alert_insert", `INSERT INTO alerts(service_id,summary,status) VALUES($1,'synthetic','closed')`, f.service),
+		matrixSQL("cycle_state", `UPDATE notification_policy_cycles SET repeat_count=repeat_count+1 WHERE id=$1`, cycle),
+		matrixSQL("cycle_insert", `INSERT INTO notification_policy_cycles(user_id,alert_id) VALUES($1,$2)`, f.actor, aid),
+		matrixSQL("execution_state", `UPDATE escalation_policy_state SET loop_count=loop_count+1 WHERE id=$1`, state),
+		matrixSQL("execution_delete", `DELETE FROM escalation_policy_state WHERE id=$1`, state),
+		matrixSQL("alert_metadata", `INSERT INTO alert_data(alert_id,metadata) VALUES($1,'{}')`, aid),
+		matrixSQL("alert_subscription", `INSERT INTO alert_status_subscriptions(alert_id,channel_id,last_alert_status) VALUES($1,$2,'closed')`, aid, channel),
+		matrixSQL("message_insert", `INSERT INTO outgoing_messages(service_id,channel_id,message_type) VALUES($1,$2,'test_notification')`, f.service, channel),
+		logWrite("log_alert", aid), logWrite("log_key", externalAid),
+		matrixSQL("owner_user", `UPDATE users SET name=name WHERE id=$1`, f.user),
+		matrixSQL("owner_assignment", `UPDATE user_organization_assignments SET organization_role=organization_role WHERE user_id=$1`, f.user),
+		matrixSQL("organization", `UPDATE organizations SET display_name=display_name WHERE id=$1`, f.org),
+	}, aid, externalAid, key
+}
+
+func serviceWriterCases() []deletionWriterCase {
+	return []deletionWriterCase{
+		{"service_update", "services", cascades, false},
+		{"service_policy_retarget", "services", cascades, true},
+		{"policy_update", "escalation_policies", survives, false},
+		{"step_update", "escalation_policy_steps", survives, false},
+		{"action_update", "escalation_policy_actions", survives, false},
+		{"step_insert", "escalation_policy_steps", survives, false},
+		{"action_insert", "escalation_policy_actions", survives, false},
+		{"policy_new_service_reference", "services", survives, false},
+		{"key_insert", "integration_keys", "integration_keys_services_id_fkey", true},
+		{"key_update", "integration_keys", cascades, false},
+		{"key_retarget", "integration_keys", cascades, true},
+		{"favorite_insert", "user_favorites", "user_favorites_tgt_service_id_fkey", true},
+		{"favorite_owner", "user_favorites", cascades, true},
+		{"favorite_delete", "user_favorites", cascades, true},
+		{"alert_summary", "alerts", cascades, false},
+		{"closed_alert_insert", "alerts", "alerts_services_id_fkey", true},
+		{"cycle_state", "notification_policy_cycles", cascades, false},
+		{"cycle_insert", "notification_policy_cycles", "notification_policy_cycles_alert_id_fkey", true},
+		{"execution_state", "escalation_policy_state", cascades, false},
+		{"execution_delete", "escalation_policy_state", cascades, true},
+		{"alert_metadata", "alert_data", "alert_data_alert_id_fkey", true},
+		{"alert_subscription", "alert_status_subscriptions", "alert_status_subscriptions_alert_id_fkey", true},
+		{"message_insert", "outgoing_messages", "outgoing_messages_service_id_fkey", true},
+		{"log_alert", "alert_logs", survives, true},
+		{"log_key", "alert_logs", survives, true},
+		{"owner_user", "users", survives, false},
+		{"owner_assignment", "user_organization_assignments", survives, false},
+		{"organization", "organizations", survives, false},
 	}
 }
 
-func TestPostgresDeletionEnforcementServiceDeleteFirst(t *testing.T) {
-	ctx, _, db := boundedAuditDB(t, len(Names()))
-	ctx = permission.SystemContext(ctx, "ServiceProfileTest")
+func TestPostgresDeletionEnforcementServiceDeleteFirst(t *testing.T) { runServiceWriters(t, true) }
+func TestPostgresDeletionEnforcementServiceWriterFirst(t *testing.T) { runServiceWriters(t, false) }
+
+func runServiceWriters(t *testing.T, deleteFirst bool) {
+	base, database, db := boundedAuditDB(t, len(Names()))
+	ctx := permission.SystemContext(base, "ServiceProfileTest")
 	app := enforcementApp(t, ctx, db)
-	for index := 0; index < 30; index++ {
-		f := newServiceProfileFixture(t, ctx, db)
-		w := serviceProfileRelatedWrites(t, ctx, db, f)[index]
-		t.Run(w.name, func(t *testing.T) {
-			version := serviceProfileVersion(t, ctx, db, f.service)
-			tx := nrBegin(t, ctx, db)
-			bound := serviceProfileEnforce(t, ctx, tx, f.service, version)
-			writer, err := db.BeginTx(ctx, nil)
-			require.NoError(t, err)
-			defer func() { _ = writer.Rollback() }()
-			writerCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
-			defer cancel()
-			done := serviceProfileWait(t, writerCtx, db, writer, func() error { return w.run(writerCtx, writer) })
-			receipts, err := app.ServiceStore.DeleteManyForAuditTx(bound, tx, []string{f.service.String()}, nil)
-			require.NoError(t, err)
-			require.Len(t, receipts, 1)
-			require.NoError(t, tx.Commit())
-			// A late writer either runs against surviving resources/zero rows or
-			// safely fails a real FK. No arbitrary writer error counts as proof.
-			err = <-done
-			if err != nil {
-				pg := sqlutil.MapError(err)
-				require.NotNil(t, pg)
-				require.Equal(t, "23503", pg.Code)
-				require.NoError(t, writer.Rollback())
+	cases := serviceWriterCases()
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			f := newServiceProfileFixture(t, ctx, db)
+			writes, aid, externalAid, key := serviceProfileRelatedWrites(t, ctx, db, f)
+			require.Equal(t, 1, enforcementCount(t, ctx, db, `SELECT count(*) FROM services s
+ JOIN escalation_policies p ON p.id=s.escalation_policy_id AND p.organization_id=s.organization_id
+ JOIN escalation_policy_steps st ON st.escalation_policy_id=p.id
+ JOIN escalation_policy_actions ac ON ac.escalation_policy_step_id=st.id
+ JOIN user_organization_assignments u ON u.user_id=ac.user_id AND u.effective_organization_id=s.organization_id
+ JOIN integration_keys k ON k.service_id=s.id JOIN user_favorites fav ON fav.tgt_service_id=s.id AND fav.user_id=u.user_id
+ JOIN alerts a ON a.service_id=s.id JOIN notification_policy_cycles cy ON cy.alert_id=a.id AND cy.user_id=u.user_id
+ JOIN escalation_policy_state es ON es.service_id=s.id AND es.alert_id=a.id AND es.escalation_policy_step_id=st.id
+ WHERE s.id=$1 AND s.organization_id=$2 AND p.id=$3 AND st.id=$4 AND u.user_id=$5 AND u.organization_role='ORG_ADMIN' AND a.id=$6
+ AND a.status='closed' AND k.audit_resource_id=$7`, f.service, f.org, f.policy, f.step, f.user, aid, key))
+			r := deletionRace{c, selectMatrixWrite(t, cases, writes, c.name), serviceProfileRoot(f.service), func(bound context.Context, tx *sql.Tx) {
+				receipts, err := app.ServiceStore.DeleteManyForAuditTx(bound, tx, []string{f.service.String()}, nil)
+				require.NoError(t, err)
+				require.Len(t, receipts, 1)
+				require.Equal(t, f.service, receipts[0].ID)
+				require.Equal(t, f.org, receipts[0].OrganizationID)
+			}}
+			if deleteFirst {
+				r.deleteFirst(t, ctx, db)
+				require.Zero(t, enforcementCount(t, ctx, db, `SELECT count(*) FROM services WHERE id=$1`, f.service))
+				require.Zero(t, enforcementCount(t, ctx, db, `SELECT count(*) FROM alerts WHERE service_id=$1`, f.service))
+				require.Zero(t, enforcementCount(t, ctx, db, `SELECT count(*) FROM integration_keys WHERE audit_resource_id=$1`, key))
+				require.Zero(t, enforcementCount(t, ctx, db, `SELECT count(*) FROM user_favorites WHERE tgt_service_id=$1`, f.service))
+				require.Zero(t, enforcementCount(t, ctx, db, `SELECT count(*) FROM notification_policy_cycles WHERE alert_id=$1`, aid))
+				require.Zero(t, enforcementCount(t, ctx, db, `SELECT count(*) FROM escalation_policy_state WHERE alert_id=$1`, aid))
 			} else {
-				require.NoError(t, writer.Commit())
+				r.writerFirst(t, ctx, db, database, app)
+				require.Equal(t, 1, enforcementCount(t, ctx, db, `SELECT count(*) FROM services WHERE id=$1 AND organization_id=$2`, f.service, f.org))
+				require.Equal(t, 1, enforcementCount(t, ctx, db, `SELECT count(*) FROM alerts WHERE id=$1 AND service_id=$2 AND status='closed'`, aid, f.service))
 			}
-			require.Zero(t, enforcementCount(t, ctx, db, `SELECT count(*) FROM services WHERE id=$1`, f.service))
+			require.Equal(t, 1, enforcementCount(t, ctx, db, `SELECT count(*) FROM escalation_policies WHERE id=$1`, f.policy))
+			require.Equal(t, 1, enforcementCount(t, ctx, db, `SELECT count(*) FROM alerts WHERE id=$1 AND status='closed'`, externalAid))
+			// AlertLog has no FK. A late log keeps the alert ID but cannot
+			// project a key that disappeared while waiting for KEY SHARE.
+			switch c.name {
+			case "log_alert":
+				require.Equal(t, 1, enforcementCount(t, ctx, db, `SELECT count(*) FROM alert_logs WHERE alert_id=$1 AND event='closed' AND message='synthetic'`, aid))
+			case "log_key":
+				require.Equal(t, 1, enforcementCount(t, ctx, db, `SELECT count(*) FROM alert_logs WHERE alert_id=$1 AND event='closed'
+ AND sub_integration_key_id IS NULL AND sub_integration_key_audit_id IS NOT DISTINCT FROM CASE WHEN $2 THEN NULL ELSE $3::uuid END`, externalAid, deleteFirst, key))
+			case "message_insert":
+				want := 1
+				if deleteFirst {
+					want = 0
+				}
+				require.Equal(t, want, enforcementCount(t, ctx, db, `SELECT count(*) FROM outgoing_messages WHERE service_id=$1`, f.service))
+			}
+			serviceProfileNoSuccess(t, ctx, db)
 		})
 	}
-	serviceProfileNoSuccess(t, ctx, db)
-}
-func TestPostgresDeletionEnforcementServiceWriterFirst(t *testing.T) {
-	ctx, _, db := boundedAuditDB(t, len(Names()))
-	ctx = permission.SystemContext(ctx, "ServiceProfileTest")
-	for index := 0; index < 30; index++ {
-		f := newServiceProfileFixture(t, ctx, db)
-		w := serviceProfileRelatedWrites(t, ctx, db, f)[index]
-		t.Run(w.name, func(t *testing.T) {
-			version := serviceProfileVersion(t, ctx, db, f.service)
-			writer, err := db.BeginTx(ctx, nil)
-			require.NoError(t, err)
-			defer func() { _ = writer.Rollback() }()
-			require.NoError(t, w.run(ctx, writer))
-			tx := nrBegin(t, ctx, db)
-			_, err = collector.Enforce(ctx, tx, serviceProfileSelectors(f.service), version, true, authorizeDeletionFixture(serviceProfileRoot(f.service)))
-			enforceCode(t, err, ds.DeletionUnavailable)
-			require.NoError(t, tx.Rollback())
-			require.NoError(t, writer.Commit())
-			// Unsupported Config/Message remain unavailable after commit.
-			if w.name == "message_insert" {
-				return
-			}
-			fresh := serviceProfileVersion(t, ctx, db, f.service)
-			if fresh != version {
-				tx = nrBegin(t, ctx, db)
-				_, err = collector.Enforce(ctx, tx, serviceProfileSelectors(f.service), version, true, authorizeDeletionFixture(serviceProfileRoot(f.service)))
-				enforceCode(t, err, ds.DeletionDependencyChanged)
-				require.NoError(t, tx.Rollback())
-			}
-			tx = nrBegin(t, ctx, db)
-			_ = serviceProfileEnforce(t, ctx, tx, f.service, fresh)
-			require.NoError(t, tx.Rollback())
-			require.Equal(t, 1, enforcementCount(t, ctx, db, `SELECT count(*) FROM services WHERE id=$1`, f.service))
-		})
+	if !deleteFirst {
+		// A newly open alert blocks even an otherwise valid confirmation.
+		for _, status := range []string{"active", "triggered"} {
+			f := newServiceProfileFixture(t, ctx, db)
+			human := previewAdmit(t, base, db, f.actor)
+			confirmation := enforcementPreview(t, human, app, graphql2.DeletionResourceInput{Type: graphql2.DeletionTargetTypeService, ID: f.service.String()})
+			aid := serviceProfileAlert(t, ctx, db, f.service, status)
+			rejectedMatrixDelete(t, human, app, serviceProfileRoot(f.service), confirmation.ExpectedImpactVersion, ds.DeletionBlocked)
+			require.Equal(t, 1, enforcementCount(t, ctx, db, `SELECT count(*) FROM alerts WHERE id=$1 AND service_id=$2 AND status=$3`, aid, f.service, status))
+			t.Logf("%s alert retained with its service", status)
+		}
 	}
 	serviceProfileNoSuccess(t, ctx, db)
+	t.Log("Service matrix complete; zero committed deletion audits")
 }
 
 func TestPostgresDeletionEnforcementServiceIndependent(t *testing.T) {
