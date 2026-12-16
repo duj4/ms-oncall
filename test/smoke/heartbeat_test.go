@@ -12,46 +12,16 @@ import (
 func TestHeartbeat(t *testing.T) {
 	t.Parallel()
 
-	const sql = `
-	insert into users (id, name, email)
-	values
-		({{uuid "user"}}, 'bob', 'joe');
-
-	insert into user_contact_methods (id, user_id, name, type, value)
-	values
-		({{uuid "cm1"}}, {{uuid "user"}}, 'personal', 'SMS', {{phone "1"}});
-
+	const sql = genericAPISQL + `
 	insert into user_notification_rules (user_id, contact_method_id, delay_minutes)
-	values
-		({{uuid "user"}}, {{uuid "cm1"}}, 0),
-		({{uuid "user"}}, {{uuid "cm1"}}, 15);
-
-	insert into escalation_policies (id, name, organization_id)
-	values
-		({{uuid "eid"}}, 'esc policy', {{smokeOrganizationID}});
-
-	insert into escalation_policy_steps (id, escalation_policy_id)
-	values
-		({{uuid "esid"}}, {{uuid "eid"}});
-
-	insert into escalation_policy_actions (escalation_policy_step_id, user_id)
-	values
-		({{uuid "esid"}}, {{uuid "user"}});
-
-	insert into services (id, escalation_policy_id, name, organization_id)
-	values
-		({{uuid "sid"}}, {{uuid "eid"}}, 'service', {{smokeOrganizationID}});
-
-	insert into integration_keys (id, type, name, service_id)
-	values
-		({{uuid "int_key"}}, 'generic', 'my key', {{uuid "sid"}});
+	values ({{uuid "user"}}, {{uuid "cm1"}}, 15);
 
 	insert into heartbeat_monitors (id, name, service_id, heartbeat_interval, muted)
 	values
 		({{uuid "hb_key"}}, 'testone', {{uuid "sid"}}, '60 minutes', null),
 		({{uuid "hb_key2"}}, 'testtwo', {{uuid "sid"}}, '75 minutes', 'silence');
 `
-	h := harness.NewHarness(t, sql, "ms-oncall-resource-root-organization-ownership-persistence-v1")
+	h := harness.NewHarness(t, sql, "")
 	defer h.Close()
 
 	heartbeat := func(id string) {

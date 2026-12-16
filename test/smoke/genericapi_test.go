@@ -13,7 +13,7 @@ import (
 	"github.com/target/goalert/test/smoke/harness"
 )
 
-const genericAPISQL = `
+const integrationServiceSQL = `
 	insert into users (id, name, email, role)
 	values
 		({{uuid "user"}}, 'bob', 'joe', 'user');
@@ -41,7 +41,9 @@ const genericAPISQL = `
 	insert into services (id, escalation_policy_id, name, organization_id)
 	values
 		({{uuid "sid"}}, {{uuid "eid"}}, 'service', {{smokeOrganizationID}});
+`
 
+const genericAPISQL = integrationServiceSQL + `
 	insert into integration_keys (id, type, name, service_id)
 	values
 		({{uuid "int_key"}}, 'generic', 'my key', {{uuid "sid"}});

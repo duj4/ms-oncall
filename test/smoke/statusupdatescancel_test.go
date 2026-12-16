@@ -17,11 +17,11 @@ func TestStatusUpdatesCancel(t *testing.T) {
 	sql := `
 	insert into users (id, name, email, role) 
 	values 
-		({{uuid "user"}}, 'bob', 'joe@test.com', 'admin');
-	insert into user_contact_methods (id, user_id, name, type, value, disabled) 
+		({{uuid "user"}}, 'bob', 'joe@test.com', 'user');
+	insert into user_contact_methods (id, user_id, name, type, value, pending, disabled, enable_status_updates)
 	values
-		({{uuid "cm1"}}, {{uuid "user"}}, 'personal', 'SMS', {{phone "1"}}, false),
-		({{uuid "cm2"}}, {{uuid "user"}}, 'personal2', 'SMS', {{phone "2"}}, false);
+		({{uuid "cm1"}}, {{uuid "user"}}, 'personal', 'SMS', {{phone "1"}}, false, false, true),
+		({{uuid "cm2"}}, {{uuid "user"}}, 'personal2', 'SMS', {{phone "2"}}, false, false, false);
 
 	update users set alert_status_log_contact_method_id = {{uuid "cm1"}}
 	where id = {{uuid "user"}};
@@ -49,7 +49,7 @@ func TestStatusUpdatesCancel(t *testing.T) {
 	values
 		({{uuid "int1"}}, {{uuid "sid"}}, 'generic', 'test');
 `
-	h := harness.NewHarness(t, sql, "ms-oncall-resource-root-organization-ownership-persistence-v1")
+	h := harness.NewHarness(t, sql, "")
 	defer h.Close()
 
 	doClose := func(summary string) {
