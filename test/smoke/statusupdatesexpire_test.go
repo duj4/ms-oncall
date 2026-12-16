@@ -19,10 +19,10 @@ func TestStatusUpdatesExpiration(t *testing.T) {
 	sql := `
 	insert into users (id, name, email, role) 
 	values 
-		({{uuid "user"}}, 'bob', 'joe@test.com', 'admin');
-	insert into user_contact_methods (id, user_id, name, type, value, pending, enable_status_updates) 
+		({{uuid "user"}}, 'bob', 'joe@test.com', 'user');
+	insert into user_contact_methods (id, user_id, name, type, value, pending, disabled, enable_status_updates)
 	values
-		({{uuid "cm1"}}, {{uuid "user"}}, 'personal', 'SMS', {{phone "1"}}, false, true);
+		({{uuid "cm1"}}, {{uuid "user"}}, 'personal', 'SMS', {{phone "1"}}, false, false, true);
 
 	insert into user_notification_rules (user_id, contact_method_id, delay_minutes) 
 	values
@@ -52,7 +52,7 @@ func TestStatusUpdatesExpiration(t *testing.T) {
 		({{uuid "sid"}}, 'manual', 'second alert', 'user:1:second');
 
 `
-	h := harness.NewHarness(t, sql, "ms-oncall-resource-root-organization-ownership-persistence-v1")
+	h := harness.NewHarness(t, sql, "")
 	defer h.Close()
 
 	doClose := func(dedup string) {

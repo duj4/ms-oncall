@@ -8,47 +8,18 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/require"
 	"github.com/target/goalert/test/smoke/harness"
 )
 
 func TestGenericAPIClose(t *testing.T) {
 	t.Parallel()
 
-	const sql = `
-	insert into users (id, name, email)
-	values
-		({{uuid "user"}}, 'bob', 'joe');
-
-	insert into user_contact_methods (id, user_id, name, type, value)
-	values
-		({{uuid "cm1"}}, {{uuid "user"}}, 'personal', 'SMS', {{phone "1"}});
-
+	const sql = genericAPISQL + `
 	insert into user_notification_rules (user_id, contact_method_id, delay_minutes)
-	values
-		({{uuid "user"}}, {{uuid "cm1"}}, 0),
-		({{uuid "user"}}, {{uuid "cm1"}}, 30);
-
-	insert into escalation_policies (id, name, organization_id)
-	values
-		({{uuid "eid"}}, 'esc policy', {{smokeOrganizationID}});
-
-	insert into escalation_policy_steps (id, escalation_policy_id)
-	values
-		({{uuid "esid"}}, {{uuid "eid"}});
-
-	insert into escalation_policy_actions (escalation_policy_step_id, user_id)
-	values
-		({{uuid "esid"}}, {{uuid "user"}});
-
-	insert into services (id, escalation_policy_id, name, organization_id)
-	values
-		({{uuid "sid"}}, {{uuid "eid"}}, 'service', {{smokeOrganizationID}});
-
-	insert into integration_keys (id, type, name, service_id)
-	values
-		({{uuid "int_key"}}, 'generic', 'my key', {{uuid "sid"}});
+	values ({{uuid "user"}}, {{uuid "cm1"}}, 30);
 `
-	h := harness.NewHarness(t, sql, "ms-oncall-resource-root-organization-ownership-persistence-v1")
+	h := harness.NewHarness(t, sql, "")
 	defer h.Close()
 
 	fire := func(key, summary, dedup string, close bool) {
@@ -63,12 +34,9 @@ func TestGenericAPIClose(t *testing.T) {
 		}
 
 		resp, err := http.Post(u, "application/x-www-form-urlencoded", bytes.NewBufferString(v.Encode()))
-		if err != nil {
-			t.Fatal("post to generic endpoint failed:", err)
-		} else if resp.StatusCode/100 != 2 {
-			t.Error("non-2xx response:", resp.Status)
-		}
+		require.NoError(t, err)
 		resp.Body.Close()
+		require.Equal(t, http.StatusNoContent, resp.StatusCode)
 	}
 
 	key := h.UUID("int_key")
@@ -79,37 +47,46 @@ func TestGenericAPIClose(t *testing.T) {
 
 	d := h.Twilio(t).Device(h.Phone("1"))
 
-	d.ExpectSMS("test1")
-	d.ExpectSMS("test2")
-	d.ExpectSMS("test3")
+	first := d.ExpectSMS("test1")
+	second := d.ExpectSMS("test2")
+	third := d.ExpectSMS("test3")
 
+	// Closing by summary must leave the explicitly keyed alert active.
+	require.Equal(t, int64(1), sd8Scalar(t, h, `SELECT count(*) FROM alerts WHERE summary='test3' AND dedup_key='user:1:dedup'`))
 	fire(key, "test2", "", true)
+	require.Equal(t, int64(1), sd8Scalar(t, h, `SELECT count(*) FROM alerts WHERE summary='test2' AND status='closed'`))
+	require.Equal(t, int64(1), sd8Scalar(t, h, `SELECT count(*) FROM alerts WHERE summary='test3' AND status='triggered'`))
 	fire(key, "test3", "dedup", true)
+	require.Equal(t, int64(1), sd8Scalar(t, h, `SELECT count(*) FROM alerts WHERE summary='test3' AND status='closed'`))
+	sent, _ := h.Twilio(t).(smsRecorder).Recorded()
+	require.Equal(t, 3, sent, "before the reminder interval")
 
 	h.FastForward(30 * time.Minute)
 
-	d.ExpectSMS("test1")
+	reminder := d.ExpectSMS("test1")
+	require.Equal(t, int64(1), sd8Scalar(t, h, `
+		SELECT count(*) FROM outgoing_messages m JOIN alerts a ON a.id=m.alert_id
+		WHERE a.summary='test1' AND m.created_at>=a.created_at+interval '30 minutes'`))
 
 	u := h.URL() + "/v1/api/alerts?key=" + key
 	resp, err := http.Post(u, "application/json", strings.NewReader(`{"summary": "json"}`))
-	if err != nil {
-		t.Fatal("post to generic endpoint failed:", err)
-	} else if resp.StatusCode/100 != 2 {
-		t.Error("non-2xx response:", resp.Status)
-	}
+	require.NoError(t, err)
 	resp.Body.Close()
+	require.Equal(t, http.StatusNoContent, resp.StatusCode)
 
-	h.Twilio(t).Device(h.Phone("1")).ExpectSMS("json")
+	fourth := h.Twilio(t).Device(h.Phone("1")).ExpectSMS("json")
 
 	u = h.URL() + "/v1/api/alerts?action=close&key=" + key
 	resp, err = http.Post(u, "application/json", strings.NewReader(`{"summary": "json"}`))
-	if err != nil {
-		t.Fatal("post to generic endpoint failed:", err)
-	} else if resp.StatusCode/100 != 2 {
-		t.Error("non-2xx response:", resp.Status)
-	}
+	require.NoError(t, err)
 	resp.Body.Close()
+	require.Equal(t, http.StatusNoContent, resp.StatusCode)
 
 	h.FastForward(30 * time.Minute)
-	// closed, no SMS
+	checkIngress(t, h, "generic",
+		ingressAlert{route: singleServiceRoute, summary: "test1", sms: []harness.ExpectedSMS{first, reminder}},
+		ingressAlert{route: singleServiceRoute, summary: "test2", closed: true, sms: []harness.ExpectedSMS{second}},
+		ingressAlert{route: singleServiceRoute, summary: "test3", closed: true, sms: []harness.ExpectedSMS{third}},
+		ingressAlert{route: singleServiceRoute, summary: "json", closed: true, sms: []harness.ExpectedSMS{fourth}},
+	)
 }

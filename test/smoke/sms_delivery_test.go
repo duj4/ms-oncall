@@ -48,9 +48,24 @@ func checkSMSCallbacks(t *testing.T, h *harness.Harness, failed bool) {
 func checkSMSDeliveries(t *testing.T, h *harness.Harness, db *sql.DB, messages ...harness.ExpectedSMS) {
 	t.Helper()
 	h.StopProducers()
+	deliveries := make([]smsDelivery, len(messages))
+	for i, sms := range messages {
+		deliveries[i] = smsDelivery{sms, i + 1, singleServiceRoute}
+	}
+	checkRecordedDeliveries(t, h, db, deliveries)
+}
+
+type smsDelivery struct {
+	sms     harness.ExpectedSMS
+	alertID int
+	route   ingressRoute
+}
+
+func checkRecordedDeliveries(t *testing.T, h *harness.Harness, db *sql.DB, deliveries []smsDelivery) {
+	t.Helper()
 	mock := h.Twilio(t).(smsRecorder)
 	sent, calls := mock.Recorded()
-	require.Equal(t, len(messages), sent)
+	require.Equal(t, len(deliveries), sent)
 	require.Zero(t, calls)
 	require.Zero(t, len(mock.Errors()))
 	var messagesCount, logical, members, attempts int
@@ -62,8 +77,11 @@ func checkSMSDeliveries(t *testing.T, h *harness.Harness, db *sql.DB, messages .
 	require.Equal(t, sent, logical)
 	require.Equal(t, sent, members)
 	require.Equal(t, sent, attempts)
-	for i, sms := range messages {
-		external := sms.(interface{ ID() string }).ID()
+	seen := make(map[string]bool)
+	for _, delivery := range deliveries {
+		external := delivery.sms.(interface{ ID() string }).ID()
+		require.True(t, external != "" && !seen[external], "missing or duplicate mock message ID")
+		seen[external] = true
 		digest := sha256.Sum256([]byte(external))
 		providerID := notification.ProviderMessageID{ProviderName: twilio.DestTypeTwilioSMS, ExternalID: external}
 		var delivered bool
@@ -72,18 +90,24 @@ func checkSMSDeliveries(t *testing.T, h *harness.Harness, db *sql.DB, messages .
 				JOIN logical_alert_notifications n ON n.id=m.id AND n.user_id=m.user_id AND n.contact_method_id=m.contact_method_id
 				JOIN logical_alert_notification_members member ON member.notification_id=n.id AND member.alert_id=m.alert_id
 					AND member.service_id=m.service_id AND member.stage_entry_id=m.stage_entry_id
+				JOIN alerts a ON a.id=m.alert_id AND a.service_id=m.service_id
 				JOIN services s ON s.id=m.service_id AND s.organization_id=n.organization_id
+				JOIN user_organization_assignments u ON u.user_id=n.user_id AND u.effective_normal_organization_id=s.organization_id
+				JOIN user_contact_methods c ON c.id=n.contact_method_id AND c.user_id=u.user_id
 				JOIN alert_notification_delivery_attempts d ON d.notification_id=n.id
 				WHERE m.alert_id=$1 AND m.provider_msg_id=$2 AND d.provider_message_digest=$3
 				AND n.user_id=$4 AND n.contact_method_id=$5 AND n.provider=$6
+				AND s.id=$7 AND s.organization_id=$8 AND c.type='SMS'
+				AND u.organization_role='ORG_MEMBER' AND NOT c.pending AND NOT c.disabled
 				AND n.first_accepted_at IS NOT NULL AND d.confirmed_at IS NOT NULL AND d.status='accepted'
 				AND m.last_status='delivered' AND m.retry_count=0 AND m.next_retry_at IS NULL
 				AND (SELECT count(*) FROM alert_notification_delivery_status_events WHERE attempt_id=d.id AND status='delivered')=1
 				AND EXISTS (SELECT FROM message_status_history WHERE message_id=m.id AND status='delivered')
 				AND (SELECT count(*) FROM alert_logs WHERE alert_id=m.alert_id AND event='notification_sent'
 					AND sub_user_id=n.user_id AND meta->>'MessageID'=n.id::text)=1
-			)`, i+1, providerID, digest[:], h.UUID("user"), h.UUID("cm1"), twilio.DestTypeTwilioSMS).Scan(&delivered))
-		require.Truef(t, delivered, "delivery for alert %d", i+1)
+			)`, delivery.alertID, providerID, digest[:], h.UUID(delivery.route.user), h.UUID(delivery.route.contact),
+			twilio.DestTypeTwilioSMS, h.UUID(delivery.route.service), harness.SmokeOrganizationID).Scan(&delivered))
+		require.Truef(t, delivered, "delivery for alert %d", delivery.alertID)
 	}
 	t.Logf("after shutdown: %d mock SMS matched to messages, frozen members, accepted attempts, delivery events and logs", sent)
 }
