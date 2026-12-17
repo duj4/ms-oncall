@@ -3,6 +3,7 @@ package migrate
 import (
 	"context"
 	"fmt"
+	"strings"
 
 	"github.com/jackc/pgx/v5"
 )
@@ -27,7 +28,7 @@ func checkNonTransactional(ctx context.Context, conn *pgx.Conn, applied, step in
 	case 151:
 		checks = []string{rowIDs}
 	case 152, 164, 180:
-		checks = []string{changeLog}
+		checks = []string{changeLog, rowIDs}
 	case 157, 158, 159, 160, 161, 215, 216:
 		checks = []string{requiredIndexes}
 	case 172, 230, 258:
@@ -39,7 +40,15 @@ func checkNonTransactional(ctx context.Context, conn *pgx.Conn, applied, step in
 	}
 	for _, query := range checks {
 		var object string
-		err := conn.QueryRow(ctx, query, applied).Scan(&object)
+		args := []any{applied}
+		if query == changeLog {
+			body, err := changeLogBody(applied)
+			if err != nil {
+				return err
+			}
+			args = append(args, body)
+		}
+		err := conn.QueryRow(ctx, query, args...).Scan(&object)
 		if err == pgx.ErrNoRows {
 			continue
 		}
@@ -108,6 +117,8 @@ END LIMIT 1`
 const drainedQueue = `
 SELECT 'process_alerts'::text WHERE $1::int >= 84 AND EXISTS (SELECT FROM public.process_alerts)`
 
+// The change log uses the same BIGSERIAL contract as the row IDs at
+// 151, but with a primary key and a shorter lifetime.
 const rowIDs = `
 WITH targets(tbl) AS (VALUES
     ('auth_basic_users'), ('auth_subjects'),
@@ -116,28 +127,56 @@ WITH targets(tbl) AS (VALUES
     ('twilio_sms_callbacks'), ('twilio_sms_errors'),
     ('twilio_voice_errors'), ('user_favorites'),
     ('user_last_alert_log')
+), expected(tbl,key_name,kind,active) AS (
+    SELECT tbl, tbl || '_uniq_id', 'u'::"char", $1::int>=151 AND ($1<211 OR tbl<>'user_last_alert_log') FROM targets
+    UNION ALL SELECT 'change_log', 'change_log_pkey', 'p', $1 BETWEEN 152 AND 180
 )
-SELECT tbl || '.id' FROM targets
+SELECT tbl || '.id' FROM expected
 LEFT JOIN pg_catalog.pg_attribute a ON a.attrelid=to_regclass('public.' || tbl)
     AND a.attname='id' AND NOT a.attisdropped
 LEFT JOIN pg_catalog.pg_attrdef d ON d.adrelid=a.attrelid AND d.adnum=a.attnum
 LEFT JOIN pg_catalog.pg_sequence s ON s.seqrelid=to_regclass('public.' || tbl || '_id_seq')
-LEFT JOIN pg_catalog.pg_constraint k ON k.conrelid=a.attrelid AND k.conname=tbl || '_uniq_id'
+LEFT JOIN pg_catalog.pg_constraint k ON k.conrelid=a.attrelid AND k.conname=key_name
 LEFT JOIN pg_catalog.pg_index i ON i.indexrelid=k.conindid
-WHERE CASE WHEN $1::int < 151 OR ($1>=211 AND tbl='user_last_alert_log')
-    THEN ($1=150 AND to_regclass('public.' || tbl) IS NULL) OR a.attnum IS NOT NULL
-        OR to_regclass('public.' || tbl || '_id_seq') IS NOT NULL OR to_regclass('public.' || tbl || '_uniq_id') IS NOT NULL
+WHERE CASE WHEN NOT active
+    THEN ($1=150 AND tbl<>'change_log' AND to_regclass('public.' || tbl) IS NULL) OR a.attnum IS NOT NULL
+        OR to_regclass('public.' || tbl || '_id_seq') IS NOT NULL OR to_regclass('public.' || key_name) IS NOT NULL
     ELSE (a.atttypid='bigint'::regtype AND a.attnotnull AND s.seqtypid='bigint'::regtype
+        AND s.seqincrement=1 AND s.seqmin=1 AND s.seqmax=9223372036854775807 AND NOT s.seqcycle
         AND pg_get_expr(d.adbin,d.adrelid)=format('nextval(%L::regclass)',s.seqrelid::regclass::text)
         AND EXISTS (SELECT FROM pg_catalog.pg_depend dep
             WHERE dep.classid='pg_class'::regclass AND dep.objid=s.seqrelid AND dep.deptype='a'
               AND dep.refclassid='pg_class'::regclass AND dep.refobjid=a.attrelid AND dep.refobjsubid=a.attnum)
-        AND k.contype='u' AND k.convalidated AND k.conkey=ARRAY[a.attnum]
-        AND i.indisunique AND i.indisvalid AND i.indisready AND i.indislive) IS NOT TRUE
+        AND k.contype=kind AND k.convalidated AND NOT k.condeferrable AND k.conkey=ARRAY[a.attnum]
+        AND i.indrelid=a.attrelid AND i.indisprimary=(kind='p') AND i.indimmediate AND i.indisunique AND i.indisvalid AND i.indisready AND i.indislive) IS NOT TRUE
 END LIMIT 1`
+
+// CREATE OR REPLACE can preserve the OID while suppressing all logging.
+// The immutable Up at 152 contains a single dollar-quoted function. Match
+// its body as stored by PostgreSQL until 181 retires it.
+func changeLogBody(applied int) (string, error) {
+	if applied < 152 || applied > 180 {
+		return "", nil
+	}
+	plan, err := embeddedPlan()
+	if err != nil {
+		return "", err
+	}
+	for _, stmt := range plan[151].Up.statements {
+		if strings.Contains(stmt, "CREATE OR REPLACE FUNCTION process_change()") {
+			parts := strings.Split(stmt, "$$")
+			if len(parts) == 3 {
+				return parts[1], nil
+			}
+		}
+	}
+	return "", fmt.Errorf("missing change log function definition in migration 152")
+}
 
 // Each trigger group in 152 commits separately. Two more are installed
 // later. 180 removes all 37 before 181 retires the function and table.
+// tgtype includes the UPDATE bit even for UPDATE OF a subset of columns.
+// Require ordinary, unrestricted triggers and a function that can write.
 const changeLog = `
 WITH targets(pos,tbl) AS (VALUES
     (152,'alert_logs'), (152,'alerts'),
@@ -164,8 +203,14 @@ WITH targets(pos,tbl) AS (VALUES
 )
 SELECT 'change_log / process_change()' FROM objects
 WHERE CASE WHEN $1::int BETWEEN 152 AND 180 THEN
-    NOT EXISTS (SELECT FROM pg_catalog.pg_proc WHERE oid=fn AND prorettype='trigger'::regtype)
-    OR NOT EXISTS (SELECT FROM pg_catalog.pg_class WHERE oid=rel AND relkind='r')
+    NOT EXISTS (SELECT FROM pg_catalog.pg_proc WHERE oid=fn AND prorettype='trigger'::regtype
+        AND provolatile='v' AND NOT prosecdef AND proconfig IS NULL AND prosrc=$2
+        AND prolang=(SELECT oid FROM pg_catalog.pg_language WHERE lanname='plpgsql'))
+    OR NOT EXISTS (SELECT FROM pg_catalog.pg_class WHERE oid=rel AND relkind='r' AND relpersistence='p')
+    OR (SELECT count(*) FROM pg_catalog.pg_trigger WHERE tgfoid=fn)
+       <> (SELECT count(*) FROM targets WHERE pos<=$1 AND $1<180)
+    OR EXISTS (SELECT FROM pg_catalog.pg_attribute WHERE attrelid=rel AND attnum>0 AND NOT attisdropped
+        AND (attnotnull<>(attname IN ('id','op','table_name','row_id')) OR atthasdef<>(attname='id')))
     OR (SELECT array_agg(attname::text || ':' || atttypid::regtype ORDER BY attnum)
         FROM pg_catalog.pg_attribute WHERE attrelid=rel AND attnum>0 AND NOT attisdropped)
        IS DISTINCT FROM ARRAY['id:bigint','op:text','table_name:text','row_id:text','tx_id:bigint','cmd_id:cid','row_data:jsonb']
@@ -174,7 +219,9 @@ UNION ALL
 SELECT 'change log trigger on ' || tbl FROM objects CROSS JOIN targets
 LEFT JOIN pg_catalog.pg_trigger t ON t.tgrelid=to_regclass('public.' || tbl) AND t.tgname='zz_99_' || tbl || '_change_log'
 WHERE CASE WHEN $1 >= pos AND $1 < 180 THEN
-    (t.tgfoid=fn AND t.tgtype=29 AND t.tgenabled='O' AND t.tgqual IS NULL AND t.tgnargs=0) IS NOT TRUE
+    (t.tgfoid=fn AND t.tgtype=29 AND t.tgenabled='O'
+     AND cardinality(t.tgattr::smallint[])=0 AND t.tgconstraint=0
+     AND t.tgqual IS NULL AND t.tgnargs=0) IS NOT TRUE
 ELSE t.oid IS NOT NULL END LIMIT 1`
 
 // Match the single key, table, method and default operator class, with
@@ -228,7 +275,9 @@ LEFT JOIN pg_catalog.pg_constraint k ON k.conrelid=rel AND k.conname='alert_logs
 WHERE CASE WHEN $1::int < 173 THEN a.attnum IS NOT NULL OR k.oid IS NOT NULL
 ELSE (a.atttypid='uuid'::regtype AND NOT a.attnotnull AND NOT a.atthasdef AND
     CASE WHEN $1>=202 THEN k.oid IS NULL ELSE
-        k.contype='f' AND k.convalidated AND k.confdeltype='n' AND k.conkey=ARRAY[a.attnum]
+        k.contype='f' AND k.convalidated AND NOT k.condeferrable
+        AND k.confdeltype='n' AND k.confupdtype='a' AND k.conkey=ARRAY[a.attnum]
+        AND NOT EXISTS (SELECT FROM pg_catalog.pg_trigger t WHERE t.tgconstraint=k.oid AND t.tgenabled<>'O')
         AND k.confrelid=to_regclass('public.notification_channels')
         AND k.confkey=ARRAY[(SELECT attnum FROM pg_catalog.pg_attribute WHERE attrelid=k.confrelid AND attname='id')]
     END) IS NOT TRUE END`
@@ -240,5 +289,6 @@ const moduleVersions = `
 SELECT 'engine_processing_versions.' || label
 FROM (VALUES (172,'cleanup'),(230,'compat'),(258,'signals')) AS expected(pos,label)
 LEFT JOIN public.engine_processing_versions v ON v.type_id::text=label
-WHERE CASE WHEN $1::int < pos OR ($1>=319 AND pos<>172) THEN v.type_id IS NOT NULL
-ELSE v.type_id IS NULL OR ($1<=322 AND v.version IS DISTINCT FROM 1) END LIMIT 1`
+GROUP BY pos,label
+HAVING CASE WHEN $1::int < pos OR ($1>=319 AND pos<>172) THEN count(v.type_id)<>0
+ELSE count(v.type_id)<>1 OR ($1<=322 AND min(v.version) IS DISTINCT FROM 1) END LIMIT 1`

@@ -27,15 +27,35 @@ database for recovery. Never edit the ledgers to force a retry. Use an
 independent, approved recovery procedure for a restore. Developer resets are
 only for disposable databases.
 
+### Isolate the migration window before starting
+
+For each database, inventory active migration sessions and queued callers,
+including advisory lock waiters. Suspend automatic restarts, deployment
+hooks, background jobs, manual CLI invocations and other migration entry
+points. Prevent external schema changes throughout the window. Confirm
+that existing operations have drained and no waiter can take over when the
+current session exits. Verify the controls before admitting a single caller.
+Keep them in force through verification or recovery.
+
+The session advisory lock serializes cooperating callers. It does not stop
+ordinary writes or prevent a queued caller from continuing on disconnect.
+At 215 and 216 concurrent builds run outside the registration transaction.
+Short target table locks conflict with some index operations but can allow
+renames. The runner checks index bindings before recording and again after
+the insert returns, using a new statement snapshot. A visible mismatch
+aborts registration. A change after the last snapshot can still escape
+detection before commit. Operators must maintain isolation.
+
 ### Stop writes and establish the recovery point
 
 1. On an error, cancellation or lost connection, fence writes to **each**
    affected database. Pause restarts, replicas of the application, workers,
    scheduled jobs, deployment hooks, CLI migrations, schema maintenance and
    traffic routing changes. Restrict access to the recovery operator. Confirm
-   outstanding sessions and transactions have ended or been accounted for.
-   The session advisory lock coordinates cooperating migration callers. It
-   cannot fence ordinary SQL or keep a restarted caller out after disconnect.
+   the original session and in-flight transactions have ended or been
+   accounted for. Recheck the queue and block all waiting callers from
+   continuing automatically. Keep the database isolated if any entry
+   point is uncontrolled.
 2. Preserve the original database and backups. Record the database and server
    identities, build and manifest digests, requested target, time window,
    last confirmed step, SQLSTATE, relevant server logs and active transactions.
@@ -50,12 +70,13 @@ only for disposable databases.
    prefixes for unexpected provenance. Never infer completion from a maximum
    position or row count alone.
 4. Compare the affected schema and data with a known-good prefix, including
-   defaults, sequence ownership, keys, constraints, trigger bindings and
-   function definitions. Inspect enum labels in order. For concurrent builds
-   inspect `pg_index`, the target relation, method, keys, predicates and
-   expression. Require valid, ready and live indexes. Reconcile affected
-   business identities, counts, references, queue ownership, module versions
-   and applicable append-only audit records with pre-failure evidence.
+   defaults, sequence ownership, keys, constraints, trigger bindings,
+   UPDATE column coverage and function definitions. Inspect enum labels in order.
+   For concurrent builds inspect `pg_index`, the target relation, method,
+   keys, predicates and expression. Require valid, ready and live indexes.
+   Reconcile affected business identities, counts, references, queue
+   ownership, module versions and applicable append-only audit records
+   with pre-failure evidence.
    Investigate sequence advances separately. They can survive rollback.
 
 ### Decide whether to resume
@@ -77,7 +98,10 @@ state cannot be verified, keep the database isolated. Never edit the ledgers,
 drop residual objects to force progress, clear business rows or run archived
 Down SQL. Automated checks cover known contradictions. Other drift may go undetected.
 
-Record the recovery decision, evidence and approver. Admit one migration
+Require an authorized approver independent of the operator to review the
+evidence and approve recovery. Record the approver, basis, permitted action,
+database and scope. The runner does not enforce this approval. Maintain
+isolation until all conditions are met. Admit only one controlled migration
 caller under the fence, watch each step and stop again on any error. At the
 approved target repeat the schema, ledger, business and audit comparisons.
 At the tail require successful migration verification and application

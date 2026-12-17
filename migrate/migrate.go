@@ -345,9 +345,10 @@ func (m migration) applyStatements(ctx context.Context, conn *pgx.Conn, history 
 		}
 	}
 	if position == 215 || position == 216 {
-		// Concurrent builds must run outside a transaction. Serialize competing
-		// index DDL across the final check and registration only.
-		tx, err := conn.Begin(ctx)
+		// Concurrent builds must run outside a transaction. The short table
+		// locks block conflicting builds and drops, but not every index rename.
+		// Use a fresh statement snapshot even if the session default is stricter.
+		tx, err := conn.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.ReadCommitted})
 		if err != nil {
 			return errors.Wrap(err, "begin index verification")
 		}
@@ -360,6 +361,12 @@ func (m migration) applyStatements(ctx context.Context, conn *pgx.Conn, history 
 			return errors.Wrap(err, "lock index targets")
 		}
 		if err := m.record(ctx, conn, history, position); err != nil {
+			return err
+		}
+		// The ledger insert can wait after the first check. Roll it back if
+		// a changed binding is now visible. External DDL must still be fenced
+		// through commit, including after this last snapshot.
+		if err := checkNonTransactional(ctx, conn, position, position); err != nil {
 			return err
 		}
 		return errors.Wrap(tx.Commit(ctx), "commit index registration")
