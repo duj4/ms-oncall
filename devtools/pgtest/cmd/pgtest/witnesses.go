@@ -16,6 +16,7 @@ var campaignNames = migrate.Names()
 
 func (s *suiteSpec) requireCampaign() {
 	s.requireCases(campaignRoot, campaignNames)
+	s.requireCases("TestForwardBusinessBranches", strings.Fields("early resources events sessions key-refusal retired-key retired-config operations controls convert execution provenance lock"))
 }
 
 func (s *suiteSpec) requirePrivacy() {
@@ -61,21 +62,47 @@ func (s *suiteSpec) requireHeaders() {
 // These observations are emitted by testing.T.Attr after the checks.
 // A passing closure alone cannot distinguish a lost inner loop.
 func expectedObservation(test string) string {
+	if test == "TestForwardLegacyRoots" {
+		return "phone=21 cycles=55 alerts=101 subjects=115 sessions=200 dedup=248 channels=256 roots=280 rejected=281"
+	}
 	if test == campaignRoot {
-		return fmt.Sprintf("tail=%d fresh=%d schema=equal", len(campaignNames), len(campaignNames))
+		return fmt.Sprintf("tail=%d fresh=%d repeat=0 prefix=315 schema=equal business=equal", len(campaignNames), len(campaignNames))
 	}
 	root, label, child := strings.Cut(test, "/")
 	if !child {
 		return ""
 	}
 	switch root {
+	case "TestForwardBusinessBranches":
+		switch label {
+		case "resources":
+			return "native=7 actions=8 schedule=11 key=25 cycles=30 ids=36 snapshots=48 created=66 rejected=281"
+		case "early":
+			return "role=2 rollback=3 contacts=3 country=21 timestamps=45 tail=322"
+		case "events":
+			return "status=282 rotations=283 queues=285 cycles=287 guard=289 retirement=319 tail=322"
+		case "sessions":
+			return "identity=304 cutoff=311 legacy=1 current=1 tail=322"
+		case "key-refusal":
+			return "history=310 rejected=312 unchanged=311"
+		case "retired-key", "retired-config":
+			return "rejected=318 unchanged=317"
+		case "operations":
+			return "key=318 repeat=9 closed=1 namespaced=1 tail=322"
+		case "convert", "execution", "provenance":
+			return "fault=" + label + " rolled-back=317 prefix=316 tail=322 fresh=equal"
+		case "lock":
+			return "lock=cancelled prefix=316 tail=322 fresh=equal"
+		case "controls":
+			return "typed=20 catalog=3 ledger=11"
+		}
 	case campaignRoot:
 		if i := slices.Index(campaignNames, label); i >= 0 {
 			refusal := "lower"
 			if i == 0 {
 				refusal = "unknown"
 			}
-			return fmt.Sprintf("prefix=%d step=1 repeat=0 rejected=%s unchanged=2", i+1, refusal)
+			return fmt.Sprintf("prefix=%d step=1 repeat=0 rejected=%s unchanged=2 differential=checked", i+1, refusal)
 		}
 	case "TestPersonalKeyExpiryAdmissionChanges":
 		if label == "final_delivery" {

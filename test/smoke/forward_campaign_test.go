@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -159,23 +160,18 @@ func checkPrefix(t *testing.T, c *pgx.Conn, expected []expectedMigration, last l
         FROM public.ms_oncall_migration_provenance ORDER BY canonical_position`)
 	require.NoError(t, err)
 	defer rows.Close()
-	for i, want := range expected {
-		require.True(t, rows.Next())
-		var got expectedMigration
-		var pos int
-		var applied, recorded time.Time
-		require.NoError(t, rows.Scan(&pos, &got.id, &got.name, &got.original, &got.digest, &got.source, &got.bundle, &got.provenance, &got.adaptation, &got.dependency, &got.origin, &got.previous, &applied, &recorded))
-		require.Equal(t, i+1, pos)
-		require.Equal(t, want, got)
-		require.True(t, applied.Equal(times.applied[got.id]))
-		require.False(t, recorded.IsZero())
-		if old, ok := last.recorded[got.id]; ok {
-			require.True(t, old.Equal(recorded))
-		}
-		times.recorded[got.id] = recorded
+	var observed []sourceRecord
+	for rows.Next() {
+		var r sourceRecord
+		got := &r.entry
+		require.NoError(t, rows.Scan(&r.position, &got.id, &got.name, &got.original, &got.digest, &got.source, &got.bundle, &got.provenance, &got.adaptation, &got.dependency, &got.origin, &got.previous, &r.applied, &r.recorded))
+		observed = append(observed, r)
 	}
-	require.False(t, rows.Next())
 	require.NoError(t, rows.Err())
+	require.NoError(t, validateSource(expected, observed, times.applied, last.recorded))
+	for _, r := range observed {
+		times.recorded[r.entry.id] = r.recorded
+	}
 	return times
 }
 
@@ -194,16 +190,9 @@ func TestFullMigrationCampaign(t *testing.T) {
 	transitions := campaignTransitions()
 	require.Len(t, transitions, len(catalog))
 	var times ledgerTimes
-	var users, contacts, rules, versions string
-	stable := func(t *testing.T, c *pgx.Conn, expected *string, query string) {
-		t.Helper()
-		var observed string
-		require.NoError(t, c.QueryRow(t.Context(), query).Scan(&observed))
-		if *expected == "" {
-			*expected = observed
-		}
-		require.Equal(t, *expected, observed)
-	}
+	var previous migratetest.State
+	var versions map[string]string
+	var defaultCreated time.Time
 	for i, m := range catalog {
 		if !t.Run(m.name, func(t *testing.T) {
 			ctx := t.Context()
@@ -218,26 +207,42 @@ func TestFullMigrationCampaign(t *testing.T) {
 			tr, ok := transitions[i+1]
 			require.True(t, ok)
 			tr.check(t, c, false)
+			start := campaignClock(t, c)
 			n, err := migrations.Up(ctx, m.name)
 			require.NoError(t, err)
 			require.Equal(t, 1, n)
 			times = checkPrefix(t, c, catalog[:i+1], times)
+			end := campaignClock(t, c)
+			require.True(t, !times.applied[m.id].Before(start) && !times.applied[m.id].After(end))
 			tr.check(t, c, true)
 			t.Logf("transition %d invariant=%t checked before and after Up", i+1, tr.invariant)
-			if i+1 == 48 {
-				_, err = c.Exec(ctx, renderQuery(t, campaignUsers+campaignContacts))
-				require.NoError(t, err)
+			pos := i + 1
+			switch pos {
+			case 48:
+				campaignExec(t, c, campaignPeople)
+			case 92:
+				campaignExec(t, c, campaignStatus)
+			case 315:
+				require.Len(t, campaignRows(t, c, "SELECT id FROM user_contact_methods"), 3)
+				campaignExec(t, c, campaignWebhook)
 			}
-			checkBusinessPrefix(t, c, i+1)
-			if i+1 >= 48 {
-				stable(t, c, &users, "SELECT jsonb_agg(jsonb_build_array(id,name,role) ORDER BY id)::text FROM users")
-				stable(t, c, &contacts, "SELECT jsonb_agg(jsonb_build_array(id,user_id,name) ORDER BY id)::text FROM user_contact_methods")
-				stable(t, c, &rules, "SELECT jsonb_agg(jsonb_build_array(id,user_id,contact_method_id,delay_minutes) ORDER BY id)::text FROM user_notification_rules")
+			checkBusinessPrefix(t, c, pos)
+			checkPeople(t, c, pos)
+			checkSeeds(t, c, pos)
+			if pos >= 276 {
+				var created time.Time
+				require.NoError(t, c.QueryRow(ctx, "SELECT created_at FROM organizations WHERE classification='DEFAULT'").Scan(&created))
+				if pos == 276 {
+					require.True(t, !created.Before(times.applied[m.id]) && !created.After(end))
+					defaultCreated = created
+				}
+				require.True(t, created.Equal(defaultCreated))
 			}
-			if i+1 >= 316 {
-				stable(t, c, &versions, "SELECT jsonb_agg(jsonb_build_array(id,user_id,directory_target_version) ORDER BY id)::text FROM user_contact_methods")
-			}
+			checkRelations(t, c, pos)
+			versions = checkGenerated(t, c, pos, versions)
 			state := migratetest.Capture(t, ctx, c)
+			checkRowDelta(t, c, pos, previous, state)
+			previous = state
 			require.NotEmpty(t, state["constraints"])
 			require.Len(t, state["public.gorp_migrations"], i+1)
 			n, err = migrations.Up(ctx, m.name)
@@ -252,7 +257,7 @@ func TestFullMigrationCampaign(t *testing.T) {
 			require.ErrorIs(t, err, want)
 			require.Zero(t, n)
 			state.RequireEqual(t, migratetest.Capture(t, ctx, c))
-			t.Attr("pgtest.checked", fmt.Sprintf("prefix=%d step=1 repeat=0 rejected=%s unchanged=2", len(times.applied), refusal))
+			t.Attr("pgtest.checked", fmt.Sprintf("prefix=%d step=1 repeat=0 rejected=%s unchanged=2 differential=checked", len(times.applied), refusal))
 		}) {
 			return
 		}
@@ -270,6 +275,7 @@ func TestFullMigrationCampaign(t *testing.T) {
 	state.RequireEqual(t, migratetest.Capture(t, ctx, c))
 	fresh := admission.NewDatabase(t, "campaign_fresh_")
 	other := migrate.Connector(fresh.Connect)
+	freshStart := campaignClock(t, c)
 	n, err = other.ApplyAll(ctx)
 	require.NoError(t, err)
 	require.Equal(t, len(catalog), n)
@@ -278,26 +284,42 @@ func TestFullMigrationCampaign(t *testing.T) {
 	freshConn, err := fresh.Connect(ctx)
 	require.NoError(t, err)
 	defer freshConn.Close(ctx)
-	checkPrefix(t, freshConn, catalog, ledgerTimes{})
+	freshTimes := checkPrefix(t, freshConn, catalog, ledgerTimes{})
+	freshEnd := campaignClock(t, freshConn)
+	freshState := migratetest.Capture(t, ctx, freshConn)
+	n, err = other.ApplyAll(ctx)
+	require.NoError(t, err)
+	require.Zero(t, n)
+	freshState.RequireEqual(t, migratetest.Capture(t, ctx, freshConn))
+	for _, at := range freshTimes.applied {
+		require.True(t, !at.Before(freshStart) && !at.After(freshEnd))
+	}
+
 	schema, err := os.ReadFile("../../migrate/schema.sql")
 	require.NoError(t, err)
 	for _, db := range []*pgx.Conn{c, freshConn} {
 		require.True(t, bytes.Equal(schema, canonicalSchemaThrough(t, db, "")), "schema.sql mismatch")
 	}
-	t.Attr("pgtest.checked", "tail=322 fresh=322 schema=equal")
+	seedCurrent(t, freshConn)
+	tailBusiness(t, c).RequireEqual(t, tailBusiness(t, freshConn))
+	upgrade := newForwardPath(t, admission, catalog, 315)
+	tailBusiness(t, c).RequireEqual(t, upgrade.upgradeContacts(t, ""))
+	checkOwnership(t, c)
+	checkOwnership(t, freshConn)
+	t.Attr("pgtest.checked", "tail=322 fresh=322 repeat=0 prefix=315 schema=equal business=equal")
 }
 
 func checkBusinessPrefix(t *testing.T, c *pgx.Conn, pos int) {
 	t.Helper()
-	if pos >= 48 {
+	if pos >= 48 && pos < 315 {
 		campaignCheck(t, c, `SELECT (SELECT count(*)=2 FROM users) AND count(*)=3 AND count(DISTINCT user_id)=2
           FROM user_contact_methods cm JOIN users u ON cm.user_id=u.id`)
 	}
-	if pos >= 288 {
+	if pos >= 288 && pos < 315 {
 		campaignCheck(t, c, "SELECT count(*)=3 AND bool_and(private IS FALSE) FROM user_contact_methods")
 	}
 	if pos >= 316 {
-		campaignCheck(t, c, `SELECT count(DISTINCT directory_target_version)=3 AND bool_and(pg_typeof(directory_target_version)='uuid'::regtype AND directory_verified_at IS NULL AND directory_purpose IS NULL AND directory_target_version<>'00000000-0000-0000-0000-000000000000'::uuid) FROM user_contact_methods`)
+		campaignCheck(t, c, `SELECT count(DISTINCT directory_target_version)=4 AND bool_and(pg_typeof(directory_target_version)='uuid'::regtype AND directory_verified_at IS NULL AND directory_purpose IS NULL AND directory_target_version<>'00000000-0000-0000-0000-000000000000'::uuid) FROM user_contact_methods`)
 	}
 	switch pos {
 	case 1:
@@ -329,18 +351,21 @@ func checkBusinessPrefix(t *testing.T, c *pgx.Conn, pos int) {
 // position 281, and must never be truncated to allow the campaign to pass.
 func TestForwardLegacyRoots(t *testing.T) {
 	admission := pgtest.Require(t)
-	checkPhoneUpgrade(t, admission.NewDatabase(t, "phone_prefix_").Connect)
+	catalog := campaignCatalog(t)
+	checkPhoneUpgrade(t, admission.NewDatabase(t, "phone_prefix_").Connect, catalog)
 	db := admission.NewDatabase(t, "legacy_roots_")
 	ctx := t.Context()
 	m := migrate.Connector(db.Connect)
 	c, err := db.Connect(ctx)
 	require.NoError(t, err)
 	defer c.Close(ctx)
+	var times ledgerTimes
 	last := 0
 	up := func(pos int) {
 		n, e := m.Up(ctx, migrate.Names()[pos-1])
 		require.NoError(t, e)
 		require.Equal(t, pos-last, n)
+		times = checkPrefix(t, c, catalog[:pos], times)
 		last = pos
 	}
 	up(48)
@@ -352,19 +377,25 @@ func TestForwardLegacyRoots(t *testing.T) {
 		_, err := c.Exec(ctx, sql)
 		require.NoError(t, err)
 	}
+	checkLegacyCycles(t, c, up)
 	up(61)
 	campaignCheck(t, c, "SELECT NOT EXISTS(TABLE rotation_state) AND (SELECT count(*)=2 FROM rotation_participants)")
 	up(62)
 	campaignCheck(t, c, `SELECT count(*)=1 AND bool_and(p.position=0 AND s.position=p.position AND s.shift_start=r.start_time)
 		FROM rotation_state s JOIN rotation_participants p ON p.id=s.rotation_participant_id AND p.rotation_id=s.rotation_id
 		JOIN rotations r ON r.id=s.rotation_id`)
+	checkLegacyAlerts(t, c, up)
 	up(82)
 	exec("INSERT INTO process_alerts(alert_id,client_id,deadline) SELECT min(id),gen_random_uuid(),now()+interval '1 day' FROM alerts")
+	exec("INSERT INTO process_alerts(alert_id) VALUES(2)")
 	up(83)
+	campaignCheck(t, c, "SELECT count(*)=1 AND min(alert_id)=1 FROM process_alerts")
 	exec("UPDATE process_alerts SET deadline=now()-interval '1 day'")
 	campaignCheck(t, c, "SELECT count(*)=1 AND bool_and(deadline < now()) FROM process_alerts")
 	up(84)
 	campaignCheck(t, c, "SELECT NOT EXISTS(TABLE process_alerts)")
+	checkLegacyMessages(t, c, up)
+	subjects := checkLegacySubjects(t, c, up)
 	up(131)
 	campaignCheck(t, c, "SELECT NOT EXISTS(TABLE ep_step_on_call_users) AND EXISTS(SELECT FROM escalation_policy_actions WHERE user_id IS NOT NULL)")
 	up(132)
@@ -373,10 +404,12 @@ func TestForwardLegacyRoots(t *testing.T) {
 	campaignCheck(t, c, `SELECT NOT EXISTS(SELECT FROM escalation_policy_state s JOIN escalation_policy_steps p ON p.id=s.escalation_policy_step_id
 		WHERE s.next_escalation IS DISTINCT FROM s.last_escalation + p.delay * interval '1 minute')`)
 	t.Log("nonempty transitions 62, 84, 132 verified")
+	checkLegacyDelivery(t, c, up)
+	checkLegacySessions(t, c, up, catalog[199].id)
 	up(247)
 	_, err = c.Exec(ctx, renderQuery(t, duplicateChannels))
 	require.NoError(t, err)
-	campaignCheck(t, c, "SELECT count(*)=3 FROM notification_channels")
+	campaignCheck(t, c, "SELECT count(*)=5 FROM notification_channels")
 	const rules = `SELECT s.name, s.id, d.data::jsonb AS data, d.data::jsonb #> '{V1,OnCallNotificationRules,0}' AS rule FROM schedules s JOIN schedule_data d ON d.schedule_id=s.id WHERE s.name IN ('schedule 1','schedule 2','schedule 3')`
 	var before, after string
 	snapshot := func(out *string) {
@@ -387,7 +420,7 @@ func TestForwardLegacyRoots(t *testing.T) {
 	snapshot(&after)
 	require.Equal(t, before, after)
 	campaignCheck(t, c, `WITH rules AS (`+rules+`)
-        SELECT (SELECT count(*)=2 FROM notification_channels) AND count(*)=3 AND
+        SELECT (SELECT count(*)=4 FROM notification_channels) AND count(*)=3 AND
          count(n.id)=1 AND count(d.old_id)=1 AND count(survivor.id)=1 AND
          bool_and((rule->>('Extra'||CASE WHEN r.name='schedule 1' THEN '' ELSE right(r.name,1) END)=
                   'Field'||CASE WHEN r.name='schedule 1' THEN '' ELSE right(r.name,1) END) IS TRUE)
@@ -397,7 +430,10 @@ func TestForwardLegacyRoots(t *testing.T) {
         FROM rules r LEFT JOIN notification_channels n ON n.id=(rule->>'ChannelID')::uuid
         LEFT JOIN notification_channel_duplicates d ON d.old_id=(rule->>'ChannelID')::uuid
         LEFT JOIN notification_channels survivor ON survivor.id=d.new_id`)
-	up(280)
+	checkLegacyChannels(t, c, up)
+	subjects(c)
+	snapshot(&after)
+	require.Equal(t, before, after)
 	state := migratetest.Capture(t, ctx, c)
 	n, err := m.Up(ctx, migrate.Names()[280])
 	require.Zero(t, n)
@@ -405,9 +441,10 @@ func TestForwardLegacyRoots(t *testing.T) {
 	require.ErrorAs(t, err, &pg)
 	require.Equal(t, "23502", pg.Code)
 	state.RequireEqual(t, migratetest.Capture(t, ctx, c))
+	t.Attr("pgtest.checked", "phone=21 cycles=55 alerts=101 subjects=115 sessions=200 dedup=248 channels=256 roots=280 rejected=281")
 }
 
-func checkPhoneUpgrade(t *testing.T, m migrate.Connector) {
+func checkPhoneUpgrade(t *testing.T, m migrate.Connector, catalog []expectedMigration) {
 	ctx := t.Context()
 	c, err := m(ctx)
 	require.NoError(t, err)
@@ -415,6 +452,7 @@ func checkPhoneUpgrade(t *testing.T, m migrate.Connector) {
 	n, err := m.Up(ctx, migrate.Names()[19])
 	require.NoError(t, err)
 	require.Equal(t, 20, n)
+	times := checkPrefix(t, c, catalog[:20], ledgerTimes{})
 	_, err = c.Exec(ctx, `INSERT INTO users(id,name,email,role) VALUES(gen_random_uuid(),'phone fixture','','user');
 		INSERT INTO user_contact_methods(id,user_id,name,type,value)
 		SELECT gen_random_uuid(),id,k,k::enum_user_contact_method_type,v FROM users CROSS JOIN
@@ -426,5 +464,33 @@ func checkPhoneUpgrade(t *testing.T, m migrate.Connector) {
 	require.Equal(t, 1, n)
 	campaignCheck(t, c, `SELECT count(*)=3 AND bool_and(value=CASE type WHEN 'SMS' THEN '+15550100001' WHEN 'VOICE' THEN '+15550100002' ELSE 'example' END)
 		FROM user_contact_methods JOIN users ON users.id=user_id`)
+	checkPrefix(t, c, catalog[:21], times)
 	t.Log("nonempty transition 21 verified")
+}
+
+type sourceRecord struct {
+	position          int
+	entry             expectedMigration
+	applied, recorded time.Time
+}
+
+func validateSource(expected []expectedMigration, observed []sourceRecord, applied, recorded map[string]time.Time) error {
+	if len(observed) != len(expected) || len(expected) < 275 {
+		return fmt.Errorf("invalid provenance length %d for prefix %d", len(observed), len(expected))
+	}
+	for i, want := range expected {
+		r := observed[i]
+		if r.position != i+1 || !reflect.DeepEqual(want, r.entry) {
+			return fmt.Errorf("invalid provenance identity at %d", i+1)
+		}
+		// The foundation transaction registers all bootstrap rows and itself.
+		// Subsequent entries have the same transaction clock as their own Up.
+		if r.applied.IsZero() || !r.applied.Equal(applied[want.id]) || r.recorded.IsZero() || !r.recorded.Equal(applied[expected[max(i, 274)].id]) {
+			return fmt.Errorf("wrong transaction time at %d", i+1)
+		}
+		if old, ok := recorded[want.id]; ok && !old.Equal(r.recorded) {
+			return fmt.Errorf("changed recording time at %d", i+1)
+		}
+	}
+	return nil
 }

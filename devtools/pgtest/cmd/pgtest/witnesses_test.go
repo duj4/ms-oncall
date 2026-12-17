@@ -16,6 +16,7 @@ func TestMissingObservation(t *testing.T) {
 		suite, root, relative string
 		descendants           int
 	}{
+		{"legacy-smoke", "TestForwardBusinessBranches", "provenance", 13},
 		{"legacy-smoke", "TestC9ContactPrivacyMatrix", "builtin-webhook/true/ORG_MEMBER/user-a", 56},
 		{"legacy-smoke", "TestSignedAlertPagination", "dateID/organization/cross-home-cursor", 55},
 		{"legacy-migration", "TestPostgresUserDeleteHeaderNullTypes", "FIX1-header-operation-null", 63},
@@ -24,7 +25,11 @@ func TestMissingObservation(t *testing.T) {
 		t.Run(tc.root, func(t *testing.T) {
 			spec := suites[tc.suite]
 			leaf := tc.root + "/" + tc.relative
-			for _, change := range []string{"complete", "tree", "leaf", "late", "empty", "missing", "wrong-count", "duplicate", "unexpected-child", "skipped", "truncated"} {
+			changes := []string{"complete", "tree", "leaf", "late", "empty", "missing", "wrong-count", "duplicate", "unexpected-child", "skipped", "truncated"}
+			if tc.root == "TestForwardBusinessBranches" {
+				changes = append(changes, "stale-resources")
+			}
+			for _, change := range changes {
 				t.Run(change, func(t *testing.T) {
 					r := resultFixture(t, tc.suite, tc.root)
 					require.Len(t, r.ExpectedTests, tc.descendants+1)
@@ -51,6 +56,9 @@ func TestMissingObservation(t *testing.T) {
 						}
 						if value := expectedObservation(n); value != "" && (n != leaf || change != "missing") {
 							attr := testEvent{Action: "attr", Test: n, Package: pkg, Key: "pgtest.checked", Value: value}
+							if change == "stale-resources" && n == tc.root+"/resources" {
+								attr.Value = "actions=8 schedule=11 key=25 cycles=30 ids=36 snapshots=48 rejected=281"
+							}
 							if n == leaf {
 								switch change {
 								case "empty":
@@ -104,7 +112,7 @@ func TestNoUnregisteredBranches(t *testing.T) {
 func TestCampaignWitnesses(t *testing.T) {
 	const suite = "legacy-smoke"
 	require.Len(t, campaignNames, 322)
-	for _, change := range []string{"complete", "skip", "early", "missing", "extra", "repeat", "reordered", "parallel", "wrong-parent", "no-check", "wrong-count", "wrong-first", "wrong-lower", "no-tail", "early-tail", "truncated"} {
+	for _, change := range []string{"complete", "skip", "early", "missing", "extra", "repeat", "reordered", "parallel", "wrong-parent", "no-check", "wrong-count", "wrong-first", "wrong-lower", "no-tail", "early-tail", "truncated", "failed-child", "failed-package", "duplicate-check", "old-check", "stale-fresh"} {
 		t.Run(change, func(t *testing.T) {
 			r := resultFixture(t, suite, campaignRoot)
 			require.Len(t, r.ExpectedTests, 323)
@@ -115,6 +123,9 @@ func TestCampaignWitnesses(t *testing.T) {
 				if action == "attr" {
 					event.Key = "pgtest.checked"
 					event.Value = expectedObservation(name)
+					if change == "stale-fresh" && name == campaignRoot {
+						event.Value = "tail=322 fresh=322 prefix=315 schema=equal business=equal"
+					}
 				}
 				require.NoError(t, e.Encode(event))
 			}
@@ -157,12 +168,21 @@ func TestCampaignWitnesses(t *testing.T) {
 					emit("skip", name)
 					continue
 				}
-				if i == 0 && change == "wrong-first" || i == 10 && change == "wrong-lower" {
+				if i == 10 && change == "failed-child" {
+					emit("fail", name)
+					continue
+				}
+				if i == 10 && change == "duplicate-check" {
+					emit("attr", name)
+				}
+				if i == 10 && change == "old-check" {
+					require.NoError(t, e.Encode(testEvent{Action: "attr", Test: name, Package: packageID(suite), Key: "pgtest.checked", Value: "prefix=11 step=1 repeat=0 rejected=lower unchanged=2"}))
+				} else if i == 0 && change == "wrong-first" || i == 10 && change == "wrong-lower" {
 					refusal := "unknown"
 					if i == 0 {
 						refusal = "lower"
 					}
-					wrong := fmt.Sprintf("prefix=%d step=1 repeat=0 rejected=%s unchanged=2", i+1, refusal)
+					wrong := fmt.Sprintf("prefix=%d step=1 repeat=0 rejected=%s unchanged=2 differential=checked", i+1, refusal)
 					require.NoError(t, e.Encode(testEvent{Action: "attr", Test: name, Package: packageID(suite), Key: "pgtest.checked", Value: wrong}))
 				} else if i == 10 && change == "wrong-count" {
 					require.NoError(t, e.Encode(testEvent{Action: "attr", Test: name, Package: packageID(suite), Key: "pgtest.checked", Value: "prefix=0"}))
@@ -175,7 +195,9 @@ func TestCampaignWitnesses(t *testing.T) {
 				emit("attr", campaignRoot)
 			}
 			emit("pass", campaignRoot)
-			if change != "truncated" {
+			if change == "failed-package" {
+				emit("fail", "")
+			} else if change != "truncated" {
 				emit("pass", "")
 			}
 			err := parseTestResults(raw.Bytes(), packageID(suite), &r)
