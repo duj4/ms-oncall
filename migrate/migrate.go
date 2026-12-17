@@ -141,10 +141,12 @@ func getConn(ctx context.Context, connect Connector) (*pgx.Conn, error) {
 		return nil, err
 	}
 
-	_, err = conn.Exec(ctx, "set lock_timeout = 15000")
+	// Catalog comparisons use PostgreSQL's normal identifier quoting.
+	// Normalize this dedicated session before inspecting or changing objects.
+	_, err = conn.Exec(ctx, "set lock_timeout = 15000; set quote_all_identifiers = off")
 	if err != nil {
 		conn.Close(ctx)
-		return nil, errors.Wrap(err, "set lock timeout")
+		return nil, errors.Wrap(err, "configure migration session")
 	}
 
 	return conn, nil
@@ -321,9 +323,54 @@ func (m migration) applyStatements(ctx context.Context, conn *pgx.Conn, history 
 			return err
 		}
 	}
+	var position int
+	if m.Up.disableTx {
+		index, ok := history.indexByID(m.ID)
+		if !ok {
+			return errors.New("unknown nontransactional migration")
+		}
+		position = index + 1
+		// A single Up can cross many boundaries. Recheck immediately before
+		// historical statements which could replace committed objects.
+		switch position {
+		case 151, 152, 157, 158, 159, 160, 161, 164, 180:
+			if err := checkNonTransactional(ctx, conn, position-1, position); err != nil {
+				return err
+			}
+		}
+	}
 	for index, stmt := range m.Up.statements {
 		if _, err := conn.Exec(ctx, stmt); err != nil {
 			return errors.Wrapf(err, "statement #%d", index+1)
+		}
+	}
+	if position == 215 || position == 216 {
+		// Concurrent builds must run outside a transaction. Serialize competing
+		// index DDL across the final check and registration only.
+		tx, err := conn.Begin(ctx)
+		if err != nil {
+			return errors.Wrap(err, "begin index verification")
+		}
+		defer sqlutil.RollbackContext(ctx, "migrate: verify indexes", tx)
+		lock := "LOCK TABLE public.schedule_on_call_users IN SHARE UPDATE EXCLUSIVE MODE"
+		if position == 215 {
+			lock = "LOCK TABLE public.alerts, public.escalation_policies, public.rotations, public.schedules, public.services, public.users IN SHARE UPDATE EXCLUSIVE MODE"
+		}
+		if _, err := tx.Exec(ctx, lock); err != nil {
+			return errors.Wrap(err, "lock index targets")
+		}
+		if err := m.record(ctx, conn, history, position); err != nil {
+			return err
+		}
+		return errors.Wrap(tx.Commit(ctx), "commit index registration")
+	}
+	return m.record(ctx, conn, history, position)
+}
+
+func (m migration) record(ctx context.Context, conn *pgx.Conn, history *canonicalHistory, position int) error {
+	if position != 0 {
+		if err := checkNonTransactional(ctx, conn, position, position); err != nil {
+			return err
 		}
 	}
 	tag, err := conn.Exec(ctx, insertMigrationRecord, m.ID)
