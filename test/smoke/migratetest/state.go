@@ -61,22 +61,7 @@ func Capture(t testing.TB, ctx context.Context, conn *pgx.Conn) State {
 	for _, name := range names {
 		rows, err := results.Query()
 		require.NoError(t, err, name)
-		var values [][sha256.Size]byte
-		for rows.Next() {
-			var tuple []byte
-			for _, v := range rows.RawValues() {
-				if v == nil {
-					tuple = binary.BigEndian.AppendUint32(tuple, 0)
-					continue
-				}
-				tuple = binary.BigEndian.AppendUint32(tuple, uint32(len(v))+1)
-				tuple = append(tuple, v...)
-			}
-			values = append(values, sha256.Sum256(tuple))
-		}
-		require.NoError(t, rows.Err(), name)
-		sort.Slice(values, func(i, j int) bool { return string(values[i][:]) < string(values[j][:]) })
-		state[name] = values
+		state[name] = ReadRows(t, rows)
 	}
 	require.NoError(t, results.Close())
 	require.NoError(t, tx.Commit(ctx))
@@ -91,4 +76,34 @@ func (s State) RequireEqual(t testing.TB, other State) {
 		require.True(t, ok, "missing object %s", name)
 		require.Equal(t, rows, got, name)
 	}
+}
+
+// ReadRows consumes one typed multiset. Compare results within one database
+// or select only stable built-in types across databases. Type modifiers carry
+// precision and length. Field framing preserves NULL, order and empty values.
+func ReadRows(t testing.TB, rows pgx.Rows) [][sha256.Size]byte {
+	t.Helper()
+	defer rows.Close()
+	header := binary.BigEndian.AppendUint32(nil, uint32(len(rows.FieldDescriptions())))
+	for _, f := range rows.FieldDescriptions() {
+		header = binary.BigEndian.AppendUint32(header, f.DataTypeOID)
+		header = binary.BigEndian.AppendUint32(header, uint32(f.TypeModifier))
+		header = binary.BigEndian.AppendUint16(header, uint16(f.Format))
+	}
+	var values [][sha256.Size]byte
+	for rows.Next() {
+		tuple := header[:len(header):len(header)]
+		for _, v := range rows.RawValues() {
+			if v == nil {
+				tuple = binary.BigEndian.AppendUint32(tuple, 0)
+				continue
+			}
+			tuple = binary.BigEndian.AppendUint32(tuple, uint32(len(v))+1)
+			tuple = append(tuple, v...)
+		}
+		values = append(values, sha256.Sum256(tuple))
+	}
+	require.NoError(t, rows.Err())
+	sort.Slice(values, func(i, j int) bool { return string(values[i][:]) < string(values[j][:]) })
+	return values
 }
