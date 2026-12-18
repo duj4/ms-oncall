@@ -27,6 +27,88 @@ database for recovery. Never edit the ledgers to force a retry. Use an
 independent, approved recovery procedure for a restore. Developer resets are
 only for disposable databases.
 
+### Isolate the migration window before starting
+
+For each database, inventory active migration sessions and queued callers,
+including advisory lock waiters. Suspend automatic restarts, deployment
+hooks, background jobs, manual CLI invocations and other migration entry
+points. Prevent external schema changes throughout the window. Confirm
+that existing operations have drained and no waiter can take over when the
+current session exits. Verify the controls before admitting a single caller.
+Keep them in force through verification or recovery.
+
+The session advisory lock serializes cooperating callers. It does not stop
+ordinary writes or prevent a queued caller from continuing on disconnect.
+At 215 and 216 concurrent builds run outside the registration transaction.
+Short target table locks conflict with some index operations but can allow
+renames. The runner checks index bindings before recording and again after
+the insert returns, using a new statement snapshot. A visible mismatch
+aborts registration. A change after the last snapshot can still escape
+detection before commit. Operators must maintain isolation.
+
+### Stop writes and establish the recovery point
+
+1. On an error, cancellation or lost connection, fence writes to **each**
+   affected database. Pause restarts, replicas of the application, workers,
+   scheduled jobs, deployment hooks, CLI migrations, schema maintenance and
+   traffic routing changes. Restrict access to the recovery operator. Confirm
+   the original session and in-flight transactions have ended or been
+   accounted for. Recheck the queue and block all waiting callers from
+   continuing automatically. Keep the database isolated if any entry
+   point is uncontrolled.
+2. Preserve the original database and backups. Record the database and server
+   identities, build and manifest digests, requested target, time window,
+   last confirmed step, SQLSTATE, relevant server logs and active transactions.
+   Keep snapshots, evidence and any sensitive details in restricted storage.
+   A returned count measures confirmations. Even zero can accompany a commit.
+3. Use a **new**, independently authenticated read-only session on the correct
+   database after the old session exits. Compare `public.gorp_migrations`
+   (IDs and timestamps) with a contiguous prefix of the trusted manifest.
+   From the provenance foundation at 275, require one matching
+   `public.ms_oncall_migration_provenance` row per applied ID, including
+   position, source, digest, predecessor, origin and timestamp. Check earlier
+   prefixes for unexpected provenance. Never infer completion from a maximum
+   position or row count alone.
+4. Compare the affected schema and data with a known-good prefix, including
+   defaults, sequence ownership, keys, constraints, trigger bindings,
+   UPDATE column coverage and function definitions. Inspect enum labels in order.
+   For concurrent builds inspect `pg_index`, the target relation, method,
+   keys, predicates and expression. Require valid, ready and live indexes.
+   Reconcile affected business identities, counts, references, queue
+   ownership, module versions and applicable append-only audit records
+   with pre-failure evidence.
+   Investigate sequence advances separately. They can survive rollback.
+
+### Decide whether to resume
+
+| Observed state | Required decision while fenced |
+| --- | --- |
+| A failed transactional step rolled back | Verify prior commits, absence of this step's effects and a consistent prefix. Correct the cause before authorizing a new forward request. |
+| A nontransactional statement or explicit transaction committed without its record | Quarantine even if the SQL has an existence guard. Preserve partial objects and data. Obtain separate approval for a reviewed forward repair or recovery from a verified backup. |
+| Commit outcome unknown or inspection failed | Keep the fence. Establish the actual outcome independently. Never use a retry to discover it. |
+| Complete commit with a lost response | Verify the full step, both applicable ledgers and absence of unintended later work. After approval, validate the same target as a no-op or advance from the verified prefix. |
+| Main and an optional next database differ | Freeze both and prevent cutover. Verify each independently. Keep a completed Main intact. Allow startup only after both are cleared for their respective forward paths. |
+| Fresh, explicitly disposable test database | Preserve evidence and confirm ownership, scope and absence of unique data before separately authorized reprovisioning. |
+| Unique business data or uncertain ownership | Preserve all copies. Require a recovery plan, tested backup and explicit approval. Validate any restoration in isolation before authorizing a return to service. |
+
+An empty queue at 83 can precede or follow the drain at 84. A no-op index
+drop or a rolled-back trigger transaction can leave no distinguishing mark.
+Use external evidence to establish what happened. If the prefix and business
+state cannot be verified, keep the database isolated. Never edit the ledgers,
+drop residual objects to force progress, clear business rows or run archived
+Down SQL. Automated checks cover known contradictions. Other drift may go undetected.
+
+Require an authorized approver independent of the operator to review the
+evidence and approve recovery. Record the approver, basis, permitted action,
+database and scope. The runner does not enforce this approval. Maintain
+isolation until all conditions are met. Admit only one controlled migration
+caller under the fence, watch each step and stop again on any error. At the
+approved target repeat the schema, ledger, business and audit comparisons.
+At the tail require successful migration verification and application
+readiness checks on each configured database. Check representative reads,
+authorization boundaries and controlled writes before restoring traffic,
+workers and restart policies. Retain the before and after evidence.
+
 ## Canonical entries
 
 Every entry binds an executable migration ID, its original source identity, and

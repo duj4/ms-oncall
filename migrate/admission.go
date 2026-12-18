@@ -52,10 +52,6 @@ SELECT CASE WHEN $1::integer=1 THEN
             AND attname='role' AND atttypid='text'::regtype AND NOT atthasdef AND NOT attisdropped)
     AND to_regclass('public.users') IS NULL
 ELSE to_regclass('public.users') IS NOT NULL AND to_regclass('public.goalert_user') IS NULL END
-AND (SELECT count(*) FROM pg_catalog.pg_enum
-     WHERE enumtypid=to_regtype('public.enum_alert_log_event')
-       AND enumlabel IN ('acknowledged','policy_updated','duplicate_suppressed','escalation_request'))
-    = CASE WHEN $1>=67 THEN 4 ELSE 0 END
 AND (to_regclass('public.auth_subject_delete_audit_events') IS NOT NULL) = ($1>=303)
 AND (to_regprocedure('public.auth_subject_delete_event_valid(jsonb)') IS NOT NULL) = ($1>=303)
 AND (to_regprocedure('public.auth_subject_delete_append_only()') IS NOT NULL) = ($1>=303)
@@ -80,5 +76,8 @@ func checkSchema(ctx context.Context, conn *pgx.Conn, applied int) error {
 	if !valid {
 		return fmt.Errorf("%w at position %d", ErrSchemaMismatch, applied)
 	}
-	return nil
+	if applied == 0 {
+		return nil
+	}
+	return checkNonTransactional(ctx, conn, applied, 0)
 }

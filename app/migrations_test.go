@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/joho/godotenv"
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
@@ -15,6 +16,7 @@ import (
 	"github.com/target/goalert/devtools/pgtest"
 	"github.com/target/goalert/migrate"
 	"github.com/target/goalert/migrate/migratecli"
+	"github.com/target/goalert/test/smoke/migratetest"
 )
 
 func TestMigrationInput(t *testing.T) {
@@ -350,6 +352,89 @@ func TestMigrationStartup(t *testing.T) {
 	cancelled, cancel := context.WithCancel(ctx)
 	cancel()
 	require.ErrorIs(t, migrateStartup(cancelled, false, main, fail), context.Canceled)
+
+	t.Run("cancel after main", func(t *testing.T) {
+		fresh := admission.NewDatabase(t, "startup_cancel_")
+		request, stop := context.WithCancel(t.Context())
+		defer stop()
+		calls := 0
+		interrupt := func(ctx context.Context) (*pgx.Conn, error) {
+			calls++
+			if calls == 2 {
+				// Main has finished. Interrupt the separate latest check.
+				stop()
+				return nil, ctx.Err()
+			}
+			return fresh.Connect(ctx)
+		}
+		err := migrateStartup(request, false, interrupt, fail)
+		require.ErrorIs(t, err, context.Canceled)
+		require.ErrorContains(t, err, "verify db")
+		require.Equal(t, 2, calls)
+		require.NoError(t, migrate.Connector(fresh.Connect).VerifyAll(t.Context()))
+	})
+
+	t.Run("next rolls back one step", func(t *testing.T) {
+		ctx := t.Context()
+		db := admission.NewDatabase(t, "startup_retry_")
+		m := migrate.Connector(db.Connect)
+		n, err := m.Up(ctx, migrate.Names()[273])
+		require.NoError(t, err)
+		require.Equal(t, 274, n)
+		primary, err := main(ctx)
+		require.NoError(t, err)
+		defer primary.Close(ctx)
+		stable := migratetest.Capture(t, ctx, primary)
+		c, err := db.Connect(ctx)
+		require.NoError(t, err)
+		defer c.Close(ctx)
+		_, err = c.Exec(ctx, "ALTER TABLE gorp_migrations ADD CONSTRAINT stop_next CHECK(id<>'20260901100808-ms-oncall-organization-persistence.sql')")
+		require.NoError(t, err)
+		err = migrateStartup(ctx, false, main, m)
+		require.ErrorContains(t, err, "nextdb")
+		var pgErr *pgconn.PgError
+		require.ErrorAs(t, err, &pgErr)
+		require.Equal(t, "23514", pgErr.Code)
+		require.Equal(t, "stop_next", pgErr.ConstraintName)
+		stable.RequireEqual(t, migratetest.Capture(t, ctx, primary))
+		var valid bool
+		require.NoError(t, c.QueryRow(ctx, `SELECT (SELECT count(*) FROM gorp_migrations)=275
+			AND (SELECT count(*) FROM ms_oncall_migration_provenance)=275 AND to_regclass('public.organizations') IS NULL`).Scan(&valid))
+		require.True(t, valid)
+		_, err = c.Exec(ctx, "ALTER TABLE gorp_migrations DROP CONSTRAINT stop_next")
+		require.NoError(t, err)
+		require.NoError(t, main.VerifyAll(ctx))
+		n, err = m.Up(ctx, migrate.Names()[274])
+		require.NoError(t, err)
+		require.Zero(t, n)
+		require.NoError(t, migrateStartup(ctx, false, main, m))
+		require.NoError(t, migrateStartup(ctx, true, main, m))
+		stable.RequireEqual(t, migratetest.Capture(t, ctx, primary))
+	})
+
+	t.Run("next interrupted enum", func(t *testing.T) {
+		ctx := t.Context()
+		db := admission.NewDatabase(t, "startup_enum_")
+		m := migrate.Connector(db.Connect)
+		n, err := m.Up(ctx, migrate.Names()[68])
+		require.NoError(t, err)
+		require.Equal(t, 69, n)
+		c, err := db.Connect(ctx)
+		require.NoError(t, err)
+		defer c.Close(ctx)
+		_, err = c.Exec(ctx, "ALTER TYPE public.enum_alert_source ADD VALUE 'email'")
+		require.NoError(t, err)
+		before := migratetest.Capture(t, ctx, c)
+		for _, apiOnly := range []bool{true, false} {
+			err = migrateStartup(ctx, apiOnly, main, m)
+			require.ErrorIs(t, err, migrate.ErrSchemaMismatch)
+			require.ErrorContains(t, err, "nextdb")
+			before.RequireEqual(t, migratetest.Capture(t, ctx, c))
+			require.ErrorIs(t, migrateStartup(ctx, apiOnly, m, fail), migrate.ErrSchemaMismatch)
+			before.RequireEqual(t, migratetest.Capture(t, ctx, c))
+		}
+	})
+
 }
 
 // Use fresh Cobra commands with the application's flag names and shorthands.
