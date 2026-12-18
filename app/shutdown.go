@@ -46,9 +46,6 @@ func (app *App) _Shutdown(ctx context.Context) error {
 			errs = append(errs, errors.Wrap(err, label))
 		}
 	}
-	if app.swoCallbacks != nil {
-		app.swoCallbacks.detach()
-	}
 	if app.closeStatus != nil {
 		app.closeStatus()
 	}

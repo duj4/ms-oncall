@@ -223,6 +223,9 @@ func TestHarnessPGProtectedConsumers(t *testing.T) {
 			return protocolComplete(wire, "OK")
 		case strings.Contains(query, "pg_catalog.pg_my_temp_schema()"):
 			return protocolValues(wire, 16, "f", "f", "t")
+		case strings.Contains(query, "enum_switchover_state"):
+			// The empty prefix has no historical database markers.
+			return admitWire(wire, query)
 		case strings.Contains(query, "pg_catalog.pg_proc where pronamespace"):
 			return protocolValues(wire, 16, "t")
 		default:
@@ -233,6 +236,7 @@ func TestHarnessPGProtectedConsumers(t *testing.T) {
 	})
 	useSyntheticAdmission(t, id)
 	probeProtectedConsumers(t, identities.Load)
+	require.Equal(t, 1, listener.count("enum_switchover_state"))
 	require.Equal(t, 1, listener.count("create table goalert_user"))
 	require.Equal(t, 1, listener.count("set lock_timeout"))
 	require.Equal(t, 1, listener.count("pg_try_advisory_lock"))

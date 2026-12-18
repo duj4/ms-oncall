@@ -46,7 +46,6 @@ import (
 	"github.com/target/goalert/schedule/rotation"
 	"github.com/target/goalert/schedule/rule"
 	"github.com/target/goalert/service"
-	"github.com/target/goalert/swo"
 	"github.com/target/goalert/timezone"
 	"github.com/target/goalert/user"
 	"github.com/target/goalert/user/contactmethod"
@@ -107,8 +106,6 @@ type App struct {
 	TimeZoneStore *timezone.Store
 
 	EncryptionKeys keyring.Keys
-
-	SWO *swo.Manager
 
 	DestReg *nfydest.Registry
 }

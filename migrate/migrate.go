@@ -76,7 +76,7 @@ func (connect Connector) VerifyIsLatest(ctx context.Context) error {
 		if appliedCount > 0 {
 			dbLatest = history.entries[appliedCount-1].ID
 		}
-		return errors.Errorf("latest migration in DB is '%s' but expected '%s'; local GoAlert version is likely older than the DB's latest migration (not allowed in SWO-mode)", dbLatest, history.latest().ID)
+		return errors.Errorf("latest migration in DB is '%s' but expected '%s'", dbLatest, history.latest().ID)
 	}
 	return nil
 }

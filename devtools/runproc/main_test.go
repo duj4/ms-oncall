@@ -13,7 +13,7 @@ func TestRunprocFlags(t *testing.T) {
 		{"-f", "Procfile.integration", "down"},
 		{"-f", "Procfile.cypress", "--", "--down"},
 		{"-f", "Procfile.cypress", "extra"},
-		{"-f", "Procfile.swo", "--", "down", "init"},
+		{"-f", "Procfile.prod", "--", "down", "init"},
 		{"-f", "Procfile", "-unknown"},
 		{"-f", "-l", "Procfile.local"},
 		{"-f", "Procfile", "-l", "--up=init"},
@@ -28,9 +28,9 @@ func TestRunprocFlags(t *testing.T) {
 		_, _, err := parseFiles(args)
 		require.ErrorIs(t, err, migratecli.ErrInvalidInput)
 	}
-	file, local, err := parseFiles([]string{"-f", "Procfile.swo", "-l", "local--down"})
+	file, local, err := parseFiles([]string{"-f", "Procfile.prod", "-l", "local--down"})
 	require.NoError(t, err)
-	require.Equal(t, "Procfile.swo", file)
+	require.Equal(t, "Procfile.prod", file)
 	require.Equal(t, "local--down", local)
 	// Unknown words in filename slots are literal names. The standard
 	// flag package accepts repeated filenames and uses the final one.

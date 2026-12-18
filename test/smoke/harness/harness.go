@@ -23,7 +23,6 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
-	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/pkg/errors"
 	sloglogrus "github.com/samber/slog-logrus/v2"
 	"github.com/stretchr/testify/require"
@@ -170,7 +169,7 @@ type Harness struct {
 	cacheTick               chan struct{}
 	checkThroughRefresh     bool
 
-	appPool *pgxpool.Pool
+	appPool *app.ApplicationPool
 
 	rcsSenderID string
 	rcsMsgSvcID string
@@ -474,7 +473,7 @@ func (h *Harness) StartWithQueryTracer(tracer pgx.QueryTracer, fn func(*app.Conf
 	poolCfg.MaxConns = 5
 	poolCfg.ConnConfig.ConnectTimeout = testConnectBudget
 
-	h.appPool, err = pgxpool.NewWithConfig(ctx, poolCfg)
+	h.appPool, err = app.NewApplicationPool(ctx, poolCfg)
 	requireDBNoError(h.t, err, "create pgx pool")
 
 	if fn != nil {
@@ -486,9 +485,9 @@ func (h *Harness) StartWithQueryTracer(tracer pgx.QueryTracer, fn func(*app.Conf
 	h.TwilioNumber("") // register default number
 }
 
-func (h *Harness) startBackend(ctx context.Context, cfg app.Config, pool *pgxpool.Pool) {
+func (h *Harness) startBackend(ctx context.Context, cfg app.Config, pool *app.ApplicationPool) {
 	h.t.Helper()
-	if privateDB != nil && (cfg.DBURL != h.dbURL || cfg.DBURLNext != "") {
+	if privateDB != nil && cfg.DBURL != h.dbURL {
 		requireDBNoError(h.t, pgtest.ErrTarget, "admit application database")
 	}
 	h.phase.Store(starting)

@@ -39,7 +39,6 @@ func (app *App) initGraphQL(ctx context.Context) error {
 		AuthHandler:         app.AuthHandler,
 		NotificationManager: app.notificationManager,
 		AuthLinkStore:       app.AuthLinkStore,
-		SWO:                 app.cfg.SWO,
 		APIKeyStore:         app.APIKeyStore,
 		DestReg:             app.DestRegistry,
 		EncryptionKeys:      app.cfg.EncryptionKeys,

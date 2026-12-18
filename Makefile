@@ -6,11 +6,16 @@
 .PHONY: timezone/zones.txt timezone/aliases.txt
 .SUFFIXES:
 
+# Reject obsolete overrides even if empty, before any recipes or generated rules.
+ifneq (,$(filter-out undefined,$(foreach v,GOALERT_DB_URL_NEXT DB_URL_NEXT SWO_DB_MAIN SWO_DB_NEXT SWO_DB_URL_MAIN SWO_DB_URL_NEXT,$(origin $(v)))))
+$(error Secondary database configuration is no longer supported)
+endif
+
 default: bin/goalert
 
 # Validate before parsing generated rules (which can update .gitrev), any
 # parallel prerequisite, backup, service startup or recursive reset.
-ifneq (,$(filter build-env-test-all start start-prod start-swo reset-swo reset-integration start-integration db-schema regendb resetdb config.json.bak postgres postgres-reset cypress cy-% playwright-% test-all test-integration,$(MAKECMDGOALS)))
+ifneq (,$(filter build-env-test-all start start-prod reset-integration start-integration db-schema regendb resetdb config.json.bak postgres postgres-reset cypress cy-% playwright-% test-all test-integration,$(MAKECMDGOALS)))
 ifneq (undefined,$(origin GOALERT_DOWN))
 $(error Invalid automatic migration input)
 endif
@@ -28,11 +33,6 @@ CFGPARAMS = devtools/configparams/*.go
 DB_URL = postgres://goalert@localhost:5432/goalert
 INT_DB = goalert_integration
 INT_DB_URL = $(shell go tool db-url-set-db "$(DB_URL)" "$(INT_DB)")
-
-SWO_DB_MAIN = goalert_swo_main
-SWO_DB_NEXT = goalert_swo_next
-SWO_DB_URL_MAIN = $(shell go tool db-url-set-db "$(DB_URL)" "$(SWO_DB_MAIN)")
-SWO_DB_URL_NEXT = $(shell go tool db-url-set-db "$(DB_URL)" "$(SWO_DB_NEXT)")
 
 LOG_DIR=
 GOPATH:=$(shell go env GOPATH)
@@ -59,7 +59,6 @@ export CY_BROWSER = chrome
 export CGO_ENABLED = 0
 export PATH := $(PWD)/bin:$(PWD)/bin/tools:$(PATH)
 export GOOS = $(shell go env GOOS)
-export GOALERT_DB_URL_NEXT = $(DB_URL_NEXT)
 
 PROD_CY_PROC = Procfile.cypress.prod
 SIZE:=1
@@ -158,7 +157,7 @@ cy-mobile-prod-run: web/src/build/static/app.js cypress ## Start cypress tests i
 	mkdir -p test/coverage/integration/cypress-mobile
 	GOCOVERDIR=test/coverage/integration/cypress-mobile $(MAKE) $(MFLAGS) cy-mobile-prod CY_ACTION=run CONTAINER_TOOL=$(CONTAINER_TOOL) PG_VERSION=$(PG_VERSION) BUNDLE=1 GOALERT_VERSION=$(GIT_VERSION)
 
-swo/swodb/queries.sql.go: sqlc.yaml swo/*/*.sql migrate/migrations/*.sql */queries.sql */*/queries.sql migrate/schema.sql
+gadb/queries.sql.go: sqlc.yaml */queries.sql */*/queries.sql migrate/schema.sql
 	$(SQLC) generate
 
 .PHONY: build-env-test-all
@@ -203,23 +202,11 @@ start-prod: web/src/build/static/app.js $(BIN_DIR)/tools/prometheus $(BIN_DIR)/t
 	$(MAKE) $(MFLAGS) bin/goalert BUNDLE=1
 	go tool runproc -f Procfile.prod -l Procfile.local
 
-reset-swo: bin/goalert
-	$(WAITFOR) -timeout 1s  "$(DB_URL)" || make postgres
-	./bin/goalert migrate --db-url=postgres://goalert@localhost/goalert
-	$(PSQL) -d postgres://goalert@localhost -c "update switchover_state set current_state = 'idle'; truncate table switchover_log; drop database if exists goalert2; create database goalert2;"
-	./bin/goalert migrate --db-url=postgres://goalert@localhost/goalert2
-start-swo: reset-swo bin/goalert bin/runproc $(NODE_DEPS) web/src/schema.d.ts $(BIN_DIR)/tools/prometheus $(BIN_DIR)/tools/mailpit ## Start the developer version of the application in switchover mode (SWO)
-	GOALERT_VERSION=$(GIT_VERSION) ./bin/runproc -f Procfile.swo -l Procfile.local
-
 reset-integration: bin/goalert.cover
 	rm -rf test/coverage/integration/reset
 	mkdir -p test/coverage/integration/reset
 	$(WAITFOR) -timeout 1s  "$(DB_URL)" || make postgres
 	$(PSQL) -d "$(DB_URL)" -c 'DROP DATABASE IF EXISTS $(INT_DB); CREATE DATABASE $(INT_DB);'
-	$(PSQL) -d "$(DB_URL)" -c 'DROP DATABASE IF EXISTS $(SWO_DB_MAIN); CREATE DATABASE $(SWO_DB_MAIN);'
-	$(PSQL) -d "$(DB_URL)" -c 'DROP DATABASE IF EXISTS $(SWO_DB_NEXT); CREATE DATABASE $(SWO_DB_NEXT);'
-	go tool resetdb -with-rand-data -admin-id=00000000-0000-0000-0000-000000000001 -db-url "$(SWO_DB_URL_MAIN)" -admin-db-url "$(DB_URL)" -mult 0.1
-	./bin/goalert.cover add-user --user-id=00000000-0000-0000-0000-000000000001 --user admin --pass admin123 "--db-url=$(SWO_DB_URL_MAIN)"
 	GOCOVERDIR=test/coverage/integration/reset ./bin/goalert.cover --log-errors-only --db-url "$(INT_DB_URL)" migrate
 	$(PSQL) -d "$(INT_DB_URL)" -c "insert into users (id, role, name) values ('00000000-0000-0000-0000-000000000001', 'admin', 'Admin McIntegrationFace'),('00000000-0000-0000-0000-000000000002', 'user', 'User McIntegrationFace');"
 	GOCOVERDIR=test/coverage/integration/reset ./bin/goalert.cover add-user --db-url "$(INT_DB_URL)" --user-id=00000000-0000-0000-0000-000000000001 --user admin --pass admin123
@@ -379,7 +366,7 @@ test/coverage/total.out: test/coverage/integration/*/* test/coverage/*/* Makefil
 	go tool covdata merge -i test/coverage/integration/cypress-wide,test/coverage/integration/cypress-mobile,test/coverage/integration/playwright,test/coverage/integration/reset,test/coverage/smoke,test/coverage/unit -pcombine -o test/coverage/total
 
 	go tool covdata textfmt -i test/coverage/total -o test/coverage/total.out.tmp
-	cat test/coverage/total.out.tmp | grep -v ^github.com/target/goalert/graphql2/generated.go | grep -v ^github.com/target/goalert/graphql2/mapconfig.go | grep -v ^github.com/target/goalert/graphql2/maplimit.go | grep -v ^github.com/target/goalert/pkg/sysapi/sysapi_grpc.pb.go | grep -v ^github.com/target/goalert/pkg/sysapi/sysapi.pb.go | grep -v ^github.com/target/goalert/graphql2/models_gen.go | grep -v ^github.com/target/goalert/gadb | grep -v ^github.com/target/goalert/swo/swodb | grep -v ^github.com/target/goalert/devtools >test/coverage/total.out
+	cat test/coverage/total.out.tmp | grep -v ^github.com/target/goalert/graphql2/generated.go | grep -v ^github.com/target/goalert/graphql2/mapconfig.go | grep -v ^github.com/target/goalert/graphql2/maplimit.go | grep -v ^github.com/target/goalert/pkg/sysapi/sysapi_grpc.pb.go | grep -v ^github.com/target/goalert/pkg/sysapi/sysapi.pb.go | grep -v ^github.com/target/goalert/graphql2/models_gen.go | grep -v ^github.com/target/goalert/gadb | grep -v ^github.com/target/goalert/devtools >test/coverage/total.out
 
 test/coverage/report.txt: test/coverage/total.out
 	go tool cover -func=test/coverage/total.out | tee test/coverage/report.txt

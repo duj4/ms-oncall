@@ -245,20 +245,6 @@ func (q *Queries) APIKeyUpdate(ctx context.Context, arg APIKeyUpdateParams) erro
 	return err
 }
 
-const activeTxCount = `-- name: ActiveTxCount :one
-SELECT COUNT(*)
-FROM pg_stat_activity
-WHERE "state" <> 'idle'
-    AND "xact_start" <= $1
-`
-
-func (q *Queries) ActiveTxCount(ctx context.Context, xactStart time.Time) (int64, error) {
-	row := q.db.QueryRowContext(ctx, activeTxCount, xactStart)
-	var count int64
-	err := row.Scan(&count)
-	return count, err
-}
-
 const alertLog_HBIntervalMinutes = `-- name: AlertLog_HBIntervalMinutes :one
 SELECT
     (EXTRACT(EPOCH FROM heartbeat_interval) / 60)::int
@@ -1540,42 +1526,6 @@ func (q *Queries) CleanupMgrVerifyUsers(ctx context.Context, userIds []uuid.UUID
 	return items, nil
 }
 
-const connectionInfo = `-- name: ConnectionInfo :many
-SELECT application_name AS NAME,
-    COUNT(*)
-FROM pg_stat_activity
-WHERE datname = current_database()
-GROUP BY NAME
-`
-
-type ConnectionInfoRow struct {
-	Name  sql.NullString
-	Count int64
-}
-
-func (q *Queries) ConnectionInfo(ctx context.Context) ([]ConnectionInfoRow, error) {
-	rows, err := q.db.QueryContext(ctx, connectionInfo)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []ConnectionInfoRow
-	for rows.Next() {
-		var i ConnectionInfoRow
-		if err := rows.Scan(&i.Name, &i.Count); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Close(); err != nil {
-		return nil, err
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
 const contactMethodAdd = `-- name: ContactMethodAdd :exec
 INSERT INTO user_contact_methods(id, name, dest, disabled, user_id, enable_status_updates, private)
     VALUES ($1, $2, $3, $4, $5, $6, $7)
@@ -1954,24 +1904,6 @@ func (q *Queries) CreateCalSub(ctx context.Context, arg CreateCalSubParams) (tim
 	return created_at, err
 }
 
-const databaseInfo = `-- name: DatabaseInfo :one
-SELECT db_id AS id,
-    version()
-FROM switchover_state
-`
-
-type DatabaseInfoRow struct {
-	ID      uuid.UUID
-	Version string
-}
-
-func (q *Queries) DatabaseInfo(ctx context.Context) (DatabaseInfoRow, error) {
-	row := q.db.QueryRowContext(ctx, databaseInfo)
-	var i DatabaseInfoRow
-	err := row.Scan(&i.ID, &i.Version)
-	return i, err
-}
-
 const deleteContactMethod = `-- name: DeleteContactMethod :exec
 DELETE FROM user_contact_methods
 WHERE id = ANY ($1::uuid[])
@@ -2029,17 +1961,6 @@ type DeleteManyCalSubParams struct {
 
 func (q *Queries) DeleteManyCalSub(ctx context.Context, arg DeleteManyCalSubParams) error {
 	_, err := q.db.ExecContext(ctx, deleteManyCalSub, pq.Array(arg.Column1), arg.UserID)
-	return err
-}
-
-const disableChangeLogTriggers = `-- name: DisableChangeLogTriggers :exec
-UPDATE switchover_state
-SET current_state = 'idle'
-WHERE current_state = 'in_progress'
-`
-
-func (q *Queries) DisableChangeLogTriggers(ctx context.Context) error {
-	_, err := q.db.ExecContext(ctx, disableChangeLogTriggers)
 	return err
 }
 
@@ -2226,17 +2147,6 @@ func (q *Queries) EPStepDeleteReceipt(ctx context.Context, id uuid.UUID) (EPStep
 	return i, err
 }
 
-const enableChangeLogTriggers = `-- name: EnableChangeLogTriggers :exec
-UPDATE switchover_state
-SET current_state = 'in_progress'
-WHERE current_state = 'idle'
-`
-
-func (q *Queries) EnableChangeLogTriggers(ctx context.Context) error {
-	_, err := q.db.ExecContext(ctx, enableChangeLogTriggers)
-	return err
-}
-
 const engineIsKnownDest = `-- name: EngineIsKnownDest :one
 SELECT
     EXISTS (
@@ -2397,46 +2307,6 @@ func (q *Queries) FindOneCalSubForUpdate(ctx context.Context, id uuid.UUID) (Fin
 		&i.LastAccess,
 	)
 	return i, err
-}
-
-const foreignKeyRefs = `-- name: ForeignKeyRefs :many
-SELECT src.relname::text,
-    dst.relname::text
-FROM pg_catalog.pg_constraint con
-    JOIN pg_catalog.pg_namespace ns ON ns.nspname = 'public'
-    AND ns.oid = con.connamespace
-    JOIN pg_catalog.pg_class src ON src.oid = con.conrelid
-    JOIN pg_catalog.pg_class dst ON dst.oid = con.confrelid
-WHERE con.contype = 'f'
-    AND NOT con.condeferrable
-`
-
-type ForeignKeyRefsRow struct {
-	SrcRelname string
-	DstRelname string
-}
-
-func (q *Queries) ForeignKeyRefs(ctx context.Context) ([]ForeignKeyRefsRow, error) {
-	rows, err := q.db.QueryContext(ctx, foreignKeyRefs)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []ForeignKeyRefsRow
-	for rows.Next() {
-		var i ForeignKeyRefsRow
-		if err := rows.Scan(&i.SrcRelname, &i.DstRelname); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Close(); err != nil {
-		return nil, err
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
 }
 
 const gQLUserOnCallOverview = `-- name: GQLUserOnCallOverview :many
@@ -3332,18 +3202,6 @@ func (q *Queries) LabelUniqueKeys(ctx context.Context, organizationID uuid.NullU
 	return items, nil
 }
 
-const lastLogID = `-- name: LastLogID :one
-SELECT COALESCE(MAX(id), 0)::bigint
-FROM switchover_log
-`
-
-func (q *Queries) LastLogID(ctx context.Context) (int64, error) {
-	row := q.db.QueryRowContext(ctx, lastLogID)
-	var column_1 int64
-	err := row.Scan(&column_1)
-	return column_1, err
-}
-
 const listCheckConstraints = `-- name: ListCheckConstraints :many
 SELECT
     n.nspname::text AS schema_name,
@@ -3847,45 +3705,6 @@ func (q *Queries) ListTriggers(ctx context.Context) ([]ListTriggersRow, error) {
 			&i.TriggerName,
 			&i.TriggerDefinition,
 		); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Close(); err != nil {
-		return nil, err
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
-const logEvents = `-- name: LogEvents :many
-SELECT id,
-    TIMESTAMP,
-    DATA
-FROM switchover_log
-WHERE id > $1
-ORDER BY id ASC
-LIMIT 100
-`
-
-type LogEventsRow struct {
-	ID        int64
-	Timestamp time.Time
-	Data      json.RawMessage
-}
-
-func (q *Queries) LogEvents(ctx context.Context, id int64) ([]LogEventsRow, error) {
-	rows, err := q.db.QueryContext(ctx, logEvents, id)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []LogEventsRow
-	for rows.Next() {
-		var i LogEventsRow
-		if err := rows.Scan(&i.ID, &i.Timestamp, &i.Data); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -4745,34 +4564,6 @@ type RotMgrUpdateParams struct {
 // Update the rotation state.
 func (q *Queries) RotMgrUpdate(ctx context.Context, arg RotMgrUpdateParams) error {
 	_, err := q.db.ExecContext(ctx, rotMgrUpdate, arg.Position, arg.RotationParticipantID, arg.RotationID)
-	return err
-}
-
-const sWOConnLock = `-- name: SWOConnLock :one
-WITH LOCK AS (
-    SELECT
-        pg_advisory_lock_shared(4369))
-SELECT
-    current_state = 'use_next_db'
-FROM
-    LOCK,
-    switchover_state
-`
-
-func (q *Queries) SWOConnLock(ctx context.Context) (bool, error) {
-	row := q.db.QueryRowContext(ctx, sWOConnLock)
-	var column_1 bool
-	err := row.Scan(&column_1)
-	return column_1, err
-}
-
-const sWOConnUnlockAll = `-- name: SWOConnUnlockAll :exec
-SELECT
-    pg_advisory_unlock_all()
-`
-
-func (q *Queries) SWOConnUnlockAll(ctx context.Context) error {
-	_, err := q.db.ExecContext(ctx, sWOConnUnlockAll)
 	return err
 }
 
@@ -5887,37 +5678,6 @@ func (q *Queries) ScheduleFindManyByUserScoped(ctx context.Context, arg Schedule
 	return items, nil
 }
 
-const sequenceNames = `-- name: SequenceNames :many
-SELECT sequence_name::text
-FROM information_schema.sequences
-WHERE sequence_catalog = current_database()
-    AND sequence_schema = 'public'
-    AND sequence_name != 'change_log_id_seq'
-`
-
-func (q *Queries) SequenceNames(ctx context.Context) ([]string, error) {
-	rows, err := q.db.QueryContext(ctx, sequenceNames)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []string
-	for rows.Next() {
-		var sequence_name string
-		if err := rows.Scan(&sequence_name); err != nil {
-			return nil, err
-		}
-		items = append(items, sequence_name)
-	}
-	if err := rows.Close(); err != nil {
-		return nil, err
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
 const serviceAlertCounts = `-- name: ServiceAlertCounts :many
 SELECT
   COUNT(*),
@@ -6229,55 +5989,6 @@ type StatusMgrUpdateSubParams struct {
 func (q *Queries) StatusMgrUpdateSub(ctx context.Context, arg StatusMgrUpdateSubParams) error {
 	_, err := q.db.ExecContext(ctx, statusMgrUpdateSub, arg.ID, arg.LastAlertStatus)
 	return err
-}
-
-const tableColumns = `-- name: TableColumns :many
-SELECT col.table_name::text,
-    col.column_name::text,
-    col.data_type::text,
-    col.ordinal_position::INT
-FROM information_schema.columns col
-    JOIN information_schema.tables t ON t.table_catalog = col.table_catalog
-    AND t.table_schema = col.table_schema
-    AND t.table_name = col.table_name
-    AND t.table_type = 'BASE TABLE'
-WHERE col.table_catalog = current_database()
-    AND col.table_schema = 'public'
-`
-
-type TableColumnsRow struct {
-	ColTableName       string
-	ColColumnName      string
-	ColDataType        string
-	ColOrdinalPosition int32
-}
-
-func (q *Queries) TableColumns(ctx context.Context) ([]TableColumnsRow, error) {
-	rows, err := q.db.QueryContext(ctx, tableColumns)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []TableColumnsRow
-	for rows.Next() {
-		var i TableColumnsRow
-		if err := rows.Scan(
-			&i.ColTableName,
-			&i.ColColumnName,
-			&i.ColDataType,
-			&i.ColOrdinalPosition,
-		); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Close(); err != nil {
-		return nil, err
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
 }
 
 const updateCalSub = `-- name: UpdateCalSub :exec

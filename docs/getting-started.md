@@ -22,14 +22,6 @@ in your setup.
 
 Note: If you are using default install of Postgres on Debian (maybe others) you may run into an issue where the OOM (out of memory) killer terminates the supervisor process. More information along with steps to resolve can be found [here](https://www.postgresql.org/docs/current/kernel-resources.html#LINUX-MEMORY-OVERCOMMIT).
 
-### Switchover
-
-GoAlert natively supports database switchover functionality, allowing you to switch between databases with minimal disruption. This can be especially useful for maintenance, migration, or certain disaster recovery scenarios (it does require both old and new DB to be usable).
-
-To perform a database switchover, GoAlert offers an easy-to-follow, step-by-step guide that you can find in the [Switchover Guide](./switchover.md). We strongly recommend reviewing this guide to understand the best practices and the sequence of steps involved.
-
-Further information about the theory of operation and implementation is available in the [`swo` package README](../swo/README.md).
-
 ### Encryption of Sensitive Data
 
 It is also recommended to set the `--data-encryption-key` which is used to encrypt sensitive information (like API keys) before transmitting to the database.
@@ -92,7 +84,6 @@ Global Flags:
       --data-encryption-key string       Encryption key for sensitive data like signing keys. Used for encrypting new and decrypting existing data.
       --data-encryption-key-old string   Fallback key. Used for decrypting existing data only.
       --db-url string                    Connection string for Postgres.
-      --db-url-next string               Connection string for the *next* Postgres server (enables DB switchover mode).
       --json                             Log in JSON format.
       --stack-traces                     Enables stack traces with all error logs.
   -v, --verbose                          Enable verbose logging.
@@ -234,9 +225,8 @@ Additional options are available for running GoAlert in the form of CLI flags. T
 | Flag                         | Environment Variable               | Description                                                                                                                                                                   |
 | ---------------------------- | ---------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | **`--db-url`**               | `GOALERT_DB_URL`                   | Connection string for Postgres.                                                                                                                                               |
-| **`--db-url-next`**          | `GOALERT_DB_URL_NEXT`              | Connection string for the _next_ Postgres server (enables DB switchover mode).                                                                                                |
 | **`--public-url`**           | `GOALERT_PUBLIC_URL`               | Externally routable URL to the application. Used for validating callback requests, links, auth, and prefix calculation.                                                       |
-| `--data-encryption-key`      | `GOALERT_DATA_ENCRYPTION_KEY`      | Used to generate an encryption key for sensitive data like signing keys. Can be any length. only use this when performing a switchover.                                       |
+| `--data-encryption-key`      | `GOALERT_DATA_ENCRYPTION_KEY`      | Used to generate an encryption key for sensitive data like signing keys. Can be any length. Use the same key on every instance.                                               |
 | `--data-encryption-key-old`  | `GOALERT_DATA_ENCRYPTION_KEY_OLD`  | Fallback key. Used for decrypting existing data only. only necessary when changing --data-encryption-key.                                                                     |
 | `--api-only`                 | `GOALERT_API_ONLY`                 | Starts in API-only mode (schedules & notifications will not be processed). Useful in clusters.                                                                                |
 | `--db-max-idle`              | `GOALERT_DB_MAX_IDLE`              | Max idle DB connections. (default 5)                                                                                                                                          |

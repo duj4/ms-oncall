@@ -3,7 +3,6 @@ package app
 import (
 	"context"
 	"database/sql"
-	"fmt"
 	"log/slog"
 	"net"
 	"net/http"
@@ -42,7 +41,6 @@ import (
 	"github.com/target/goalert/oncall"
 	"github.com/target/goalert/organization"
 	"github.com/target/goalert/override"
-	"github.com/target/goalert/permission"
 	"github.com/target/goalert/schedule"
 	"github.com/target/goalert/schedule/rotation"
 	"github.com/target/goalert/schedule/rule"
@@ -77,8 +75,7 @@ type App struct {
 
 	httpClient *http.Client
 
-	closeStatus  func()
-	swoCallbacks *swoCallbacks
+	closeStatus func()
 
 	sysAPIL   net.Listener
 	sysAPISrv *grpc.Server
@@ -156,7 +153,7 @@ type App struct {
 }
 
 // NewApp constructs a new App and binds the listening socket.
-func NewApp(ctx context.Context, c Config, pool *pgxpool.Pool) (*App, error) {
+func NewApp(ctx context.Context, c Config, database *ApplicationPool) (*App, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -182,35 +179,19 @@ func NewApp(ctx context.Context, c Config, pool *pgxpool.Pool) (*App, error) {
 		return nil, errors.Wrap(err, "init http client")
 	}
 
+	if database == nil || database.applicationPool == nil {
+		return nil, errors.New("application database is required")
+	}
+	pool := database.applicationPool
+	if err := pool.AcquireFunc(ctx, func(*pgxpool.Conn) error { return nil }); err != nil {
+		return nil, err
+	}
 	db := stdlib.OpenDBFromPool(pool)
 	defer func() {
 		if !ready {
 			_ = db.Close()
 		}
 	}()
-	permission.SudoContext(ctx, func(ctx context.Context) {
-		c.Logger.DebugContext(ctx, "checking switchover_state table")
-		// Should not be possible for the app to ever see `use_next_db` unless misconfigured.
-		//
-		// In switchover mode, the connector wrapper will check this and provide the app with
-		// a connection to the next DB instead, if this was set.
-		//
-		// This is a sanity check to ensure that the app is not accidentally using the previous DB
-		// after a switchover.
-		err = db.QueryRowContext(ctx, `select true from switchover_state where current_state = 'use_next_db'`).Scan(new(bool))
-		if errors.Is(err, sql.ErrNoRows) {
-			err = nil
-			return
-		}
-		if err != nil {
-			return
-		}
-
-		err = fmt.Errorf("refusing to connect to stale database (switchover_state table has use_next_db set)")
-	})
-	if err != nil {
-		return nil, err
-	}
 
 	if err := ctx.Err(); err != nil {
 		return nil, err

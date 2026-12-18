@@ -1098,12 +1098,6 @@ type AuthUserSession struct {
 	UserID                 uuid.NullUUID
 }
 
-type ChangeLog struct {
-	ID        int64
-	TableName string
-	RowID     string
-}
-
 type Config struct {
 	CreatedAt time.Time
 	Data      []byte
@@ -1554,12 +1548,6 @@ type PersonalKeyExpiryScan struct {
 	AfterExpiration time.Time
 	AfterKey        uuid.UUID
 	Singleton       bool
-}
-
-type PgStatActivity struct {
-	State           sql.NullString
-	XactStart       time.Time
-	ApplicationName sql.NullString
 }
 
 type ProductAuditEvent struct {

@@ -135,3 +135,6 @@ WHERE
 INSERT INTO outgoing_messages(id, message_type, channel_id, schedule_id)
     VALUES ($1, 'schedule_on_call_notification', $2, $3);
 
+
+-- name: Now :one
+SELECT now()::timestamptz;

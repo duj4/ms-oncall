@@ -13,7 +13,6 @@ import {
 } from '../directory/DirectorySettings'
 import AdminLimits from '../admin/AdminLimits'
 import AdminToolbox from '../admin/AdminToolbox'
-import AdminSwitchover from '../admin/switchover/AdminSwitchover'
 import AdminAPIKeys from '../admin/AdminAPIKeys'
 import AlertsList from '../alerts/AlertsList'
 import AlertDetailPage from '../alerts/pages/AlertDetailPage'
@@ -47,7 +46,6 @@ import UserSessionList from '../users/UserSessionList'
 import { useSessionInfo } from '../util/RequireConfig'
 import WizardRouter from '../wizard/WizardRouter'
 import LocalDev from '../localdev/LocalDev'
-import AdminSwitchoverGuide from '../admin/switchover/AdminSwitchoverGuide'
 import AdminMaint from '../admin/AdminMaint'
 import PolicyAlertsList from '../escalation-policies/PolicyAlertsList'
 
@@ -134,8 +132,6 @@ export const routes: Record<string, JSXElementConstructor<any>> = {
   '/admin/message-logs': AdminMessageLogsLayout,
   '/admin/alert-counts': AdminAlertCounts,
   '/admin/service-metrics': AdminServiceMetrics,
-  '/admin/switchover': AdminSwitchover,
-  '/admin/switchover/guide': AdminSwitchoverGuide,
   '/admin/api-keys': AdminAPIKeys,
 
   '/wizard': WizardRouter,

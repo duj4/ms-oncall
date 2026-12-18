@@ -28,7 +28,7 @@ func CheckValue(name, value string, known func(string) bool) error {
 		if value == "" || strings.IndexByte(value, 0) >= 0 {
 			return ErrInvalidInput
 		}
-	case "db-url", "db-url-next", "admin-db-url", "admin-id":
+	case "db-url", "admin-db-url", "admin-id":
 		// A positional migration command is not an address or an admin ID.
 		switch value {
 		case "down", "up", "migrate":
@@ -85,6 +85,9 @@ func (m *ExecutionMode) Set(value string) error {
 // Discard parser diagnostics, which may echo a supplied value. Help is
 // printed only on an explicit request.
 func ParseToolFlags(fs *flag.FlagSet, args []string) error {
+	if err := CheckDatabaseOptions(args); err != nil {
+		return err
+	}
 	known := func(option string) bool {
 		name := strings.TrimPrefix(strings.TrimPrefix(option, "-"), "-")
 		return name == "h" || name == "help" || fs.Lookup(name) != nil
