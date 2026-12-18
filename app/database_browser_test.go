@@ -22,10 +22,9 @@ func TestDatabaseRetirementBrowser(t *testing.T) {
 	defer cancel()
 	snapshot := func() string {
 		var state string
-		require.NoError(t, h.pool.QueryRow(ctx, `SELECT jsonb_build_array(
-    (SELECT jsonb_agg(s) FROM switchover_state s),
-    (SELECT jsonb_agg(l) FROM switchover_log l),
-    (SELECT count(*) FROM config))::text`).Scan(&state))
+		require.NoError(t, h.pool.QueryRow(ctx, `SELECT (SELECT md5(coalesce(jsonb_agg(c ORDER BY id)::text,'')) FROM config c)
+ WHERE to_regclass('public.switchover_state') IS NULL AND to_regclass('public.switchover_log') IS NULL
+ AND to_regtype('public.enum_switchover_state') IS NULL`).Scan(&state))
 		return state
 	}
 	before := snapshot()

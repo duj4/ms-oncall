@@ -81,8 +81,10 @@ func loadAppliedHistory(ctx context.Context, conn *pgx.Conn, history *canonicalH
 	if err := checkSchema(ctx, conn, appliedCount); err != nil {
 		return nil, err
 	}
-	if _, err := checkDatabase(ctx, conn.PgConn(), appliedCount); err != nil {
-		return nil, err
+	if appliedCount < 323 {
+		if err := checkRetirement(ctx, conn, appliedCount); err != nil {
+			return nil, err
+		}
 	}
 	return resolveCanonicalHistory(history, appliedCount), nil
 }

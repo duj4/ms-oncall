@@ -225,7 +225,7 @@ func TestHarnessPGProtectedConsumers(t *testing.T) {
 			return protocolValues(wire, 16, "f", "f", "t")
 		case strings.Contains(query, "enum_switchover_state"):
 			// The empty prefix has no historical database markers.
-			return admitWire(wire, query)
+			return protocolValues(wire, 16, "t")
 		case strings.Contains(query, "pg_catalog.pg_proc where pronamespace"):
 			return protocolValues(wire, 16, "t")
 		default:

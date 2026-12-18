@@ -169,7 +169,7 @@ func checkSeeds(t *testing.T, c *pgx.Conn, pos int) {
 	if pos >= 220 {
 		campaignCheck(t, c, "SELECT bool_and(state='{}'::jsonb) FROM engine_processing_versions")
 	}
-	if pos >= 150 {
+	if pos >= 150 && pos < 323 {
 		campaignCheck(t, c, "SELECT count(*)=1 AND bool_and(ok AND current_state='idle') FROM switchover_state")
 	}
 	if pos >= 186 {
@@ -221,7 +221,7 @@ func checkRowDelta(t *testing.T, c *pgx.Conn, pos int, before, after migratetest
 		"public.users":                       pos == 48 || pos == 49 || pos == 91 || pos == 92 || pos == 314 || pos == 321,
 		"public.user_contact_methods":        pos == 48 || pos == 98 || pos == 196 || pos == 233 || pos == 234 || pos == 250 || pos == 255 || pos == 288 || pos == 315 || pos == 316 || pos == 317 || pos == 321,
 		"public.user_notification_rules":     pos == 48,
-		"public.switchover_state":            pos == 150 || pos == 227,
+		"public.switchover_state":            pos == 150 || pos == 227 || pos == 323,
 		"public.config_limits":               pos == 186 || pos == 194 || pos == 253 || pos == 319,
 		"public.organizations":               pos == 276 || pos == 280,
 		"public.integration_key_expiry_scan": pos == 313, "public.personal_key_expiry_scan": pos == 315,
@@ -294,7 +294,10 @@ func checkGenerated(t *testing.T, c *pgx.Conn, pos int, prior map[string]string)
 	if pos < 227 {
 		return nil
 	}
-	defaults := 1
+	defaults := 0
+	if pos < 323 {
+		defaults++
+	}
 	if pos >= 316 {
 		defaults++
 	}
@@ -302,11 +305,15 @@ func checkGenerated(t *testing.T, c *pgx.Conn, pos int, prior map[string]string)
 		defaults += 2
 	}
 	campaignCheck(t, c, fmt.Sprintf(`SELECT count(*)=%d FROM pg_attribute a JOIN pg_attrdef d ON d.adrelid=a.attrelid AND d.adnum=a.attnum
- WHERE (a.attrelid,a.attname) IN (('switchover_state'::regclass,'db_id'),('user_contact_methods'::regclass,'directory_target_version'),
+ WHERE (a.attrelid,a.attname) IN ((to_regclass('switchover_state'),'db_id'),('user_contact_methods'::regclass,'directory_target_version'),
  ('user_contact_methods'::regclass,'contact_response_version'),('users'::regclass,'membership_response_version'))
  AND a.atttypid='uuid'::regtype AND a.attnotnull AND pg_get_expr(d.adbin,d.adrelid)='gen_random_uuid()'`, defaults))
-	q := `SELECT 'database' AS k,db_id AS v FROM switchover_state`
-	count := 1
+	q := `SELECT NULL::text AS k, NULL::uuid AS v WHERE false`
+	count := 0
+	if pos < 323 {
+		q = `SELECT 'database' AS k,db_id AS v FROM switchover_state`
+		count++
+	}
 	if pos >= 316 {
 		q += ` UNION ALL SELECT 'directory:'||id,directory_target_version FROM user_contact_methods`
 		count += 4
@@ -331,6 +338,10 @@ func checkGenerated(t *testing.T, c *pgx.Conn, pos int, prior map[string]string)
 	require.NoError(t, rows.Err())
 	require.Len(t, values, count)
 	for k, v := range prior {
+		if k == "database" && pos >= 323 {
+			require.NotContains(t, values, k)
+			continue
+		}
 		require.Equal(t, v, values[k], k)
 	}
 	return values
@@ -347,10 +358,10 @@ func campaignClock(t *testing.T, c *pgx.Conn) time.Time {
 // versions are bound to their keys locally by checkGenerated.
 func tailBusiness(t *testing.T, c *pgx.Conn) migratetest.State {
 	t.Helper()
-	checkPeople(t, c, 322)
-	checkSeeds(t, c, 322)
-	checkRelations(t, c, 322)
-	checkGenerated(t, c, 322, nil)
+	checkPeople(t, c, 323)
+	checkSeeds(t, c, 323)
+	checkRelations(t, c, 323)
+	checkGenerated(t, c, 323, nil)
 	return migratetest.State{
 		"users": campaignRows(t, c, `SELECT id,name,bio,email,avatar_url,role::text,alert_status_log_contact_method_id,personal_key_authority_version FROM users`),
 		"contacts": campaignRows(t, c, `SELECT id,user_id,name,type::text,value,disabled,enable_status_updates,pending,private,dest,metadata,last_test_verify_at,
@@ -371,7 +382,7 @@ func seedCurrent(t *testing.T, c *pgx.Conn) {
 
 func checkOwnership(t *testing.T, c *pgx.Conn) {
 	t.Helper()
-	versions := checkGenerated(t, c, 322, nil)
+	versions := checkGenerated(t, c, 323, nil)
 	before := migratetest.Capture(t, t.Context(), c)
 	_, err := c.Exec(t.Context(), `UPDATE users SET alert_status_log_contact_method_id='00000000-0000-4000-8000-000000000013' WHERE name='Alpha'`)
 	var pg *pgconn.PgError
@@ -390,7 +401,7 @@ func checkOwnership(t *testing.T, c *pgx.Conn) {
 	const member = "member:00000000-0000-4000-8000-000000000001"
 	original := versions[member]
 	delete(versions, member)
-	updated := checkGenerated(t, c, 322, versions)
+	updated := checkGenerated(t, c, 323, versions)
 	require.NotEmpty(t, updated[member])
 	require.NotEqual(t, original, updated[member])
 	// The assignment also advances personal key authority exactly once.

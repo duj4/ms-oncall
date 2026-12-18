@@ -87,7 +87,7 @@ detection before commit. Operators must maintain isolation.
 | A nontransactional statement or explicit transaction committed without its record | Quarantine even if the SQL has an existence guard. Preserve partial objects and data. Obtain separate approval for a reviewed forward repair or recovery from a verified backup. |
 | Commit outcome unknown or inspection failed | Keep the fence. Establish the actual outcome independently. Never use a retry to discover it. |
 | Complete commit with a lost response | Verify the full step, both applicable ledgers and absence of unintended later work. After approval, validate the same target as a no-op or advance from the verified prefix. |
-| Main and an optional next database differ | Freeze both and prevent cutover. Verify each independently. Keep a completed Main intact. Allow startup only after both are cleared for their respective forward paths. |
+| Evidence of a previous cutover or replication | Preserve all copies. Stop applications and migration callers. Have the operator and database administrator establish the authoritative database before considering recovery. |
 | Fresh, explicitly disposable test database | Preserve evidence and confirm ownership, scope and absence of unique data before separately authorized reprovisioning. |
 | Unique business data or uncertain ownership | Preserve all copies. Require a recovery plan, tested backup and explicit approval. Validate any restoration in isolation before authorizing a return to service. |
 
@@ -108,6 +108,31 @@ At the tail require successful migration verification and application
 readiness checks on each configured database. Check representative reads,
 authorization boundaries and controlled writes before restoring traffic,
 workers and restart policies. Retain the before and after evidence.
+
+## Position 323 — retire application-managed database switchover
+
+The deployment has one authoritative database. Stop older binaries and fence
+writes and DDL for the entire upgrade. A nonempty switchover log, even a
+greeting, is outside automatic upgrade support. Preserve it for investigation.
+Never truncate the log or reset state to make an upgrade proceed.
+
+Before starting, have the database administrator confirm there are no
+external consumers or custom dependencies on the retired objects, including
+their indexes and types. Catalog checks and searches for literal names in
+stored functions cannot establish the absence of dynamic SQL, indirect
+references by numeric identifier or dependencies outside this database.
+
+State first appears at 150. The log and database identifier first appear at
+227. Before advancing, require the expected objects, a single idle row and
+no recorded activity. Under exclusive table locks, recheck before dropping
+only the two tables and their enum with RESTRICT. Both ledger writes and
+the drops commit together. The release uses no switchover markers on pool
+checkout, connection establishment or reconnect.
+
+The source records the formal Core base and the approved retirement
+baseline. Separate subsequent authorization for forward removal of unused
+objects is bound by digest in the adaptation evidence. The earlier baseline
+alone did not direct their removal.
 
 ## Canonical entries
 

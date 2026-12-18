@@ -164,15 +164,12 @@ Available Flags:
 		sqldrv.SetConfigRetries(poolCfg)
 		calllimiter.SetConfigQueryLimiterSupport(poolCfg)
 
-		pool, err := NewApplicationPool(earlyShutdownCtx, poolCfg)
+		pool, err := pgxpool.NewWithConfig(earlyShutdownCtx, poolCfg)
 		if err != nil {
 			return errors.Wrap(err, "connect to postgres")
 		}
 
 		defer pool.Close()
-		if err = pool.Ping(earlyShutdownCtx); err != nil {
-			return errors.Wrap(err, "ping db")
-		}
 
 		app, err := NewApp(earlyShutdownCtx, cfg, pool)
 		if err != nil {
@@ -307,7 +304,7 @@ Migration: %s (#%d)
 			}
 			var cfg config.Config
 			loadConfigDB := func() error {
-				conn, err := openManagementDB(cf.DBURL)
+				conn, err := openManagementDB(cmd.Context(), cf.DBURL)
 				if err != nil {
 					return fmt.Errorf("open db: %w", err)
 				}
@@ -474,7 +471,7 @@ Migration: %s (#%d)
 				return validation.NewFieldError("data-encryption-key", "Must not be empty, or set --allow-empty-data-encryption-key")
 			}
 
-			db, err := openManagementDB(c.DBURL)
+			db, err := openManagementDB(cmd.Context(), c.DBURL)
 			if err != nil {
 				return errors.Wrap(err, "connect to postgres")
 			}
@@ -603,7 +600,7 @@ Migration: %s (#%d)
 			if err != nil {
 				return err
 			}
-			db, err := openManagementDB(c.DBURL)
+			db, err := openManagementDB(cmd.Context(), c.DBURL)
 			if err != nil {
 				return errors.Wrap(err, "connect to postgres")
 			}

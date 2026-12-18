@@ -282,7 +282,7 @@ ELSE (a.atttypid='uuid'::regtype AND NOT a.attnotnull AND NOT a.atthasdef AND
         AND k.confkey=ARRAY[(SELECT attnum FROM pg_catalog.pg_attribute WHERE attrelid=k.confrelid AND attname='id')]
     END) IS NOT TRUE END`
 
-// None of these versions change through 322. Check only their known
+// None of these versions change through 323. Check only their known
 // lifetimes, leaving runtime state alone. 319 removes two rows but keeps
 // the corresponding enum labels. Extend the ranges on future version bumps.
 const moduleVersions = `
@@ -291,4 +291,4 @@ FROM (VALUES (172,'cleanup'),(230,'compat'),(258,'signals')) AS expected(pos,lab
 LEFT JOIN public.engine_processing_versions v ON v.type_id::text=label
 GROUP BY pos,label
 HAVING CASE WHEN $1::int < pos OR ($1>=319 AND pos<>172) THEN count(v.type_id)<>0
-ELSE count(v.type_id)<>1 OR ($1<=322 AND min(v.version) IS DISTINCT FROM 1) END LIMIT 1`
+ELSE count(v.type_id)<>1 OR min(v.version) IS DISTINCT FROM 1 END LIMIT 1`

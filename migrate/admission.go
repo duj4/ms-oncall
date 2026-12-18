@@ -52,6 +52,8 @@ SELECT CASE WHEN $1::integer=1 THEN
             AND attname='role' AND atttypid='text'::regtype AND NOT atthasdef AND NOT attisdropped)
     AND to_regclass('public.users') IS NULL
 ELSE to_regclass('public.users') IS NOT NULL AND to_regclass('public.goalert_user') IS NULL END
+AND ($1<323 OR (to_regclass('public.switchover_state') IS NULL
+    AND to_regclass('public.switchover_log') IS NULL AND to_regtype('public.enum_switchover_state') IS NULL))
 AND (to_regclass('public.auth_subject_delete_audit_events') IS NOT NULL) = ($1>=303)
 AND (to_regprocedure('public.auth_subject_delete_event_valid(jsonb)') IS NOT NULL) = ($1>=303)
 AND (to_regprocedure('public.auth_subject_delete_append_only()') IS NOT NULL) = ($1>=303)

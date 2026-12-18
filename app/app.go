@@ -153,7 +153,7 @@ type App struct {
 }
 
 // NewApp constructs a new App and binds the listening socket.
-func NewApp(ctx context.Context, c Config, database *ApplicationPool) (*App, error) {
+func NewApp(ctx context.Context, c Config, pool *pgxpool.Pool) (*App, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -179,12 +179,11 @@ func NewApp(ctx context.Context, c Config, database *ApplicationPool) (*App, err
 		return nil, errors.Wrap(err, "init http client")
 	}
 
-	if database == nil || database.applicationPool == nil {
+	if pool == nil {
 		return nil, errors.New("application database is required")
 	}
-	pool := database.applicationPool
-	if err := pool.AcquireFunc(ctx, func(*pgxpool.Conn) error { return nil }); err != nil {
-		return nil, err
+	if err := pool.Ping(ctx); err != nil {
+		return nil, errors.Wrap(err, "ping db")
 	}
 	db := stdlib.OpenDBFromPool(pool)
 	defer func() {

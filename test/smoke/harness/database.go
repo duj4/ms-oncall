@@ -7,7 +7,6 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/jackc/pgx/v5/stdlib"
-	"github.com/target/goalert/app"
 	"github.com/target/goalert/devtools/pgmocktime"
 	"github.com/target/goalert/devtools/pgtest"
 	"github.com/target/goalert/migrate"
@@ -116,7 +115,7 @@ func openDatabase(raw, database string) (*sql.DB, error) {
 
 // LifecyclePool creates a separate application pool in this fixture. Tests
 // exercising an expired shutdown own it through ShutdownDone and Run exit.
-func (h *Harness) LifecyclePool(tracer pgx.QueryTracer) *app.ApplicationPool {
+func (h *Harness) LifecyclePool(tracer pgx.QueryTracer) *pgxpool.Pool {
 	h.t.Helper()
 	cfg, err := h.poolConfig()
 	requireDBNoError(h.t, err, "load lifecycle connection policy")
@@ -126,7 +125,7 @@ func (h *Harness) LifecyclePool(tracer pgx.QueryTracer) *app.ApplicationPool {
 	cfg.ConnConfig.Tracer = tracer
 	cfg.ConnConfig.ConnectTimeout = testConnectBudget
 	cfg.MaxConns = 5
-	pool, err := app.NewApplicationPool(h.workContext(), cfg)
+	pool, err := pgxpool.NewWithConfig(h.workContext(), cfg)
 	requireDBNoError(h.t, err, "open lifecycle pool")
 	return pool
 }

@@ -29,7 +29,7 @@ func getSetConfig(ctx context.Context, setCfg bool, data []byte) error {
 	if err != nil {
 		return err
 	}
-	db, err := openManagementDB(c.DBURL)
+	db, err := openManagementDB(ctx, c.DBURL)
 	if err != nil {
 		return errors.Wrap(err, "connect to postgres")
 	}

@@ -16,7 +16,6 @@ import (
 
 	"github.com/jackc/pgx/v5/pgproto3"
 	"github.com/jackc/pgx/v5/pgxpool"
-	"github.com/target/goalert/app"
 	"github.com/target/goalert/devtools/mocktwilio"
 )
 
@@ -192,7 +191,7 @@ func probeMultipleStalls(t *testing.T, h *Harness) {
 
 // The connection is borrowed from a real pgxpool. A local in-memory startup
 // handshake gives the pool a connection without accessing a database.
-func borrowedPoolFixture(t *testing.T) (*app.ApplicationPool, func()) {
+func borrowedPoolFixture(t *testing.T) (*pgxpool.Pool, func()) {
 	t.Helper()
 	cfg, err := pgxpool.ParseConfig("postgres://synthetic@127.0.0.1/fixture?sslmode=disable")
 	if err != nil {
@@ -210,22 +209,15 @@ func borrowedPoolFixture(t *testing.T) (*app.ApplicationPool, func()) {
 			}
 			wire.Send(&pgproto3.AuthenticationOk{})
 			wire.Send(&pgproto3.ReadyForQuery{TxStatus: 'I'})
-			if wire.Flush() != nil {
-				return
-			}
-			for {
-				msg, err := wire.Receive()
-				parse, ok := msg.(*pgproto3.Parse)
-				if err != nil || !ok || !receiveParams(wire) || !admitWire(wire, parse.Query) {
-					return
-				}
+			if err := wire.Flush(); err == nil {
+				_, _ = wire.Receive()
 			}
 		}()
 		return client, nil
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()
-	pool, err := app.NewApplicationPool(ctx, cfg)
+	pool, err := pgxpool.NewWithConfig(ctx, cfg)
 	if err != nil {
 		t.Fatal("create in-memory pool fixture")
 	}

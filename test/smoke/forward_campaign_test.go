@@ -109,7 +109,7 @@ func campaignCatalog(t *testing.T) []expectedMigration {
 		}
 	}
 	names := migrate.Names()
-	require.Len(t, catalog, 322)
+	require.Len(t, catalog, 323)
 	require.Len(t, names, len(catalog))
 	for i, m := range catalog {
 		require.Equal(t, m.name, names[i])
@@ -306,7 +306,7 @@ func TestFullMigrationCampaign(t *testing.T) {
 	tailBusiness(t, c).RequireEqual(t, upgrade.upgradeContacts(t, ""))
 	checkOwnership(t, c)
 	checkOwnership(t, freshConn)
-	t.Attr("pgtest.checked", "tail=322 fresh=322 repeat=0 prefix=315 schema=equal business=equal")
+	t.Attr("pgtest.checked", "tail=323 fresh=323 repeat=0 prefix=315 schema=equal business=equal")
 }
 
 func checkBusinessPrefix(t *testing.T, c *pgx.Conn, pos int) {

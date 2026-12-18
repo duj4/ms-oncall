@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
 	sloglogrus "github.com/samber/slog-logrus/v2"
 	"github.com/sirupsen/logrus"
 	"github.com/stretchr/testify/require"
@@ -28,7 +29,7 @@ import (
 
 type requestOwner struct {
 	*app.App
-	pool           *app.ApplicationPool
+	pool           *pgxpool.Pool
 	run            chan error
 	writer         *io.PipeWriter
 	drained        chan error

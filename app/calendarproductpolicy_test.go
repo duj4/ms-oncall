@@ -15,6 +15,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/stretchr/testify/require"
 	"github.com/target/goalert/auth"
 	"github.com/target/goalert/auth/authtoken"
@@ -34,7 +35,7 @@ type calendarPolicyRuntime struct {
 	t         *testing.T
 	app       *App
 	cfg       Config
-	pool      *ApplicationPool
+	pool      *pgxpool.Pool
 	database  *pgtest.Database
 	done      chan error
 	users     [2]string
@@ -57,9 +58,7 @@ func newCalendarPolicyRuntime(t *testing.T) *calendarPolicyRuntime {
 	logger.SetOutput(io.Discard)
 	_, err := migrate.Connector(database.Connect).Up(log.WithLogger(ctx, logger), "")
 	require.NoError(t, err)
-	poolCfg, err := database.PoolConfig()
-	require.NoError(t, err)
-	h.pool, err = NewApplicationPool(ctx, poolCfg)
+	h.pool, err = database.OpenPool(ctx)
 	require.NoError(t, err)
 	for i := range h.users {
 		org := uuid.NewString()
