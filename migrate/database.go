@@ -43,7 +43,8 @@ SELECT current_schema()='public' AND current_setting('session_replication_role')
    OR relrowsecurity OR relforcerowsecurity OR relhassubclass OR relispartition OR relhasrules
    OR relacl IS NOT NULL OR relreplident<>'d')
  AND NOT EXISTS (SELECT FROM pg_catalog.pg_inherits WHERE inhrelid IN (state,log))
- AND NOT EXISTS (SELECT FROM types WHERE typacl IS NOT NULL)
+ AND NOT EXISTS (SELECT FROM types t LEFT JOIN pg_catalog.pg_type a ON a.oid=t.typarray
+   WHERE t.typacl IS NOT NULL OR a.typname IS DISTINCT FROM '_'||t.typname)
  AND NOT EXISTS (SELECT FROM columns WHERE attisdropped OR NOT attnotnull OR attacl IS NOT NULL
    OR attidentity<>'' OR attgenerated<>'' OR attnum>3 OR atttypmod<>-1
    OR attname IS DISTINCT FROM (CASE WHEN attrelid=state THEN ARRAY['ok','current_state','db_id']
@@ -57,28 +58,22 @@ SELECT current_schema()='public' AND current_setting('session_replication_role')
    (SELECT array_agg(enumlabel::text ORDER BY enumsortorder) FROM pg_catalog.pg_enum
      WHERE enumtypid=typ) = ARRAY['idle','in_progress','use_next_db']
    AND EXISTS (SELECT FROM pg_catalog.pg_constraint WHERE conrelid=state AND contype='c'
-     AND conname='switchover_state_ok_check' AND convalidated AND pg_get_expr(conbin,conrelid)='ok')))
+     AND conname='switchover_state_ok_check' AND NOT connoinherit AND pg_get_expr(conbin,conrelid)='ok')))
  AND (SELECT count(*) FROM pg_catalog.pg_constraint WHERE conrelid IN (state,log))
    = CASE WHEN pos<150 THEN 0 WHEN pos<227 THEN 2 ELSE 3 END
+ AND NOT EXISTS (SELECT FROM pg_catalog.pg_constraint WHERE conrelid IN (state,log)
+   AND (NOT convalidated OR NOT conislocal OR coninhcount<>0 OR conparentid<>0 OR condeferrable OR condeferred
+     OR conkey IS DISTINCT FROM ARRAY[1]::smallint[] OR (contype='p' AND NOT connoinherit)))
  AND NOT EXISTS (SELECT FROM tables t WHERE
    (SELECT count(*) FROM pg_catalog.pg_index WHERE indrelid=t.oid)<>1 OR NOT EXISTS (
     SELECT FROM pg_catalog.pg_index i JOIN pg_catalog.pg_constraint k ON k.conindid=i.indexrelid
     WHERE i.indrelid=t.oid AND i.indisprimary AND i.indisvalid AND i.indimmediate
      AND i.indisready AND i.indislive AND i.indkey::text='1' AND k.conrelid=t.oid
-     AND k.contype='p' AND k.conname=t.relname||'_pkey'))
+     AND i.indoption[0]=0 AND NOT i.indnullsnotdistinct AND k.contype='p' AND k.conname=t.relname||'_pkey'))
  AND NOT EXISTS (SELECT FROM pg_catalog.pg_trigger t JOIN pg_catalog.pg_class c ON c.oid=t.tgrelid
    WHERE c.relnamespace='public'::regnamespace AND (t.tgrelid IN (state,log)
      OR (NOT t.tgisinternal AND (t.tgenabled NOT IN ('O','A') OR starts_with(t.tgname,'zz_99_change_log_')))))
  AND to_regprocedure('public.fn_process_change_log()') IS NULL
- -- String bodies need not create pg_depend entries. Include derived names
- -- such as the primary key indexes and array types. The historical process_change
- -- function is checked separately against its exact body.
- AND NOT EXISTS (SELECT FROM pg_catalog.pg_proc p
-   WHERE p.pronamespace NOT IN ('pg_catalog'::regnamespace,'information_schema'::regnamespace)
-     AND (p.prosrc ~* 'switchover_(state|log)' OR EXISTS (
-       SELECT FROM pg_catalog.pg_class c WHERE c.oid IN (SELECT reltoastrelid FROM tables)
-         AND strpos(lower(p.prosrc),c.relname)>0))
-     AND NOT (pos BETWEEN 152 AND 180 AND p.oid=to_regprocedure('public.process_change()')))
  AND NOT EXISTS (SELECT FROM pg_catalog.pg_depend d WHERE d.deptype='e' AND
    ((d.classid='pg_class'::regclass AND d.objid IN (state,log))
     OR (d.classid='pg_type'::regclass AND d.objid=typ)))
@@ -105,6 +100,10 @@ SELECT current_schema()='public' AND current_setting('session_replication_role')
    WHERE d.refclassid='pg_type'::regclass AND d.refobjid IN (SELECT oid FROM types UNION SELECT typarray FROM types)
    AND NOT ((d.classid='pg_type'::regclass AND d.deptype='i' AND d.objid IN (SELECT typarray FROM types))
      OR (d.classid='pg_class'::regclass AND d.objid=state AND d.objsubid=2 AND d.refobjid=typ)))
+ -- Before the first table exists keep the guard against preinstalled
+ -- routines that mention future objects.
+ AND (pos>=150 OR NOT EXISTS (SELECT FROM pg_catalog.pg_proc
+   WHERE oid>=16384 AND prosrc ~* '\m_?(enum_)?switchover_(state|log)(_pkey)?\M'))
 FROM objects`
 
 func checkRetirement(ctx context.Context, conn *pgx.Conn, pos int) error {
@@ -117,6 +116,9 @@ func checkRetirement(ctx context.Context, conn *pgx.Conn, pos int) error {
 	}
 	if pos < 150 {
 		return nil
+	}
+	if err := checkRetirementExpressions(ctx, conn, pos); err != nil {
+		return err
 	}
 	query := `SELECT count(*)=1 AND bool_and(ok AND current_state='idle'`
 	if pos >= 227 {
