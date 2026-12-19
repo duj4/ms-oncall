@@ -3,7 +3,6 @@ package app
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -70,11 +69,8 @@ func registerMigrationFlags(root, sub *cobra.Command) {
 			}
 		})
 	}
-	// Do not include pflag's raw input in migration errors.
+	// Never include raw flag values in diagnostics, including management commands.
 	root.SetFlagErrorFunc(func(cmd *cobra.Command, err error) error {
-		if cmd != root && cmd != sub && !errors.Is(err, migratecli.ErrInvalidInput) {
-			return err
-		}
 		return migratecli.ErrInvalidInput
 	})
 }
@@ -119,6 +115,16 @@ func migrationFile(input *migratecli.Input, path string) error {
 	values, err := decode(data)
 	if err != nil {
 		return migratecli.ErrInvalidInput
+	}
+	for key := range values {
+		name, _, _ := strings.Cut(strings.ToLower(key), ".")
+		switch name {
+		case "db-url-next", "db_url_next", "goalert_db_url_next":
+			return migratecli.ErrSecondaryDatabase
+		}
+	}
+	if input == nil {
+		return nil
 	}
 	if format == "json" {
 		var fields struct {
@@ -215,35 +221,20 @@ func migrationTarget(cfg *viper.Viper, cmd *cobra.Command, args []string, automa
 	return target, err
 }
 
-func migrateStartup(ctx context.Context, apiOnly bool, main, next migrate.Connector) error {
-	advance := func(db migrate.Connector) error {
-		if apiOnly {
-			if err := db.VerifyAll(ctx); err != nil {
-				return fmt.Errorf("verify migrations: %w", err)
-			}
-			return nil
-		}
-		start := time.Now()
-		n, err := db.ApplyAll(ctx)
-		if err != nil {
-			return fmt.Errorf("apply migrations: %w", err)
-		}
-		if n > 0 {
-			log.Logf(ctx, "Applied %d migrations in %s.", n, time.Since(start))
+func migrateStartup(ctx context.Context, apiOnly bool, db migrate.Connector) error {
+	if apiOnly {
+		if err := db.VerifyAll(ctx); err != nil {
+			return fmt.Errorf("verify migrations: %w", err)
 		}
 		return nil
 	}
-	if err := advance(main); err != nil {
-		return err
+	start := time.Now()
+	n, err := db.ApplyAll(ctx)
+	if err != nil {
+		return fmt.Errorf("apply migrations: %w", err)
 	}
-	if next == nil {
-		return nil
-	}
-	if err := main.VerifyIsLatest(ctx); err != nil {
-		return fmt.Errorf("verify db: %w", err)
-	}
-	if err := advance(next); err != nil {
-		return fmt.Errorf("nextdb: %w", err)
+	if n > 0 {
+		log.Logf(ctx, "Applied %d migrations in %s.", n, time.Since(start))
 	}
 	return nil
 }

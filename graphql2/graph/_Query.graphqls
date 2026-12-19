@@ -177,6 +177,4 @@ type Query {
   userContactMethod(id: ID!): UserContactMethod
 
   linkAccountInfo(token: ID!): LinkAccountInfo
-
-  swoStatus: SWOStatus!
 }

@@ -2,7 +2,6 @@ package app
 
 import (
 	"context"
-	"database/sql"
 	stderrors "errors"
 	"fmt"
 	"io"
@@ -29,10 +28,10 @@ import (
 	"github.com/target/goalert/expflag"
 	"github.com/target/goalert/keyring"
 	"github.com/target/goalert/migrate"
+	"github.com/target/goalert/migrate/migratecli"
 	"github.com/target/goalert/permission"
 	"github.com/target/goalert/remotemonitor"
 	"github.com/target/goalert/smtpsrv"
-	"github.com/target/goalert/swo"
 	"github.com/target/goalert/user"
 	"github.com/target/goalert/util"
 	"github.com/target/goalert/util/calllimiter"
@@ -68,6 +67,15 @@ func isCfgNotFound(err error) bool {
 var RootCmd = &cobra.Command{
 	Use:   "goalert",
 	Short: "Alerting platform.",
+	PersistentPreRunE: func(cmd *cobra.Command, args []string) error {
+		if err := migratecli.CheckDatabaseOptions(args); err != nil {
+			return err
+		}
+		if err := viper.ReadInConfig(); err != nil && !isCfgNotFound(err) {
+			return migratecli.ErrInvalidInput
+		}
+		return checkDatabaseConfig(viper.GetViper())
+	},
 	RunE: func(cmd *cobra.Command, args []string) error {
 		l := log.FromContext(cmd.Context())
 
@@ -137,55 +145,31 @@ Available Flags:
 		})
 
 		cfg.Logger.DebugContext(earlyShutdownCtx, "validating database migrations")
-		var next migrate.Connector
-		if cfg.DBURLNext != "" {
-			next = migrate.ConnectURL(cfg.DBURLNext)
-		}
-		err = migrateStartup(log.WithLogger(earlyShutdownCtx, cfg.LegacyLogger), cfg.APIOnly, migrate.ConnectURL(cfg.DBURL), next)
+		err = migrateStartup(log.WithLogger(earlyShutdownCtx, cfg.LegacyLogger), cfg.APIOnly, migrate.ConnectURL(cfg.DBURL))
 		if err != nil {
 			return err
 		}
 		cfg.Logger.DebugContext(earlyShutdownCtx, "connecting to database")
-		var pool *pgxpool.Pool
-		if cfg.DBURLNext != "" {
-			mgr, err := swo.NewManager(swo.Config{
-				OldDBURL: cfg.DBURL,
-				NewDBURL: cfg.DBURLNext,
-				CanExec:  !cfg.APIOnly,
-				Logger:   cfg.LegacyLogger,
-				MaxOpen:  cfg.DBMaxOpen,
-				MaxIdle:  cfg.DBMaxIdle,
-			})
-			if err != nil {
-				return errors.Wrap(err, "init switchover handler")
-			}
-			pool = mgr.Pool()
-			cfg.SWO = mgr
-		} else {
-			appURL, err := sqldrv.AppURL(cfg.DBURL, fmt.Sprintf("GoAlert %s", version.GitVersion()))
-			if err != nil {
-				return errors.Wrap(err, "connect to postgres")
-			}
+		appURL, err := sqldrv.AppURL(cfg.DBURL, fmt.Sprintf("GoAlert %s", version.GitVersion()))
+		if err != nil {
+			return errors.Wrap(err, "connect to postgres")
+		}
 
-			poolCfg, err := pgxpool.ParseConfig(appURL)
-			if err != nil {
-				return errors.Wrap(err, "parse db URL")
-			}
-			poolCfg.MaxConns = int32(cfg.DBMaxOpen)
-			poolCfg.MinConns = int32(cfg.DBMaxIdle)
-			sqldrv.SetConfigRetries(poolCfg)
-			calllimiter.SetConfigQueryLimiterSupport(poolCfg)
+		poolCfg, err := pgxpool.ParseConfig(appURL)
+		if err != nil {
+			return errors.Wrap(err, "parse db URL")
+		}
+		poolCfg.MaxConns = int32(cfg.DBMaxOpen)
+		poolCfg.MinConns = int32(cfg.DBMaxIdle)
+		sqldrv.SetConfigRetries(poolCfg)
+		calllimiter.SetConfigQueryLimiterSupport(poolCfg)
 
-			pool, err = pgxpool.NewWithConfig(context.Background(), poolCfg)
-			if err != nil {
-				return errors.Wrap(err, "connect to postgres")
-			}
+		pool, err := pgxpool.NewWithConfig(earlyShutdownCtx, poolCfg)
+		if err != nil {
+			return errors.Wrap(err, "connect to postgres")
 		}
 
 		defer pool.Close()
-		if err = pool.Ping(earlyShutdownCtx); err != nil {
-			return errors.Wrap(err, "ping db")
-		}
 
 		app, err := NewApp(earlyShutdownCtx, cfg, pool)
 		if err != nil {
@@ -320,7 +304,7 @@ Migration: %s (#%d)
 			}
 			var cfg config.Config
 			loadConfigDB := func() error {
-				conn, err := sql.Open("pgx", cf.DBURL)
+				conn, err := openManagementDB(cmd.Context(), cf.DBURL)
 				if err != nil {
 					return fmt.Errorf("open db: %w", err)
 				}
@@ -474,7 +458,7 @@ Migration: %s (#%d)
 			err := viper.ReadInConfig()
 			// ignore file not found error
 			if err != nil && !isCfgNotFound(err) {
-				return errors.Wrap(err, "read config")
+				return migratecli.ErrInvalidInput
 			}
 
 			ctx := cmd.Context()
@@ -484,11 +468,10 @@ Migration: %s (#%d)
 			}
 
 			if viper.GetString("data-encryption-key") == "" && !viper.GetBool("allow-empty-data-encryption-key") {
-				fmt.Println("what", c.EncryptionKeys)
 				return validation.NewFieldError("data-encryption-key", "Must not be empty, or set --allow-empty-data-encryption-key")
 			}
 
-			db, err := sql.Open("pgx", c.DBURL)
+			db, err := openManagementDB(cmd.Context(), c.DBURL)
 			if err != nil {
 				return errors.Wrap(err, "connect to postgres")
 			}
@@ -610,14 +593,14 @@ Migration: %s (#%d)
 			err := viper.ReadInConfig()
 			// ignore file not found error
 			if err != nil && !isCfgNotFound(err) {
-				return errors.Wrap(err, "read config")
+				return migratecli.ErrInvalidInput
 			}
 
 			c, err := getConfig(cmd.Context())
 			if err != nil {
 				return err
 			}
-			db, err := sql.Open("pgx", c.DBURL)
+			db, err := openManagementDB(cmd.Context(), c.DBURL)
 			if err != nil {
 				return errors.Wrap(err, "connect to postgres")
 			}
@@ -692,8 +675,25 @@ Migration: %s (#%d)
 	}
 )
 
+func checkDatabaseConfig(cfg *viper.Viper) error {
+	for _, key := range []string{"db-url-next", "db_url_next", "goalert_db_url_next"} {
+		if cfg.IsSet(key) || cfg.InConfig(key) {
+			return migratecli.ErrSecondaryDatabase
+		}
+	}
+	if path := cfg.ConfigFileUsed(); path != "" {
+		// Check the decoded input too. Viper can hide explicit nulls and
+		// overridden keys. Only migration commands interpret migration intents.
+		return migrationFile(nil, path)
+	}
+	return nil
+}
+
 // getConfig will load the current configuration from viper
 func getConfig(ctx context.Context) (Config, error) {
+	if err := checkDatabaseConfig(viper.GetViper()); err != nil {
+		return Config{}, err
+	}
 	// GetInt silently converts malformed configuration values to zero.
 	n, err := strconv.ParseInt(strings.TrimSpace(viper.GetString("smtp-max-recipients")), 0, 0)
 	if err != nil {
@@ -745,8 +745,7 @@ func getConfig(ctx context.Context) (Config, error) {
 
 		TwilioBaseURL: viper.GetString("twilio-base-url"),
 
-		DBURL:     viper.GetString("db-url"),
-		DBURLNext: viper.GetString("db-url-next"),
+		DBURL: viper.GetString("db-url"),
 
 		StatusAddr: viper.GetString("status-addr"),
 
@@ -898,7 +897,6 @@ func init() {
 	RootCmd.Flags().String("region-name", def.RegionName, "Name of region for message processing (case sensitive). Only one instance per-region-name will process outgoing messages.")
 
 	RootCmd.PersistentFlags().String("db-url", def.DBURL, "Connection string for Postgres.")
-	RootCmd.PersistentFlags().String("db-url-next", def.DBURLNext, "Connection string for the *next* Postgres server (enables DB switchover mode).")
 
 	RootCmd.Flags().String("jaeger-endpoint", "", "Jaeger HTTP Thrift endpoint")
 	RootCmd.Flags().String("jaeger-agent-endpoint", "", "Instructs Jaeger exporter to send spans to jaeger-agent at this address.")
@@ -923,7 +921,7 @@ func init() {
 	_ = RootCmd.Flags().MarkDeprecated("kubernetes-cooldown", "Use lifecycle hooks (preStop) instead.")
 	RootCmd.Flags().String("status-addr", def.StatusAddr, "Open a port to emit status updates. Connections are closed when the server shuts down. Can be used to keep containers running until GoAlert has exited.")
 
-	RootCmd.PersistentFlags().String("data-encryption-key", "", "Used to generate an encryption key for sensitive data like signing keys. Can be any length. Only use this when performing a switchover.")
+	RootCmd.PersistentFlags().String("data-encryption-key", "", "Used to generate an encryption key for sensitive data like signing keys. Can be any length. Use the same key on every instance.")
 	RootCmd.PersistentFlags().String("data-encryption-key-old", "", "Fallback key. Used for decrypting existing data only. Only necessary when changing --data-encryption-key.")
 	RootCmd.PersistentFlags().Bool("stack-traces", false, "Enables stack traces with all error logs.")
 

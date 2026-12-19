@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"errors"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -132,6 +133,49 @@ func (in Input) checkExportDir(data []byte, values map[string]string) error {
 	return CheckValue("export-dir", in.ResolvedExportDir, func(string) bool { return false })
 }
 
+// CheckDatabaseOptions checks each word before a parser can consume a
+// removed flag as another option's value. Never echo configuration data.
+func CheckDatabaseOptions(args []string) error {
+	for _, arg := range args {
+		name, _, _ := strings.Cut(arg, "=")
+		if name == "--db-url-next" || name == "-db-url-next" {
+			return ErrSecondaryDatabase
+		}
+	}
+	_, _, err := readEnvironment()
+	return err
+}
+
+var ErrSecondaryDatabase = errors.New("secondary database configuration is no longer supported")
+
+func readEnvironment() ([]byte, map[string]string, error) {
+	keys := []string{"GOALERT_DB_URL_NEXT", "DB_URL_NEXT", "SWO_DB_URL_NEXT", "SWO_DB_URL_MAIN", "SWO_DB_NEXT", "SWO_DB_MAIN"}
+	for _, key := range keys {
+		if _, ok := os.LookupEnv(key); ok {
+			return nil, nil, ErrSecondaryDatabase
+		}
+	}
+	data, err := os.ReadFile(".env")
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return nil, nil, ErrInvalidInput
+	}
+	values, err := godotenv.UnmarshalBytes(data)
+	if err != nil {
+		return nil, nil, ErrInvalidInput
+	}
+	for key := range values {
+		if key == "" {
+			return nil, nil, ErrInvalidInput
+		}
+		for _, part := range strings.Fields(key) {
+			if slices.Contains(keys, part) || strings.EqualFold(part, "db-url-next") {
+				return nil, nil, ErrSecondaryDatabase
+			}
+		}
+	}
+	return data, values, nil
+}
+
 // Target reads the same working-directory file as the application, even
 // when an inherited variable would mask that file's value during autoload.
 func (in Input) Target() (string, error) {
@@ -139,21 +183,14 @@ func (in Input) Target() (string, error) {
 		return "", ErrInvalidInput
 	}
 	env, fromEnv := os.LookupEnv("GOALERT_UP")
-	data, err := os.ReadFile(".env")
-	if err != nil && !errors.Is(err, os.ErrNotExist) {
-		return "", ErrInvalidInput
-	}
-	values, err := godotenv.UnmarshalBytes(data)
+	data, values, err := readEnvironment()
 	if err != nil {
-		return "", ErrInvalidInput
+		return "", err
 	}
 	// At EOF godotenv can return a bare declaration as a value with
 	// an empty key. Load silently loses it when setting the environment.
 	// Check the actual parsed keys so quoted text is never scanned as input.
 	for key := range values {
-		if key == "" {
-			return "", ErrInvalidInput
-		}
 		for _, part := range strings.Fields(key) {
 			if part == "GOALERT_DOWN" || key != part && (part == "GOALERT_UP" ||
 				in.APIOnly != nil && part == "GOALERT_API_ONLY" || in.ExportDir != nil && part == "GOALERT_EXPORT_DIR") {

@@ -76,7 +76,7 @@ func (connect Connector) VerifyIsLatest(ctx context.Context) error {
 		if appliedCount > 0 {
 			dbLatest = history.entries[appliedCount-1].ID
 		}
-		return errors.Errorf("latest migration in DB is '%s' but expected '%s'; local GoAlert version is likely older than the DB's latest migration (not allowed in SWO-mode)", dbLatest, history.latest().ID)
+		return errors.Errorf("latest migration in DB is '%s' but expected '%s'", dbLatest, history.latest().ID)
 	}
 	return nil
 }
@@ -342,6 +342,13 @@ func (m migration) applyStatements(ctx context.Context, conn *pgx.Conn, history 
 	for index, stmt := range m.Up.statements {
 		if _, err := conn.Exec(ctx, stmt); err != nil {
 			return errors.Wrapf(err, "statement #%d", index+1)
+		}
+		// An upgrade can start before the legacy objects even exist.
+		// Revalidate after the first statement acquires both table locks.
+		if m.Name == "retire-database-switchover" && index == 0 {
+			if err := checkRetirement(ctx, conn, 322); err != nil {
+				return err
+			}
 		}
 	}
 	if position == 215 || position == 216 {

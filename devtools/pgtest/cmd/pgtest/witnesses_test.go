@@ -111,11 +111,11 @@ func TestNoUnregisteredBranches(t *testing.T) {
 
 func TestCampaignWitnesses(t *testing.T) {
 	const suite = "legacy-smoke"
-	require.Len(t, campaignNames, 322)
+	require.Len(t, campaignNames, 323)
 	for _, change := range []string{"complete", "skip", "early", "missing", "extra", "repeat", "reordered", "parallel", "wrong-parent", "no-check", "wrong-count", "wrong-first", "wrong-lower", "no-tail", "early-tail", "truncated", "failed-child", "failed-package", "duplicate-check", "old-check", "stale-fresh"} {
 		t.Run(change, func(t *testing.T) {
 			r := resultFixture(t, suite, campaignRoot)
-			require.Len(t, r.ExpectedTests, 323)
+			require.Len(t, r.ExpectedTests, 324)
 			var raw bytes.Buffer
 			e := json.NewEncoder(&raw)
 			emit := func(action, name string) {
@@ -124,7 +124,7 @@ func TestCampaignWitnesses(t *testing.T) {
 					event.Key = "pgtest.checked"
 					event.Value = expectedObservation(name)
 					if change == "stale-fresh" && name == campaignRoot {
-						event.Value = "tail=322 fresh=322 prefix=315 schema=equal business=equal"
+						event.Value = "tail=323 fresh=323 prefix=315 schema=equal business=equal"
 					}
 				}
 				require.NoError(t, e.Encode(event))
@@ -135,7 +135,7 @@ func TestCampaignWitnesses(t *testing.T) {
 				emit("attr", campaignRoot)
 			}
 			for i, label := range campaignNames {
-				if change == "early" && i == 321 {
+				if change == "early" && i == 322 {
 					break
 				}
 				name := campaignRoot + "/" + label

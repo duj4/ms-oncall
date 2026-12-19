@@ -2,7 +2,6 @@ package app
 
 import (
 	"context"
-	"database/sql"
 	"os"
 
 	"github.com/pkg/errors"
@@ -23,14 +22,14 @@ func getSetConfig(ctx context.Context, setCfg bool, data []byte) error {
 	err := viper.ReadInConfig()
 	// ignore file not found error
 	if err != nil && !isCfgNotFound(err) {
-		return errors.Wrap(err, "read config")
+		return errors.New("invalid configuration")
 	}
 
 	c, err := getConfig(ctx)
 	if err != nil {
 		return err
 	}
-	db, err := sql.Open("pgx", c.DBURL)
+	db, err := openManagementDB(ctx, c.DBURL)
 	if err != nil {
 		return errors.Wrap(err, "connect to postgres")
 	}

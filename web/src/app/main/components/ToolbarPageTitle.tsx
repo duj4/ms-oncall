@@ -4,6 +4,7 @@ import { ChevronRight } from '@mui/icons-material'
 import { useLocation } from 'wouter'
 import { Theme } from '@mui/material'
 import BreadCrumb from './BreadCrumb'
+import { routes } from '../AppRoutes'
 
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore type definition is broken for this file
@@ -23,6 +24,11 @@ export default function ToolbarPageTitle(): React.JSX.Element {
 
   const [path] = useLocation()
   const parts = React.useMemo(() => path.split('/').slice(1), [path])
+
+  // Do not turn an unknown admin URL into a new navigation link.
+  if (parts[0] === 'admin' && parts[1] && !routes[`/admin/${parts[1]}`]) {
+    return <React.Fragment />
+  }
 
   return (
     <Breadcrumbs

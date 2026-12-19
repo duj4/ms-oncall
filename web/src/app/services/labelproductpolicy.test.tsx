@@ -51,11 +51,6 @@ jest.mock('../admin/AdminAPIKeys', () => ({
 }))
 
 // Preserve Markdown source assets loaded by unrelated registered routes.
-jest.mock('../../../../docs/switchover.md', () =>
-  jest
-    .requireActual('fs')
-    .readFileSync(require.resolve('../../../../docs/switchover.md'), 'utf8'),
-)
 jest.mock('../admin/KeyRotation.md', () =>
   jest
     .requireActual('fs')

@@ -2605,6 +2605,35 @@
           "sha256": "4a38081559deaabba798a0a8814fee49abd65bfdd4a419b71350f52833dd2502"
         }
       ]
+    },
+    {
+      "id": "ms-oncall-retire-database-switchover",
+      "first_position": 323,
+      "provenance": "MS_ONCALL",
+      "source": {
+        "kind": "MS_ONCALL_CHECKPOINT_BASE",
+        "repository": "https://github.com/duj4/ms-oncall",
+        "checkpoint": "DATABASE_SWITCHOVER_RETIREMENT",
+        "base_commit": "dcac2453f4b9c557c7a4902e2cc16f76ae05ad5c",
+        "base_tree": "70c9924c8a6cbcc2ada35e42810d20ec8b2ea8c6",
+        "authorization_repository": "https://github.com/duj4/ms-oncall-project",
+        "authorization_commit": "e701d6c8e2cf5654220d6f2cf5c7c9396741a086",
+        "authorization_tree": "d91f5acf7cbd5df6b586ed84ad6ecba951752fff"
+      },
+      "depends_on": {
+        "bundle_id": "ms-oncall-status-contact-ownership",
+        "migration_id": "20261214090000-status-contact-ownership.sql",
+        "sha256": "4a38081559deaabba798a0a8814fee49abd65bfdd4a419b71350f52833dd2502",
+        "evidence": "APPEND_AFTER_EXACT_POSITION_322"
+      },
+      "adaptation_evidence": "RETIRE_IDLE_UNUSED_SWITCHOVER_OBJECTS_BY_SEPARATE_OWNER_DIRECTION_SHA256_dbcde13d7c04ff3885c6c31571d0d51c6c61ab1adf3ecb432c6fd02cffafd11d",
+      "entries": [
+        {
+          "id": "20261219001517-retire-database-switchover.sql",
+          "original_id": "20261219001517-retire-database-switchover.sql",
+          "sha256": "2ac35a44e55ad0cbf118f4b76fdced65814f14b698ba4f370e4328693a244e72"
+        }
+      ]
     }
   ]
 }

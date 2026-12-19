@@ -15,7 +15,7 @@ func TestEmbeddedCanonicalHistory(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got, want := len(history.entries), 322; got != want {
+	if got, want := len(history.entries), 323; got != want {
 		t.Fatalf("canonical entry count = %d, want %d", got, want)
 	}
 	if tail := history.entries[313]; tail.ID != "20261206154550-personal-graphql-api-key.sql" || tail.PredecessorID != "20261206115044-service-integration-key-expiry-notification.sql" {
@@ -47,6 +47,17 @@ func TestEmbeddedCanonicalHistory(t *testing.T) {
 		entry.PredecessorID != history.entries[320].ID ||
 		entry.SHA256 != "4a38081559deaabba798a0a8814fee49abd65bfdd4a419b71350f52833dd2502" {
 		t.Fatalf("unexpected status contact migration: %q after %q, SHA-256 %s", entry.ID, entry.PredecessorID, entry.SHA256)
+	}
+	if entry := history.entries[322]; entry.ID != "20261219001517-retire-database-switchover.sql" ||
+		entry.PredecessorID != history.entries[321].ID ||
+		entry.SHA256 != "2ac35a44e55ad0cbf118f4b76fdced65814f14b698ba4f370e4328693a244e72" {
+		t.Fatal("unexpected retirement migration")
+	}
+	plan, err := embeddedPlan()
+	if err != nil || plan[322].Up.disableTx || len(plan[322].Down.statements) != 0 ||
+		len(plan[322].Up.statements) != 5 ||
+		!strings.HasSuffix(strings.TrimSpace(plan[322].Up.statements[0]), "LOCK TABLE public.switchover_state, public.switchover_log IN ACCESS EXCLUSIVE MODE") {
+		t.Fatalf("retirement must lock both tables first in one transaction: %v", err)
 	}
 	// The exact original manifest, all 1–290 SQL digests and provenance are
 	// pinned by the append-aware A1 prefix check; no old entry is relaxed.

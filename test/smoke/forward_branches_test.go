@@ -195,7 +195,7 @@ func (p *forwardPath) upgradeContacts(t *testing.T, phase string) migratetest.St
 	checkGenerated(t, c, 317, versions)
 	requireMigrationRefusal(t, p.m, p.catalog[315].name)
 	c = p.finish(t)
-	checkGenerated(t, c, 322, versions)
+	checkGenerated(t, c, 323, versions)
 	result := tailBusiness(t, c)
 	checkOwnership(t, c)
 	return result
@@ -239,9 +239,9 @@ func TestForwardBusinessBranches(t *testing.T) {
 			p := newForwardPath(t, a, catalog, 315)
 			control.RequireEqual(t, p.upgradeContacts(t, phase))
 			if phase == "lock" {
-				t.Attr("pgtest.checked", "lock=cancelled prefix=316 tail=322 fresh=equal")
+				t.Attr("pgtest.checked", "lock=cancelled prefix=316 tail=323 fresh=equal")
 			} else {
-				t.Attr("pgtest.checked", "fault="+phase+" rolled-back=317 prefix=316 tail=322 fresh=equal")
+				t.Attr("pgtest.checked", "fault="+phase+" rolled-back=317 prefix=316 tail=323 fresh=equal")
 			}
 		})
 	}
@@ -301,7 +301,7 @@ func earlyHistory(t *testing.T, p *forwardPath) {
  FROM users u JOIN user_contact_methods cm ON u.id=cm.user_id JOIN user_notification_rules r ON r.contact_method_id=cm.id AND r.user_id=u.id`,
 		`SELECT '00000000-0000-4000-8000-000000000001'::uuid,'Single'::text,'user'::text,'00000000-0000-4000-8000-000000000011'::uuid,true,
  '{"Type":"builtin-twilio-sms","Args":{"phone_number":"+12025550101"}}'::jsonb,'00000000-0000-4000-8000-000000000021'::uuid,3`)
-	t.Attr("pgtest.checked", "role=2 rollback=3 contacts=3 country=21 timestamps=45 tail=322")
+	t.Attr("pgtest.checked", "role=2 rollback=3 contacts=3 country=21 timestamps=45 tail=323")
 }
 
 func directEvents(t *testing.T, p *forwardPath) {
@@ -346,7 +346,7 @@ func directEvents(t *testing.T, p *forwardPath) {
 	}
 	check(c)
 	check(signalJobs(t, p, c))
-	t.Attr("pgtest.checked", "status=282 rotations=283 queues=285 cycles=287 guard=289 retirement=319 tail=322")
+	t.Attr("pgtest.checked", "status=282 rotations=283 queues=285 cycles=287 guard=289 retirement=319 tail=323")
 }
 
 func sessionHistory(t *testing.T, p *forwardPath) {
@@ -374,7 +374,7 @@ func sessionHistory(t *testing.T, p *forwardPath) {
 	}
 	check(c)
 	check(p.finish(t))
-	t.Attr("pgtest.checked", "identity=304 cutoff=311 legacy=1 current=1 tail=322")
+	t.Attr("pgtest.checked", "identity=304 cutoff=311 legacy=1 current=1 tail=323")
 }
 
 func (p *forwardPath) refuseKey(t *testing.T, kind string, config bool) {
@@ -454,7 +454,7 @@ func alertOperations(t *testing.T, p *forwardPath) {
 	}
 	check(p.advance(t, 320))
 	check(p.finish(t))
-	t.Attr("pgtest.checked", "key=318 repeat=9 closed=1 namespaced=1 tail=322")
+	t.Attr("pgtest.checked", "key=318 repeat=9 closed=1 namespaced=1 tail=323")
 }
 
 func comparisonControls(t *testing.T, p *forwardPath) {

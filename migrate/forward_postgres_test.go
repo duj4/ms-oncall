@@ -205,6 +205,7 @@ func TestPostgresForwardLateFailures(t *testing.T) {
 		{291, "to_regclass('schedule_rotation_update_audit_events') IS NOT NULL"},
 		{304, "to_regclass('user_session_revoke_audit_events') IS NOT NULL"},
 		{322, "pg_get_functiondef('public.fn_enforce_status_update_same_user()'::regprocedure) LIKE '%FROM public.user_contact_methods%'"},
+		{323, "NOT EXISTS(SELECT FROM pg_class WHERE relnamespace='public'::regnamespace AND relname LIKE 'switchover%') AND NOT EXISTS(SELECT FROM pg_type WHERE typnamespace='public'::regnamespace AND typname LIKE '%switchover%')"},
 	} {
 		pos := step.pos
 		ctx, db, sqlDB := boundedAuditDB(t, pos-1)
@@ -275,7 +276,7 @@ func TestPostgresForwardLocking(t *testing.T) {
 		steps = append(steps, r.n)
 	}
 	slices.Sort(steps)
-	require.Equal(t, []int{0, 1}, steps)
+	require.Equal(t, []int{0, 2}, steps)
 	// Close sends Terminate without waiting for PostgreSQL to release
 	// the session lock. Observe that specific backend exiting before
 	// checking that the engine can take the lock on its first attempt.

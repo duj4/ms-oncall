@@ -314,67 +314,58 @@ func TestMigrationStartup(t *testing.T) {
 	admission := pgtest.Require(t)
 	ctx := t.Context()
 	mainDB := admission.NewDatabase(t, "startup_main_")
-	nextDB := admission.NewDatabase(t, "startup_next_")
-	main, next := migrate.Connector(mainDB.Connect), migrate.Connector(nextDB.Connect)
-	fail := migrate.Connector(func(context.Context) (*pgx.Conn, error) { t.Fatal("unexpected NextDB access"); return nil, nil })
+	main := migrate.Connector(mainDB.Connect)
 	n, err := main.Up(ctx, "init")
 	require.NoError(t, err)
 	require.Equal(t, 1, n)
-	require.ErrorContains(t, migrateStartup(ctx, true, main, fail), "verify migrations")
+	require.ErrorContains(t, migrateStartup(ctx, true, main), "verify migrations")
 	n, err = main.Up(ctx, "init")
 	require.NoError(t, err)
 	require.Zero(t, n)
-	n, err = next.Up(ctx, "users-table")
-	require.NoError(t, err)
-	require.Equal(t, 2, n)
-	require.NoError(t, migrateStartup(ctx, false, main, nil))
-	require.ErrorContains(t, migrateStartup(ctx, true, main, next), "nextdb")
-	n, err = next.Up(ctx, "users-table")
-	require.NoError(t, err)
-	require.Zero(t, n)
-	require.NoError(t, migrateStartup(ctx, false, main, next))
-	require.NoError(t, migrateStartup(ctx, true, main, next))
+	require.NoError(t, migrateStartup(ctx, false, main))
+	require.NoError(t, migrateStartup(ctx, true, main))
 	broken := admission.NewDatabase(t, "startup_broken_")
 	c, err := broken.Connect(ctx)
 	require.NoError(t, err)
 	defer c.Close(ctx)
 	_, err = c.Exec(ctx, "CREATE TABLE orphan(i int)")
 	require.NoError(t, err)
-	require.ErrorIs(t, migrateStartup(ctx, false, broken.Connect, fail), migrate.ErrSchemaMismatch)
-	other := admission.NewDatabase(t, "startup_partial_")
-	err = migrateStartup(ctx, false, other.Connect, broken.Connect)
-	require.ErrorIs(t, err, migrate.ErrSchemaMismatch)
-	require.ErrorContains(t, err, "nextdb")
-	require.NoError(t, migrate.Connector(other.Connect).VerifyAll(ctx))
+	require.ErrorIs(t, migrateStartup(ctx, false, broken.Connect), migrate.ErrSchemaMismatch)
+	require.ErrorIs(t, migrateStartup(ctx, true, broken.Connect), migrate.ErrSchemaMismatch)
+	require.NoError(t, main.VerifyAll(ctx))
 	var absent bool
 	require.NoError(t, c.QueryRow(ctx, "SELECT to_regclass('gorp_migrations') IS NULL").Scan(&absent))
 	require.True(t, absent)
 	cancelled, cancel := context.WithCancel(ctx)
 	cancel()
-	require.ErrorIs(t, migrateStartup(cancelled, false, main, fail), context.Canceled)
+	require.ErrorIs(t, migrateStartup(cancelled, false, main), context.Canceled)
 
-	t.Run("cancel after main", func(t *testing.T) {
-		fresh := admission.NewDatabase(t, "startup_cancel_")
+	t.Run("cancel independent latest check", func(t *testing.T) {
+		observer, err := main(ctx)
+		require.NoError(t, err)
+		defer observer.Close(ctx)
+		before := migratetest.Capture(t, ctx, observer)
 		request, stop := context.WithCancel(t.Context())
 		defer stop()
+		var interrupted *pgx.Conn
 		calls := 0
-		interrupt := func(ctx context.Context) (*pgx.Conn, error) {
+		interrupt := migrate.Connector(func(ctx context.Context) (*pgx.Conn, error) {
 			calls++
-			if calls == 2 {
-				// Main has finished. Interrupt the separate latest check.
-				stop()
-				return nil, ctx.Err()
-			}
-			return fresh.Connect(ctx)
-		}
-		err := migrateStartup(request, false, interrupt, fail)
-		require.ErrorIs(t, err, context.Canceled)
-		require.ErrorContains(t, err, "verify db")
-		require.Equal(t, 2, calls)
-		require.NoError(t, migrate.Connector(fresh.Connect).VerifyAll(t.Context()))
+			c, err := main(ctx)
+			require.NoError(t, err)
+			interrupted = c
+			stop()
+			return c, nil
+		})
+		require.ErrorIs(t, interrupt.VerifyIsLatest(request), context.Canceled)
+		require.Equal(t, 1, calls)
+		require.True(t, interrupted.IsClosed())
+		before.RequireEqual(t, migratetest.Capture(t, ctx, observer))
+		require.NoError(t, main.VerifyIsLatest(ctx))
+		require.NoError(t, main.VerifyAll(ctx))
 	})
 
-	t.Run("next rolls back one step", func(t *testing.T) {
+	t.Run("rollback preserves committed prefix", func(t *testing.T) {
 		ctx := t.Context()
 		db := admission.NewDatabase(t, "startup_retry_")
 		m := migrate.Connector(db.Connect)
@@ -388,31 +379,43 @@ func TestMigrationStartup(t *testing.T) {
 		c, err := db.Connect(ctx)
 		require.NoError(t, err)
 		defer c.Close(ctx)
-		_, err = c.Exec(ctx, "ALTER TABLE gorp_migrations ADD CONSTRAINT stop_next CHECK(id<>'20260901100808-ms-oncall-organization-persistence.sql')")
+		_, err = c.Exec(ctx, "INSERT INTO users(id,name,email,role) VALUES (gen_random_uuid(),'prefix witness','','user')")
 		require.NoError(t, err)
-		err = migrateStartup(ctx, false, main, m)
-		require.ErrorContains(t, err, "nextdb")
+		_, err = c.Exec(ctx, "ALTER TABLE gorp_migrations ADD CONSTRAINT stop_registration CHECK(id<>'20260901100808-ms-oncall-organization-persistence.sql')")
+		require.NoError(t, err)
+		err = migrateStartup(ctx, false, m)
+		require.ErrorContains(t, err, "apply migrations")
 		var pgErr *pgconn.PgError
 		require.ErrorAs(t, err, &pgErr)
 		require.Equal(t, "23514", pgErr.Code)
-		require.Equal(t, "stop_next", pgErr.ConstraintName)
+		require.Equal(t, "stop_registration", pgErr.ConstraintName)
 		stable.RequireEqual(t, migratetest.Capture(t, ctx, primary))
 		var valid bool
 		require.NoError(t, c.QueryRow(ctx, `SELECT (SELECT count(*) FROM gorp_migrations)=275
-			AND (SELECT count(*) FROM ms_oncall_migration_provenance)=275 AND to_regclass('public.organizations') IS NULL`).Scan(&valid))
+			AND (SELECT count(*) FROM ms_oncall_migration_provenance)=275 AND (SELECT count(*) FROM users WHERE name='prefix witness')=1
+			AND to_regclass('public.organizations') IS NULL
+			AND to_regtype('public.ms_oncall_organization_lifecycle') IS NULL
+			AND to_regtype('public.ms_oncall_organization_classification') IS NULL
+			AND NOT EXISTS (SELECT FROM gorp_migrations WHERE id='20260901100808-ms-oncall-organization-persistence.sql')
+			AND NOT EXISTS (SELECT FROM ms_oncall_migration_provenance WHERE canonical_position>275)`).Scan(&valid))
 		require.True(t, valid)
-		_, err = c.Exec(ctx, "ALTER TABLE gorp_migrations DROP CONSTRAINT stop_next")
+		_, err = c.Exec(ctx, "ALTER TABLE gorp_migrations DROP CONSTRAINT stop_registration")
 		require.NoError(t, err)
 		require.NoError(t, main.VerifyAll(ctx))
 		n, err = m.Up(ctx, migrate.Names()[274])
 		require.NoError(t, err)
 		require.Zero(t, n)
-		require.NoError(t, migrateStartup(ctx, false, main, m))
-		require.NoError(t, migrateStartup(ctx, true, main, m))
+		require.NoError(t, migrateStartup(ctx, false, m))
+		require.NoError(t, migrateStartup(ctx, true, m))
+		require.NoError(t, m.VerifyIsLatest(ctx))
+		require.NoError(t, c.QueryRow(ctx, `SELECT (SELECT count(*) FROM users WHERE name='prefix witness')=1
+    AND EXISTS (SELECT FROM ms_oncall_migration_provenance WHERE canonical_position=276)
+    AND to_regclass('public.organizations') IS NOT NULL`).Scan(&valid))
+		require.True(t, valid)
 		stable.RequireEqual(t, migratetest.Capture(t, ctx, primary))
 	})
 
-	t.Run("next interrupted enum", func(t *testing.T) {
+	t.Run("interrupted enum", func(t *testing.T) {
 		ctx := t.Context()
 		db := admission.NewDatabase(t, "startup_enum_")
 		m := migrate.Connector(db.Connect)
@@ -426,11 +429,7 @@ func TestMigrationStartup(t *testing.T) {
 		require.NoError(t, err)
 		before := migratetest.Capture(t, ctx, c)
 		for _, apiOnly := range []bool{true, false} {
-			err = migrateStartup(ctx, apiOnly, main, m)
-			require.ErrorIs(t, err, migrate.ErrSchemaMismatch)
-			require.ErrorContains(t, err, "nextdb")
-			before.RequireEqual(t, migratetest.Capture(t, ctx, c))
-			require.ErrorIs(t, migrateStartup(ctx, apiOnly, m, fail), migrate.ErrSchemaMismatch)
+			require.ErrorIs(t, migrateStartup(ctx, apiOnly, m), migrate.ErrSchemaMismatch)
 			before.RequireEqual(t, migratetest.Capture(t, ctx, c))
 		}
 	})
@@ -485,7 +484,8 @@ func TestMigrationFlags(t *testing.T) {
 		{"empty-next", []string{"migrate", "--db-url-next="}, invalid, ""},
 		{"default", []string{"migrate"}, nil, ""},
 		{"literal", []string{"--data-encryption-key", "x--down=opaque", "migrate", "-p", "up-down", "--up=init"}, nil, "init"},
-		{"addresses", []string{"--db-url=local--up", "migrate", "--db-url-next", "next--down=opaque", "--up", "users-table"}, nil, "users-table"},
+		{"addresses", []string{"--db-url=local--up", "migrate", "--db-url-next", "next--down=opaque", "--up", "users-table"}, invalid, ""},
+		{"literal-address", []string{"--db-url=local--up--db-url-next--down=opaque", "migrate", "--up", "users-table"}, nil, "users-table"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			root := &cobra.Command{Use: "goalert", SilenceUsage: true, SilenceErrors: true}

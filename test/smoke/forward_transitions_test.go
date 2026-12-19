@@ -385,5 +385,6 @@ func campaignTransitions() map[int]campaignTransition {
 		320: constraint("escalation_policies_repeat_check", "pg_get_constraintdef(oid) LIKE '%9%'"),
 		321: column("escalation_policy_state", "stage_entry_id", "atttypid='uuid'::regtype"),
 		322: body("fn_enforce_status_update_same_user", "dde10b42c5ab2baabde78088d08c28d968b9a75e52e0ffb5578877b689e04ac4"),
+		323: expect("to_regclass('public.switchover_log') IS NULL AND to_regclass('public.switchover_state') IS NULL AND to_regtype('public.enum_switchover_state') IS NULL"),
 	}
 }

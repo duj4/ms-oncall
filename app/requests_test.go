@@ -92,12 +92,14 @@ func TestRequestAdmissionRace(t *testing.T) {
 	require.Equal(t, int32(129), before+rejected.Load())
 }
 
-func TestDetachedSwitchover(t *testing.T) {
-	callbacks := &swoCallbacks{app: new(App)}
-	callbacks.detach()
-	callbacks.detach()
-	require.ErrorIs(t, callbacks.Pause(t.Context()), lifecycle.ErrShutdown)
-	require.ErrorIs(t, callbacks.Resume(t.Context()), lifecycle.ErrShutdown)
+func TestShutdownRejectsPauseAndResume(t *testing.T) {
+	m := lifecycle.NewManager(func(context.Context) error { return nil }, func(context.Context) error { return nil }, lifecycle.WithPreparedResources())
+	unexpected := func(context.Context) error { t.Fatal("callback after shutdown"); return nil }
+	require.NoError(t, m.SetPauseResumer(lifecycle.PauseResumerFunc(unexpected, unexpected)))
+	require.NoError(t, m.Shutdown(t.Context()))
+	require.NoError(t, m.Shutdown(t.Context()))
+	require.ErrorIs(t, m.Pause(t.Context()), lifecycle.ErrShutdown)
+	require.ErrorIs(t, m.Resume(t.Context()), lifecycle.ErrShutdown)
 }
 
 func TestConfigReadUncertainFailure(t *testing.T) {

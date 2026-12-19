@@ -78,21 +78,21 @@ func expectedObservation(test string) string {
 		case "resources":
 			return "native=7 actions=8 schedule=11 key=25 cycles=30 ids=36 snapshots=48 created=66 rejected=281"
 		case "early":
-			return "role=2 rollback=3 contacts=3 country=21 timestamps=45 tail=322"
+			return "role=2 rollback=3 contacts=3 country=21 timestamps=45 tail=323"
 		case "events":
-			return "status=282 rotations=283 queues=285 cycles=287 guard=289 retirement=319 tail=322"
+			return "status=282 rotations=283 queues=285 cycles=287 guard=289 retirement=319 tail=323"
 		case "sessions":
-			return "identity=304 cutoff=311 legacy=1 current=1 tail=322"
+			return "identity=304 cutoff=311 legacy=1 current=1 tail=323"
 		case "key-refusal":
 			return "history=310 rejected=312 unchanged=311"
 		case "retired-key", "retired-config":
 			return "rejected=318 unchanged=317"
 		case "operations":
-			return "key=318 repeat=9 closed=1 namespaced=1 tail=322"
+			return "key=318 repeat=9 closed=1 namespaced=1 tail=323"
 		case "convert", "execution", "provenance":
-			return "fault=" + label + " rolled-back=317 prefix=316 tail=322 fresh=equal"
+			return "fault=" + label + " rolled-back=317 prefix=316 tail=323 fresh=equal"
 		case "lock":
-			return "lock=cancelled prefix=316 tail=322 fresh=equal"
+			return "lock=cancelled prefix=316 tail=323 fresh=equal"
 		case "controls":
 			return "typed=20 catalog=3 ledger=11"
 		}

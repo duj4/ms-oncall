@@ -582,49 +582,6 @@ func (ns NullEnumRotationType) Value() (driver.Value, error) {
 	return string(ns.EnumRotationType), nil
 }
 
-type EnumSwitchoverState string
-
-const (
-	EnumSwitchoverStateIdle       EnumSwitchoverState = "idle"
-	EnumSwitchoverStateInProgress EnumSwitchoverState = "in_progress"
-	EnumSwitchoverStateUseNextDb  EnumSwitchoverState = "use_next_db"
-)
-
-func (e *EnumSwitchoverState) Scan(src interface{}) error {
-	switch s := src.(type) {
-	case []byte:
-		*e = EnumSwitchoverState(s)
-	case string:
-		*e = EnumSwitchoverState(s)
-	default:
-		return fmt.Errorf("unsupported scan type for EnumSwitchoverState: %T", src)
-	}
-	return nil
-}
-
-type NullEnumSwitchoverState struct {
-	EnumSwitchoverState EnumSwitchoverState
-	Valid               bool // Valid is true if EnumSwitchoverState is not NULL
-}
-
-// Scan implements the Scanner interface.
-func (ns *NullEnumSwitchoverState) Scan(value interface{}) error {
-	if value == nil {
-		ns.EnumSwitchoverState, ns.Valid = "", false
-		return nil
-	}
-	ns.Valid = true
-	return ns.EnumSwitchoverState.Scan(value)
-}
-
-// Value implements the driver Valuer interface.
-func (ns NullEnumSwitchoverState) Value() (driver.Value, error) {
-	if !ns.Valid {
-		return nil, nil
-	}
-	return string(ns.EnumSwitchoverState), nil
-}
-
 type EnumThrottleType string
 
 const (
@@ -1098,12 +1055,6 @@ type AuthUserSession struct {
 	UserID                 uuid.NullUUID
 }
 
-type ChangeLog struct {
-	ID        int64
-	TableName string
-	RowID     string
-}
-
 type Config struct {
 	CreatedAt time.Time
 	Data      []byte
@@ -1556,12 +1507,6 @@ type PersonalKeyExpiryScan struct {
 	Singleton       bool
 }
 
-type PgStatActivity struct {
-	State           sql.NullString
-	XactStart       time.Time
-	ApplicationName sql.NullString
-}
-
 type ProductAuditEvent struct {
 	ActorHomeOrganizationID uuid.NullUUID
 	ActorID                 uuid.NullUUID
@@ -1912,18 +1857,6 @@ type ServiceUpdateAuditEvent struct {
 type SignalDecommissionReceipt struct {
 	RetiredAt        time.Time
 	UnscheduledCount int64
-}
-
-type SwitchoverLog struct {
-	Data      json.RawMessage
-	ID        int64
-	Timestamp time.Time
-}
-
-type SwitchoverState struct {
-	CurrentState EnumSwitchoverState
-	DbID         uuid.UUID
-	Ok           bool
 }
 
 type TwilioSmsCallback struct {

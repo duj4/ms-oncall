@@ -41,6 +41,8 @@ func discoveredSuite(target string) suiteSpec {
 func init() {
 	suites["legacy-app"] = suiteSpec{target: "./app", variableSubtests: true, tests: map[string][]string{
 		"TestMigrationStartup":                              nil,
+		"TestDatabaseAdmission":                             nil,
+		"TestDatabaseRetirementBrowser":                     nil,
 		"TestCalendarProductPolicyBeforePostgresLocks":      nil,
 		"TestCalendarProductPolicyCleanupCascades":          nil,
 		"TestCalendarProductPolicyConfigPersistence":        nil,

@@ -10,6 +10,7 @@ import (
 	"os"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -43,7 +44,7 @@ func TestHarnessStartupSafety(t *testing.T) {
 		want []string
 	}{
 		{"migration-lock", []string{"migration lock retried", "run migration: database operation timed out", "drop database: COMPLETED"}},
-		{"construct", []string{"switchover query observed", "construct backend: database operation timed out", "drop database: COMPLETED"}},
+		{"construct", []string{"database ping observed", "construct backend: database operation timed out", "drop database: COMPLETED"}},
 		{"startup", []string{"startup query observed", "start backend: PostgreSQL error (SQLSTATE XX000)", "application listener closed", "drop database: COMPLETED"}},
 		{"restart", []string{"Stopping backend for restart", "construct backend: database operation timed out", "application listener closed", "drop database: COMPLETED"}},
 		{"twilio-join", []string{"join Twilio trigger: TIMED OUT / STILL ACTIVE / NOT VERIFIED", "join engine trigger requests: TIMED OUT / STILL ACTIVE / NOT VERIFIED", "drop database: COMPLETED", "late trigger exited"}},
@@ -216,10 +217,12 @@ func probeAllocationMigration(t *testing.T) {
 }
 
 func probeApplicationFailure(t *testing.T, mode string) {
+	var pings atomic.Int32
 	f := newStartupWire(t, func(wire *pgproto3.Backend, query string) bool {
-		if strings.Contains(query, "switchover_state") {
+		if query == "-- ping" && pings.Add(1) == 1 {
 			if mode == "startup" {
-				return protocolComplete(wire, "SELECT 0")
+				wire.Send(&pgproto3.EmptyQueryResponse{})
+				return protocolReady(wire)
 			}
 			return true
 		}
@@ -240,10 +243,12 @@ func probeApplicationFailure(t *testing.T, mode string) {
 	cfg.LegacyLogger.SetOutput(io.Discard)
 	cfg.Logger = slog.New(slog.NewTextHandler(io.Discard, nil))
 	defer func() {
-		if f.count("switchover_state") != 1 {
-			t.Error("missing actual switchover query")
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		if len(f.queries) == 0 || f.queries[0] != "-- ping" {
+			t.Error("missing actual database ping")
 		}
-		t.Log("switchover query observed")
+		t.Log("database ping observed")
 	}()
 	ctx, cancel := context.WithTimeout(t.Context(), 400*time.Millisecond)
 	defer cancel()
@@ -253,7 +258,7 @@ func probeApplicationFailure(t *testing.T, mode string) {
 		h.startBackend(ctx, cfg, pool)
 	case "startup":
 		defer func() {
-			if f.count("-- ping") != 1 || h.backend == nil || h.started {
+			if f.count("-- ping") != 2 || h.backend == nil || h.started {
 				t.Error("startup query or failure state was missing")
 				return
 			}
@@ -268,7 +273,10 @@ func probeApplicationFailure(t *testing.T, mode string) {
 		// native companion test exercises the running predecessor.
 		oldCtx, stop := context.WithTimeout(t.Context(), time.Second)
 		defer stop()
-		oldWire := newStartupWire(t, func(wire *pgproto3.Backend, _ string) bool { return protocolComplete(wire, "SELECT 0") })
+		oldWire := newStartupWire(t, func(wire *pgproto3.Backend, _ string) bool {
+			wire.Send(&pgproto3.EmptyQueryResponse{})
+			return protocolReady(wire)
+		})
 		oldPool, err := pgxpool.New(oldCtx, oldWire.url())
 		if err != nil {
 			t.Fatal("prepare predecessor pool")

@@ -102,6 +102,8 @@ func TestPostgresRegisteredObjects(t *testing.T) {
 		{318, "UPDATE engine_processing_versions SET version=2 WHERE type_id='signals'"},
 		{319, "INSERT INTO engine_processing_versions(type_id) VALUES('compat')"},
 		{322, "UPDATE engine_processing_versions SET version=2 WHERE type_id='cleanup'"},
+		{323, "UPDATE engine_processing_versions SET version=2 WHERE type_id='cleanup'"},
+		{323, "CREATE TABLE switchover_log (id bigint)"},
 	} {
 		ctx, db, sqlDB := boundedAuditDB(t, tc.pos)
 		requireAdvance(t, ctx, db.Connect, Names()[tc.pos-1], 0)

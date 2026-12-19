@@ -1,5 +1,4 @@
 type Mutation {
-  swoAction(action: SWOAction!): Boolean!
   linkAccount(token: ID!): Boolean!
 
   """

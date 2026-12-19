@@ -918,7 +918,6 @@ export interface Mutation {
   setScheduleOnCallNotificationRules: boolean
   setSystemLimits: boolean
   setTemporarySchedule: boolean
-  swoAction: boolean
   testContactMethod: boolean
   updateAlerts?: null | Alert[]
   updateAlertsByService: boolean
@@ -1183,7 +1182,6 @@ export interface Query {
   schedules: ScheduleConnection
   service?: null | Service
   services: ServiceConnection
-  swoStatus: SWOStatus
   systemLimits: SystemLimit[]
   timeZones: TimeZoneConnection
   user?: null | User
@@ -1228,43 +1226,6 @@ export interface RotationSearchOptions {
 }
 
 export type RotationType = 'daily' | 'hourly' | 'monthly' | 'weekly'
-
-export type SWOAction = 'execute' | 'reset'
-
-export interface SWOConnection {
-  count: number
-  isNext: boolean
-  name: string
-  type: string
-  version: string
-}
-
-export interface SWONode {
-  canExec: boolean
-  configError: string
-  connections?: null | SWOConnection[]
-  id: string
-  isLeader: boolean
-  uptime: string
-}
-
-export type SWOState =
-  | 'done'
-  | 'executing'
-  | 'idle'
-  | 'pausing'
-  | 'resetting'
-  | 'syncing'
-  | 'unknown'
-
-export interface SWOStatus {
-  lastError: string
-  lastStatus: string
-  mainDBVersion: string
-  nextDBVersion: string
-  nodes: SWONode[]
-  state: SWOState
-}
 
 export interface Schedule {
   assignedTo: Target[]

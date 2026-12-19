@@ -488,7 +488,7 @@ func (h *Harness) StartWithQueryTracer(tracer pgx.QueryTracer, fn func(*app.Conf
 
 func (h *Harness) startBackend(ctx context.Context, cfg app.Config, pool *pgxpool.Pool) {
 	h.t.Helper()
-	if privateDB != nil && (cfg.DBURL != h.dbURL || cfg.DBURLNext != "") {
+	if privateDB != nil && (cfg.DBURL != h.dbURL) {
 		requireDBNoError(h.t, pgtest.ErrTarget, "admit application database")
 	}
 	h.phase.Store(starting)
